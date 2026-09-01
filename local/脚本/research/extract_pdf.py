@@ -3,8 +3,8 @@
 import sys
 import pymupdf  # 新版 API
 
-pdf_path = r"C:\Users\cc\Desktop\CC\养护管理模型\local\docs\specs\JTG_T 5310-2026公路养护决策技术规范.pdf"
-out_path = r"C:\Users\cc\Desktop\CC\养护管理模型\local\scripts\research\JTG_T_5310-2026.txt"
+pdf_path = r"C:\Users\cc\Desktop\CC\养护管理模型\docs\specs\JTG_T 5310-2026公路养护决策技术规范.pdf"
+out_path = r"C:\Users\cc\Desktop\CC\养护管理模型\local\脚本\research\JTG_T_5310-2026.txt"
 
 doc = pymupdf.open(pdf_path)
 print(f"页数: {doc.page_count}")

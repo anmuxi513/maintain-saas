@@ -15,8 +15,8 @@ sys.path.insert(0, str(Path(__file__).resolve().parent.parent))
 from app import config
 from app.services import retrieval
 
-# 默认种子文件：JTG5310 规范版（工作区 local/data/ 分类目录）
-DEFAULT_SEED = Path(__file__).resolve().parent.parent.parent / "local" / "data" / "通用知识库种子数据-JTG5310版.md"
+# 默认种子文件：JTG5310 规范版（工作区 data/ 分类目录）
+DEFAULT_SEED = Path(__file__).resolve().parent.parent.parent / "data" / "通用知识库种子数据-JTG5310版.md"
 
 
 def parse_markdown_sections(path: Path) -> list[dict]:

@@ -1,6 +1,6 @@
 # -*- coding: utf-8 -*-
 """JTG/T 5310-2026 规范全文分块入库脚本
-1) 读取 local/data/JTG_T_5310-2026.txt（PDF 提取文本）
+1) 读取 data/JTG_T_5310-2026.txt（PDF 提取文本）
 2) 清洗（去水印/页码/页眉噪音）
 3) 按章节标题分块（每块语义完整）
 4) 向量化入库 collection_jtg5310_full
@@ -16,7 +16,7 @@ sys.path.insert(0, str(Path(__file__).resolve().parent.parent))
 from app import config
 from app.services import retrieval
 
-SRC = Path(__file__).resolve().parent.parent.parent / "local" / "data" / "JTG_T_5310-2026.txt"
+SRC = Path(__file__).resolve().parent.parent.parent / "data" / "JTG_T_5310-2026.txt"
 COLLECTION = "collection_jtg5310_full"
 
 # 需要清洗的噪音行（水印/页眉/页码）

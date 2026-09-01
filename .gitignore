@@ -1,8 +1,9 @@
 # ============================================================
-# 养护管理 SaaS · Git 忽略规则（V3.0 部署边界版）
+# 养护管理 SaaS · Git 忽略规则（V3.1）
 # ============================================================
 # 部署单元：services/（后端）+ frontend/（前端）
-# 本地专用：local/（模型运行时/脚本/数据源/文档/需求/技能/资源）——不入库
+# 根目录：models/（运行时）、data/（数据源）、skills/（技能）、assets/（资源）
+# local/：脚本/需求/文档（本地专用）
 
 # ---------- 业务数据（敏感，不入库） ----------
 # 租户元数据 + Qdrant 向量库：本地保留，仓库只存代码
@@ -16,8 +17,8 @@ frontend/dist/
 frontend/.npm-cache/
 
 # ---------- 模型运行时（Ollama/Qdrant 二进制 + 向量数据，不入库） ----------
-local/models/
-# Qdrant 以 local/models/qdrant/ 为工作目录启动时产生的运行时标记
+models/
+# Qdrant 以 models/qdrant/ 为工作目录启动时产生的运行时标记
 .qdrant-initialized
 snapshots/
 
@@ -28,17 +29,17 @@ venv/
 .venv/
 
 # ---------- 工具二进制（GitHub CLI 便携版） ----------
-local/scripts/tools/
+local/脚本/tools/
 
 # ---------- 技能库（外部克隆仓库，不入库；本项目自建技能要入库） ----------
-local/skills/ui-ux-pro-max-skill/
+skills/ui-ux-pro-max-skill/
 
 # ---------- 备份包 ----------
-local/data/backups/
+data/backups/
 *.tar.gz
 *.zip
 
-# ---------- 规范 PDF 原文（大文件，不入库；文本提取见 local/data/） ----------
+# ---------- 规范 PDF 原文（大文件，不入库；文本提取见 data/） ----------
 *.pdf
 
 # ---------- 系统与编辑器 ----------

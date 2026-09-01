@@ -22,7 +22,7 @@ except Exception as e:
     raise
 
 url = asset['browser_download_url']
-dest = r'C:\Users\cc\Desktop\CC\养护管理模型\local\scripts\research\gh.zip'
+dest = r'C:\Users\cc\Desktop\CC\养护管理模型\local\脚本\research\gh.zip'
 
 for attempt in range(1, 6):
     try:

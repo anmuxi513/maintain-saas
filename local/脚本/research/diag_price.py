@@ -5,7 +5,7 @@ import openpyxl
 
 sys.stdout.reconfigure(encoding="utf-8", errors="replace")
 
-path = r"C:\Users\cc\Desktop\CC\养护管理模型\local\data\细目清单列表.xlsx"
+path = r"C:\Users\cc\Desktop\CC\养护管理模型\data\细目清单列表.xlsx"
 wb = openpyxl.load_workbook(path, data_only=True)
 ws = wb.active
 
