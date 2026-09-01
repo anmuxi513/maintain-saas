@@ -25,6 +25,11 @@ const router = createRouter({
       name: 'planning',
       component: () => import('../views/PlanningView.vue'),
     },
+    {
+      path: '/price-list',
+      name: 'price-list',
+      component: () => import('../views/PriceListView.vue'),
+    },
     { path: '/:pathMatch(.*)*', redirect: '/chat' },
   ],
 })

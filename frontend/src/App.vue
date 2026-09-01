@@ -13,6 +13,7 @@ const navItems = [
   { name: '知识库', to: '/knowledge', icon: 'library', desc: '台账导入 · 租户管理' },
   { name: '向量知识库', to: '/vector-kb', icon: 'database', desc: '全库数据浏览' },
   { name: '养护规划', to: '/planning', icon: 'plan', desc: '需求分析 · 项目库' },
+  { name: '细目清单', to: '/price-list', icon: 'price', desc: '标准单价浏览' },
 ]
 
 const pageTitle = computed(() => {
@@ -27,6 +28,7 @@ const topbarSub = computed(() => {
   if (route.path.startsWith('/knowledge')) return '台账导入 · 租户管理'
   if (route.path.startsWith('/vector-kb')) return '向量知识库 · 全库数据'
   if (route.path.startsWith('/planning')) return '养护规划 · 需求分析到项目库'
+  if (route.path.startsWith('/price-list')) return '细目清单 · 标准单价'
   const hit = navItems.find((n) => route.path.startsWith(n.to))
   return hit ? hit.desc : ''
 })
@@ -77,10 +79,15 @@ onMounted(() => {
               <path d="M4 12c0 1.66 3.58 3 8 3s8-1.34 8-3" stroke="currentColor" stroke-width="1.8" stroke-linejoin="round" />
             </svg>
             <!-- plan 图标 -->
-            <svg v-else width="18" height="18" viewBox="0 0 24 24" fill="none">
+            <svg v-else-if="item.icon === 'plan'" width="18" height="18" viewBox="0 0 24 24" fill="none">
               <rect x="3" y="4" width="18" height="17" rx="2" stroke="currentColor" stroke-width="1.8" />
               <path d="M3 9h18M8 4v5M16 4v5" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" />
               <path d="M8 14h.01M12 14h.01M16 14h.01M8 17h.01M12 17h.01M16 17h.01" stroke="currentColor" stroke-width="2" stroke-linecap="round" />
+            </svg>
+            <!-- price 图标 -->
+            <svg v-else width="18" height="18" viewBox="0 0 24 24" fill="none">
+              <circle cx="12" cy="12" r="9" stroke="currentColor" stroke-width="1.8" />
+              <path d="M12 7v10M9.5 9.5c0-1.2 1.1-2 2.5-2s2.5.8 2.5 2-1.1 2-2.5 2-2.5.8-2.5 2 1.1 2 2.5 2 2.5-.8 2.5-2" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" />
             </svg>
           </span>
           <span class="nav-text">

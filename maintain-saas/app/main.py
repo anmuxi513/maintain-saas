@@ -190,6 +190,47 @@ def planning_projects(needs: list[dict], plan_years: int = 3, year_start: int = 
     return {"total": len(projects), "projects": [p.__dict__ for p in projects]}
 
 
+@app.get("/api/v1/knowledge/price-items")
+def price_items(keyword: str = "", chapter: str = ""):
+    """细目清单查询：按关键词/章节筛选（供前端"细目清单"页浏览）
+    返回所有细目（含层级），可按名称关键词或章节号过滤
+    """
+    from app.services import price
+    ps = price.price_service
+    # 用 JSON 原始数据（含层级）而非平铺
+    data = json.loads(Path(price.PRICE_FILE).read_text(encoding="utf-8"))
+    chapters = []
+    for ch in data.get("chapters", []):
+        if chapter and chapter not in ch.get("no", "") and chapter not in ch.get("name", ""):
+            continue
+        ch_out = {**ch, "items": _filter_price_items(ch.get("items", []), keyword)}
+        # 过滤后若没有匹配项，保留章节但标空（或整章跳过）
+        if keyword and not _count_price_items(ch_out["items"]):
+            continue
+        chapters.append(ch_out)
+    return {"chapters": chapters, "stats": data.get("stats", {})}
+
+
+def _filter_price_items(items, keyword):
+    """递归过滤细目，保留含关键词的节点及其祖先链"""
+    if not keyword:
+        return items
+    out = []
+    for it in items:
+        hit_self = keyword in it.get("no", "") or keyword in it.get("name", "")
+        child_hits = _filter_price_items(it.get("children", []), keyword)
+        if hit_self or child_hits:
+            out.append({**it, "children": child_hits})
+    return out
+
+
+def _count_price_items(items):
+    n = len(items)
+    for it in items:
+        n += _count_price_items(it.get("children", []))
+    return n
+
+
 @app.get("/admin")
 def admin_page():
     """数据浏览页（租户 + 向量集合内容）"""
