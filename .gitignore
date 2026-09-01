@@ -1,17 +1,20 @@
 # ============================================================
-# 养护管理 SaaS · Git 忽略规则（V1.0）
+# 养护管理 SaaS · Git 忽略规则（V2.0 分类整理版）
 # ============================================================
 
 # ---------- 业务数据（敏感，不入库） ----------
 # 租户元数据 + Qdrant 向量库：本地保留，仓库只存代码
 # （注意：price_list.json / 细目清单数据.md 等标准单价表数据要入库，故不用整目录排除）
-maintain-saas/data/maintain.db
-maintain-saas/data/qdrant_local/
+服务/maintain-saas/data/maintain.db
+服务/maintain-saas/data/qdrant_local/
 
 # ---------- 前端依赖与构建 ----------
-frontend/node_modules/
-frontend/dist/
-frontend/.npm-cache/
+前端/frontend/node_modules/
+前端/frontend/dist/
+前端/frontend/.npm-cache/
+
+# ---------- 模型运行时（Ollama/Qdrant 二进制 + 向量数据，不入库） ----------
+模型/
 
 # ---------- Python ----------
 __pycache__/
@@ -19,15 +22,18 @@ __pycache__/
 venv/
 .venv/
 
-# ---------- 环境与二进制（本机运行环境，不入库） ----------
-_research/
-skills/
+# ---------- 工具二进制（GitHub CLI 便携版） ----------
+脚本/工具/
+
+# ---------- 技能库（外部克隆仓库，不入库；本项目自建技能要入库） ----------
+skills/ui-ux-pro-max-skill/
 
 # ---------- 备份包 ----------
+数据/备份/
 *.tar.gz
 *.zip
 
-# ---------- 规范 PDF 原文（大文件，不入库；文本提取在 _research/ 已排除） ----------
+# ---------- 规范 PDF 原文（大文件，不入库；文本提取见 数据/） ----------
 *.pdf
 
 # ---------- 系统与编辑器 ----------
