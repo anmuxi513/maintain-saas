@@ -24,7 +24,10 @@ if %errorlevel%==0 (
     echo       Qdrant 已在运行
 ) else (
     echo       正在启动 Qdrant...
+    REM 在 模型\qdrant\ 目录内启动（运行时文件落在该目录，不入库）
+    pushd "%BASE%\模型\qdrant"
     start "QdrantServer" /min cmd /c "set QDRANT__STORAGE__STORAGE_PATH=%QDRANT_DATA%&& "%QDRANT_EXE%""
+    popd
     timeout /t 4 /nobreak >nul
     echo       Qdrant 已启动
 )
