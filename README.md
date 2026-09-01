@@ -22,7 +22,7 @@ Qdrant 向量库   SQLite/PG   Ollama（qwen3.5:4b + bge-m3）
 ## 目录结构（分类整理版）
 
 ```
-├── 服务/                      后端服务（FastAPI + RAG 管线）
+├── services/                  后端服务（FastAPI + RAG 管线）
 │   └── maintain-saas/
 │       ├── app/
 │       │   ├── main.py        API 入口
@@ -33,21 +33,20 @@ Qdrant 向量库   SQLite/PG   Ollama（qwen3.5:4b + bge-m3）
 │       ├── data/              运行时数据（SQLite/向量库/价格清单/模板）
 │       ├── scripts/           种子数据 / Excel 模板 / Qdrant 迁移
 │       └── README.md          后端使用文档
-├── 前端/                      前端（Vue3）
-│   └── frontend/
-│       ├── src/views/         病害问答 / 知识库 / 向量知识库 / 养护规划 / 细目清单
-│       ├── src/stores/        chat(SSE) / tenant
-│       └── README.md          前端使用文档
-├── 模型/                      本地运行时（不入库）
+├── frontend/                  前端（Vue3）
+│   ├── src/views/             病害问答 / 知识库 / 向量知识库 / 养护规划 / 细目清单
+│   ├── src/stores/            chat(SSE) / tenant
+│   └── README.md              前端使用文档
+├── models/                    本地运行时（不入库）
 │   ├── ollama/                Ollama 便携版（LLM + 向量模型）
 │   └── qdrant/                Qdrant 服务端 + 向量数据
-├── 数据/                      业务数据源（入库）
+├── data/                      业务数据源（入库）
 │   ├── 细目清单列表.xlsx       标准单价表（解析来源）
 │   ├── 通用知识库种子数据*.md  通用知识库种子
 │   └── JTG_T_5310-2026.txt    规范全文（兜底检索来源）
-├── 需求/                      需求原始材料（思维导图 + 提取产物）
-├── 文档/                      文档（调研/架构/部署/技术解读/规范PDF/架构图/设计系统）
-├── 脚本/                      一键启停 + 研究验证脚本
+├── requirements/              需求原始材料（思维导图 + 提取产物）
+├── docs/                      文档（调研/架构/部署/技术解读/规范PDF/架构图/设计系统）
+├── scripts/                   一键启停 + 研究验证脚本
 ├── skills/                    Agent 技能库（各自独立目录）
 ├── assets/                    应用图标
 └── README.md
@@ -57,7 +56,7 @@ Qdrant 向量库   SQLite/PG   Ollama（qwen3.5:4b + bge-m3）
 
 ```bash
 # 0. 一键启动（Qdrant + Ollama + 后端 + 前端）
-脚本\启动服务.bat
+scripts\启动服务.bat
 
 # 手动方式：
 # 1. 安装 Ollama 并拉模型
@@ -65,18 +64,18 @@ ollama pull qwen3.5:4b
 ollama pull bge-m3
 
 # 2. 启动后端（Qdrant 服务器模式 + 元数据库）
-cd 服务\maintain-saas
+cd services\maintain-saas
 pip install fastapi uvicorn qdrant-client ollama pandas openpyxl numpy
 export QDRANT_MODE=server          # 或 local（开发简化）
 python -m uvicorn app.main:app --host 0.0.0.0 --port 8000
 
 # 3. 启动前端
-cd 前端\frontend
+cd frontend
 npm install
 npm run dev                        # http://localhost:5174
 ```
 
-> 详细部署见 `文档/服务器部署指南.md`；完整技术原理见 `文档/项目技术解读.md`。
+> 详细部署见 `docs/服务器部署指南.md`；完整技术原理见 `docs/项目技术解读.md`。
 
 ## 核心特性
 
