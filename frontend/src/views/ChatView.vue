@@ -338,7 +338,7 @@ onBeforeUnmount(() => {
         <div v-else key="messages" class="messages">
           <!-- 检索命中提示（可选展开） -->
           <details v-if="chat.lastHits" class="hits-panel">
-            <summary>已检索：通用库 {{ chat.lastHits.general_hits?.length || 0 }} 条 · 租户库 {{ chat.lastHits.tenant_hits?.length || 0 }} 条 · 检索耗时 {{ chat.lastHits.search_latency_s }}s</summary>
+            <summary>已检索：通用库 {{ chat.lastHits.general_hits?.length || 0 }} 条 · 规范全文 {{ chat.lastHits.full_hits?.length || 0 }} 条 · 租户库 {{ chat.lastHits.tenant_hits?.length || 0 }} 条 · 检索耗时 {{ chat.lastHits.search_latency_s }}s</summary>
             <div class="hits-body">
               <div class="hits-col">
                 <div class="hits-col-title">【通用养护规范】</div>
@@ -347,6 +347,14 @@ onBeforeUnmount(() => {
                   <span class="hit-text">{{ h.text.slice(0, 60) }}</span>
                 </div>
                 <div v-if="!chat.lastHits.general_hits?.length" class="hit-empty">无匹配</div>
+              </div>
+              <div class="hits-col">
+                <div class="hits-col-title">【JTG5310 规范全文】</div>
+                <div v-for="(h, i) in chat.lastHits.full_hits" :key="'f' + i" class="hit-item">
+                  <span class="hit-score mono">{{ h.score.toFixed(3) }}</span>
+                  <span class="hit-text">{{ h.text.slice(0, 60) }}</span>
+                </div>
+                <div v-if="!chat.lastHits.full_hits?.length" class="hit-empty">未触发（技术类问题或精选库已覆盖）</div>
               </div>
               <div class="hits-col">
                 <div class="hits-col-title">【本租户历史案例】</div>
@@ -1025,7 +1033,7 @@ onBeforeUnmount(() => {
 .hits-panel[open] summary::before { transform: rotate(90deg); }
 .hits-body {
   display: grid;
-  grid-template-columns: 1fr 1fr;
+  grid-template-columns: 1fr 1fr 1fr;
   gap: 1px;
   background: var(--color-border);
   border-top: 1px solid var(--color-border);
@@ -1058,7 +1066,7 @@ onBeforeUnmount(() => {
 }
 .hit-empty { font-size: 12px; color: var(--color-muted-foreground); font-style: italic; }
 
-@media (max-width: 700px) {
+@media (max-width: 900px) {
   .hits-body { grid-template-columns: 1fr; }
   .tenant-label { display: none; }
 }

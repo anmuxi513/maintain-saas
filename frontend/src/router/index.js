@@ -20,6 +20,11 @@ const router = createRouter({
       name: 'vector-kb',
       component: () => import('../views/VectorKBView.vue'),
     },
+    {
+      path: '/planning',
+      name: 'planning',
+      component: () => import('../views/PlanningView.vue'),
+    },
     { path: '/:pathMatch(.*)*', redirect: '/chat' },
   ],
 })

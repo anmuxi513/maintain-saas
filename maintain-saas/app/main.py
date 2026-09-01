@@ -15,6 +15,7 @@ from pydantic import BaseModel
 from app import db
 from app.services import ask_pipeline
 from app.services import import_excel
+from app.services import planning
 from app.services import retrieval
 
 app = FastAPI(title="养护管理 SaaS API", version="0.1.0")
@@ -145,6 +146,47 @@ def list_points(collection: str, limit: int = 200):
             break
     info = client.get_collection(collection)
     return {"collection": collection, "count": len(out), "points": out[:limit]}
+
+
+class SegmentRequest(BaseModel):
+    """路网路段技术状况数据输入"""
+    seg_id: str
+    road_class: str          # 高速/一级/二级/三级/四级
+    road_type: str           # 沥青/水泥
+    length_km: float
+    pci: float
+    rqi: float | None = None
+    rdi: float | None = None
+    sri: float | None = None
+    disease: str = ""
+    remark: str = ""
+
+
+@app.post("/api/v1/planning/analyze")
+def planning_analyze(segments: list[SegmentRequest], unit_cost: float = 50.0):
+    """养护需求分析：输入路网数据 → 输出养护需求清单（规范5.6）"""
+    segs = [
+        planning.RoadSegment(**s.model_dump())
+        for s in segments
+    ]
+    needs = planning.analyze_network(segs, unit_cost=unit_cost)
+    # 汇总统计
+    summary = {}
+    for n in needs:
+        summary[n.need_type] = summary.get(n.need_type, 0) + 1
+    return {
+        "total": len(needs),
+        "summary": summary,
+        "needs": [n.__dict__ for n in needs],
+    }
+
+
+@app.post("/api/v1/planning/projects")
+def planning_projects(needs: list[dict], plan_years: int = 3, year_start: int = 2027):
+    """需求清单 → 养护工程项目库（规范6.3/附录D排序）"""
+    need_items = [planning.NeedItem(**n) for n in needs]
+    projects = planning.build_project_library(need_items, plan_years=plan_years, year_start=year_start)
+    return {"total": len(projects), "projects": [p.__dict__ for p in projects]}
 
 
 @app.get("/admin")
