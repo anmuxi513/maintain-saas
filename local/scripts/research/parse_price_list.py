@@ -13,7 +13,7 @@ import openpyxl
 
 sys.stdout.reconfigure(encoding="utf-8", errors="replace")
 
-SRC = Path(r"C:\Users\cc\Desktop\CC\养护管理模型\data\细目清单列表.xlsx")
+SRC = Path(r"C:\Users\cc\Desktop\CC\养护管理模型\local\data\细目清单列表.xlsx")
 OUT_JSON = Path(r"C:\Users\cc\Desktop\CC\养护管理模型\services\maintain-saas\data\price_list.json")
 OUT_MD = Path(r"C:\Users\cc\Desktop\CC\养护管理模型\services\maintain-saas\data\细目清单数据.md")
 

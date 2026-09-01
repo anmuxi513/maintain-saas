@@ -11,9 +11,9 @@ echo.
 
 REM ---------- 路径配置 ----------
 set "BASE=C:\Users\cc\Desktop\CC\养护管理模型"
-set "OLLAMA_EXE=%BASE%\models\ollama\ollama.exe"
-set "QDRANT_EXE=%BASE%\models\qdrant\server\qdrant.exe"
-set "QDRANT_DATA=%BASE%\models\qdrant\data"
+set "OLLAMA_EXE=%BASE%\local\models\ollama\ollama.exe"
+set "QDRANT_EXE=%BASE%\local\models\qdrant\server\qdrant.exe"
+set "QDRANT_DATA=%BASE%\local\models\qdrant\data"
 set "BACKEND_DIR=%BASE%\services\maintain-saas"
 set "FRONTEND_DIR=%BASE%\frontend"
 
@@ -25,7 +25,7 @@ if %errorlevel%==0 (
 ) else (
     echo       正在启动 Qdrant...
     REM 在 models\qdrant\ 目录内启动（运行时文件落在该目录，不入库）
-    pushd "%BASE%\models\qdrant"
+    pushd "%BASE%\local\models\qdrant"
     start "QdrantServer" /min cmd /c "set QDRANT__STORAGE__STORAGE_PATH=%QDRANT_DATA%&& "%QDRANT_EXE%""
     popd
     timeout /t 4 /nobreak >nul

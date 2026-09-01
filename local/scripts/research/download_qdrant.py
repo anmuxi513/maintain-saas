@@ -3,7 +3,7 @@
 import urllib.request, ssl, os, time
 
 url = 'https://github.com/qdrant/qdrant/releases/download/v1.19.0/qdrant-x86_64-pc-windows-msvc.zip'
-dest = r'C:\Users\cc\Desktop\CC\养护管理模型\scripts\research\qdrant-server.zip'
+dest = r'C:\Users\cc\Desktop\CC\养护管理模型\local\scripts\research\qdrant-server.zip'
 
 ctx = ssl.create_default_context()
 headers = {'User-Agent': 'Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 Chrome/125.0'}
