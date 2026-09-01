@@ -55,6 +55,7 @@ def make_template(path: Path):
 
 
 if __name__ == "__main__":
-    out = Path(__file__).resolve().parent.parent / "data" / "台账导入模板.xlsx"
+    # 模板作为静态资源随代码发布：app/static/templates/
+    out = Path(__file__).resolve().parent.parent / "app" / "static" / "templates" / "台账导入模板.xlsx"
     out.parent.mkdir(parents=True, exist_ok=True)
     make_template(out)

@@ -50,8 +50,9 @@ description: Use when creating, moving, or reorganizing any file in the 养护�
 | 要放的文件 | 放哪里 |
 |---|---|
 | 后端代码：新 API 端点、逻辑、提示词 | `services/maintain-saas/app/` 对应模块 |
+| 后端静态资源（Excel 模板、前端资源） | `services/maintain-saas/app/static/templates/`（随代码发布） |
 | 后端种子/迁移/模板脚本 | `services/maintain-saas/scripts/` |
-| 后端运行时数据（db/向量/生成的模板） | `services/maintain-saas/data/` |
+| 后端运行时数据（db/向量） | `services/maintain-saas/data/` |
 | 新前端页面/组件/store | `frontend/src/` 对应目录 |
 | 需求评审/需求说明/思维导图 | `local/需求/` |
 | 架构/调研/评审/部署/技术解读/运维文档 | `local/文档/` |
@@ -87,6 +88,7 @@ description: Use when creating, moving, or reorganizing any file in the 养护�
 ## Common Mistakes
 
 - 把运行时数据（maintain.db、向量库）当业务数据放进 `data/` —— 运行时数据必须留在 `services/maintain-saas/data/`（config.py 用相对路径定位，移动会断服务）
+- 把 Excel 模板/静态资源放进 `data/` —— 模板是应用资源，必须放 `services/maintain-saas/app/static/templates/`（随代码打包发布，data/ 只放运行时数据）
 - 把原始 xlsx/md 拷贝进服务目录 —— 服务应引用 `data/` 或解析后产物，不复制源文件
 - 移动 ollama/qdrant 二进制后忘记更新 `local/脚本/启动服务.bat` 的路径与 Qdrant 的 `QDRANT__STORAGE__STORAGE_PATH`
 - 把模型/文档/脚本放到部署单元里 —— 非部署内容必须进对应本地目录

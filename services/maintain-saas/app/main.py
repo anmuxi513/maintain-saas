@@ -94,10 +94,10 @@ def tenants():
 
 @app.get("/api/v1/knowledge/template")
 def download_template():
-    """下载 Excel 台账导入模板"""
-    path = Path(__file__).resolve().parent.parent / "data" / "台账导入模板.xlsx"
+    """下载 Excel 台账导入模板（静态资源，随代码发布）"""
+    path = Path(__file__).resolve().parent / "static" / "templates" / "台账导入模板.xlsx"
     if not path.exists():
-        raise HTTPException(status_code=404, detail="模板未生成，请先运行 scripts/make_excel_template.py")
+        raise HTTPException(status_code=404, detail="模板资源缺失，请检查部署包完整性（app/static/templates/）")
     return FileResponse(path, filename="台账导入模板.xlsx", media_type="application/vnd.openxmlformats-officedocument.spreadsheetml.sheet")
 
 
