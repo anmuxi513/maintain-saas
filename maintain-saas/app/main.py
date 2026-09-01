@@ -37,6 +37,7 @@ class AskResponse(BaseModel):
     search_latency_s: float
     general_hits: list
     tenant_hits: list
+    full_hits: list = []
     answer: str
     llm_latency_s: float
     eval_tokens: int

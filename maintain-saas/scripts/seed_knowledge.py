@@ -1,17 +1,22 @@
 # -*- coding: utf-8 -*-
 """种子数据入库脚本：
-1) 通用知识库：解析《通用知识库种子数据.md》按章节分块 -> bge-m3 向量化 -> collection_general_maintain
-2) 租户案例库：模拟 3 条租户台账案例 -> collection_tenant_1
-运行: python scripts/seed_knowledge.py
+1) 通用知识库：解析种子数据 markdown 按章节分块 -> bge-m3 向量化 -> collection_general_maintain
+   - 默认使用 JTG/T 5310-2026 规范版种子数据（通用知识库种子数据-JTG5310版.md）
+   - 可传参 --file 指定其他种子文件；--replace 清空后重建
+2) 租户案例库：模拟 4 条租户台账案例 -> collection_tenant_1
+运行: python scripts/seed_knowledge.py [--file 路径] [--replace]
 """
 import sys
-import re
+import argparse
 from pathlib import Path
 
 sys.path.insert(0, str(Path(__file__).resolve().parent.parent))
 
 from app import config
 from app.services import retrieval
+
+# 默认种子文件：JTG5310 规范版
+DEFAULT_SEED = Path(__file__).resolve().parent.parent.parent / "通用知识库种子数据-JTG5310版.md"
 
 
 def parse_markdown_sections(path: Path) -> list[dict]:
@@ -37,15 +42,25 @@ def parse_markdown_sections(path: Path) -> list[dict]:
     return blocks
 
 
-def seed_general():
+def seed_general(replace: bool = False, seed_file: Path | None = None):
     client = retrieval.get_client()
-    docs = parse_markdown_sections(config.SEED_DATA_FILE)
+    src = seed_file or DEFAULT_SEED
+    if not src.exists():
+        raise FileNotFoundError(f"种子文件不存在: {src}")
+    if replace:
+        # 清空通用库后重建（删除全部点）
+        try:
+            client.delete_collection(config.GENERAL_COLLECTION)
+            print(f"[seed] 已清空旧集合 {config.GENERAL_COLLECTION}")
+        except Exception:
+            pass
+    docs = parse_markdown_sections(src)
     payloads = [
-        {"ref": f"general-{i}", "source": "通用知识库种子数据.md", "category": d["title"]}
+        {"ref": f"general-{i}", "source": src.name, "category": d["title"]}
         for i, d in enumerate(docs)
     ]
     n = retrieval.upsert_documents(client, config.GENERAL_COLLECTION, [d["text"] for d in docs], payloads)
-    print(f"[seed] 通用知识库入库 {n} 条（{config.GENERAL_COLLECTION}）")
+    print(f"[seed] 通用知识库入库 {n} 条（{config.GENERAL_COLLECTION}）来源: {src.name}")
     return client
 
 
@@ -76,10 +91,16 @@ def seed_tenant(client, tenant_id=1):
 
 
 if __name__ == "__main__":
-    client = seed_general()
+    parser = argparse.ArgumentParser(description="种子数据入库")
+    parser.add_argument("--file", type=str, default=None, help="种子文件路径（默认 JTG5310 版）")
+    parser.add_argument("--replace", action="store_true", help="清空通用库后重建")
+    args = parser.parse_args()
+
+    seed_file = Path(args.file) if args.file else None
+    client = seed_general(replace=args.replace, seed_file=seed_file)
     seed_tenant(client, tenant_id=1)
     # 检索冒烟测试
-    for q in ["沥青路面龟裂怎么处置", "水泥路面坑槽处理造价"]:
+    for q in ["一级公路沥青路面轻度龟裂如何预防养护", "水泥路面坑槽修复对策"]:
         hits = retrieval.search(client, config.GENERAL_COLLECTION, q, top_k=2)
         print(f"\n[smoke] 查询: {q}")
         for h in hits:

@@ -14,7 +14,7 @@ def load_system_prompt():
         return f.read()
 
 
-def build_prompt(query: str, context_general: list, context_tenant: list) -> str:
+def build_prompt(query: str, context_general: list, context_tenant: list, context_full: list | None = None) -> str:
     template = load_system_prompt()
 
     def fmt(items):
@@ -22,12 +22,15 @@ def build_prompt(query: str, context_general: list, context_tenant: list) -> str
             return "（无匹配内容）"
         return "\n".join(f"- [{it['score']:.3f}] {it['text']}" for it in items)
 
-    return (
+    prompt = (
         template
         .replace("{{context_general}}", fmt(context_general))
         .replace("{{context_tenant}}", fmt(context_tenant))
         .replace("{{query}}", query)
     )
+    # 规范全文段：仅当兜底触发时有内容（保留占位符则替换为空）
+    full_text = fmt(context_full) if context_full else "（未触发规范全文检索）"
+    return prompt.replace("{{context_full}}", full_text)
 
 
 def call_llm(prompt: str) -> dict:
@@ -67,13 +70,13 @@ def ask(query: str, tenant_id: int | str) -> dict:
     client = retrieval.get_client()
     retrieval.ensure_collection(client, tenant_collection)
 
-    # ① 并行检索
+    # ① 并行检索（精选+租户+规范全文兜底）
     t0 = time.time()
-    general, tenant = retrieval.dual_search(client, tenant_collection, query)
+    general, tenant_hits, full_hits = retrieval.triple_search(client, tenant_collection, query)
     search_latency = round(time.time() - t0, 2)
 
     # ② 组装提示词并生成
-    prompt = build_prompt(query, general, tenant)
+    prompt = build_prompt(query, general, tenant_hits, full_hits)
     llm_result = call_llm(prompt)
 
     return {
@@ -81,7 +84,8 @@ def ask(query: str, tenant_id: int | str) -> dict:
         "query": query,
         "search_latency_s": search_latency,
         "general_hits": general,
-        "tenant_hits": tenant,
+        "tenant_hits": tenant_hits,
+        "full_hits": full_hits,  # JTG5310 全文兜底命中（可能为空）
         "answer": llm_result["content"],
         "llm_latency_s": llm_result["latency_s"],
         "eval_tokens": llm_result["eval_count"],
@@ -104,20 +108,21 @@ def ask_stream(query: str, tenant_id: int | str):
 
     # ① 检索（同步完成，先发给前端）
     t0 = time.time()
-    general, tenant_hits = retrieval.dual_search(client, tenant_collection, query)
+    general, tenant_hits, full_hits = retrieval.triple_search(client, tenant_collection, query)
     search_latency = round(time.time() - t0, 2)
     yield {
         "event": "search",
         "data": {
             "general_hits": general,
             "tenant_hits": tenant_hits,
+            "full_hits": full_hits,
             "search_latency_s": search_latency,
             "model": config.LLM_MODEL,
         },
     }
 
     # ② 流式调用 Ollama
-    prompt = build_prompt(query, general, tenant_hits)
+    prompt = build_prompt(query, general, tenant_hits, full_hits)
     payload = {
         "model": config.LLM_MODEL,
         "messages": [{"role": "system", "content": prompt}],

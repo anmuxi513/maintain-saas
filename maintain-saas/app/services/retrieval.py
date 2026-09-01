@@ -63,3 +63,20 @@ def dual_search(client, tenant_collection: str, query: str):
     general = search(client, config.GENERAL_COLLECTION, query, config.TOP_K_GENERAL, config.SCORE_THRESHOLD)
     tenant = search(client, tenant_collection, query, config.TOP_K_TENANT, config.SCORE_THRESHOLD)
     return general, tenant
+
+
+def triple_search(client, tenant_collection: str, query: str):
+    """三库检索：精选通用库 + 租户库 + 规范全文库（兜底）
+    兜底逻辑：精选库 top1 分数 < FULL_FALLBACK_THRESHOLD 才查全文库，
+    全文库只取 top2、阈值略高（SCORE_THRESHOLD_FULL），压低检索噪音。
+    """
+    general = search(client, config.GENERAL_COLLECTION, query, config.TOP_K_GENERAL, config.SCORE_THRESHOLD)
+    tenant = search(client, tenant_collection, query, config.TOP_K_TENANT, config.SCORE_THRESHOLD)
+    full = []
+    # 兜底触发：精选库无命中，或 top1 分数低于阈值 → 该问题可能属于规范/流程类
+    if not general or general[0]["score"] < config.FULL_FALLBACK_THRESHOLD:
+        full = search(
+            client, config.JTG5310_FULL_COLLECTION, query,
+            config.TOP_K_FULL, config.SCORE_THRESHOLD_FULL,
+        )
+    return general, tenant, full

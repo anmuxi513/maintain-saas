@@ -20,6 +20,8 @@ QDRANT_PATH = os.environ.get("QDRANT_PATH", str(BASE_DIR / "data" / "qdrant_loca
 
 # 集合命名
 GENERAL_COLLECTION = "collection_general_maintain"
+# JTG5310 规范全文库（兜底检索用）
+JTG5310_FULL_COLLECTION = "collection_jtg5310_full"
 
 # ---------- 数据库 ----------
 # 开发期 SQLite：sqlite:///data/maintain.db
@@ -33,6 +35,10 @@ DB_URL = os.environ.get(
 TOP_K_GENERAL = 3
 TOP_K_TENANT = 3
 SCORE_THRESHOLD = 0.5
+# JTG5310 全文库兜底参数
+TOP_K_FULL = 2                     # 全文库只取 top2，压低噪音
+SCORE_THRESHOLD_FULL = 0.55        # 全文库阈值略高
+FULL_FALLBACK_THRESHOLD = 0.6      # 精选库 top1 低于此分才查全文库（兜底触发条件）
 
 # ---------- 生成参数 ----------
 TEMPERATURE = 0.3
