@@ -4,7 +4,9 @@
 
 # ---------- 业务数据（敏感，不入库） ----------
 # 租户元数据 + Qdrant 向量库：本地保留，仓库只存代码
-maintain-saas/data/
+# （注意：price_list.json / 细目清单数据.md 等标准单价表数据要入库，故不用整目录排除）
+maintain-saas/data/maintain.db
+maintain-saas/data/qdrant_local/
 
 # ---------- 前端依赖与构建 ----------
 frontend/node_modules/

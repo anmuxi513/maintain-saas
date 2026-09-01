@@ -1,6 +1,7 @@
 # -*- coding: utf-8 -*-
 """提问编排：双库检索 → 组装提示词 → Ollama 生成 → 结构化输出"""
 import json
+import re
 import time
 import urllib.request
 
@@ -14,7 +15,8 @@ def load_system_prompt():
         return f.read()
 
 
-def build_prompt(query: str, context_general: list, context_tenant: list, context_full: list | None = None) -> str:
+def build_prompt(query: str, context_general: list, context_tenant: list, context_full: list | None = None,
+                 context_price: str = "") -> str:
     template = load_system_prompt()
 
     def fmt(items):
@@ -28,9 +30,38 @@ def build_prompt(query: str, context_general: list, context_tenant: list, contex
         .replace("{{context_tenant}}", fmt(context_tenant))
         .replace("{{query}}", query)
     )
-    # 规范全文段：仅当兜底触发时有内容（保留占位符则替换为空）
+    # 规范全文段：仅当兜底触发时有内容
     full_text = fmt(context_full) if context_full else "（未触发规范全文检索）"
-    return prompt.replace("{{context_full}}", full_text)
+    prompt = prompt.replace("{{context_full}}", full_text)
+    # 细目清单标准价段
+    price_text = context_price if context_price else "（未匹配到细目清单标准单价）"
+    return prompt.replace("{{context_price}}", price_text)
+
+
+def _resolve_price_context(query: str) -> str:
+    """用细目清单匹配 query，返回价格上下文文本（供提示词引用）"""
+    from . import price
+    r = price.price_service.estimate(query)
+    if r.get("matched"):
+        return (f"细目清单标准价：{r['detail']}，合计约 {r['total']} 元"
+                f"（来源：{r['chapter']}，合同台账细目清单）")
+    if r.get("candidate"):
+        return f"细目清单提示：{r['reason']}"
+    return ""
+
+
+def _extract_tenant_price(tenant_hits: list) -> str:
+    """从租户案例命中中提取单价/总价信息（供金额引用）"""
+    for h in tenant_hits[:3]:
+        t = h.get("text", "")
+        # 找"单价XX元/m²"或"总价XX元"
+        for m in re.finditer(r"单价[：: ]*([\d.]+)\s*元", t):
+            price = float(m.group(1))
+            # 找匹配的面积
+            am = re.search(r"面积[：: ]*([\d.]+)\s*(m²|m2|平米|平方米)", t)
+            area = float(am.group(1)) if am else None
+            return {"unit_price": price, "area": area, "text": t}
+    return ""
 
 
 def call_llm(prompt: str) -> dict:
@@ -75,8 +106,11 @@ def ask(query: str, tenant_id: int | str) -> dict:
     general, tenant_hits, full_hits = retrieval.triple_search(client, tenant_collection, query)
     search_latency = round(time.time() - t0, 2)
 
-    # ② 组装提示词并生成
-    prompt = build_prompt(query, general, tenant_hits, full_hits)
+    # ② 细目清单标准价（租户无历史价时的兜底单价）
+    price_context = _resolve_price_context(query)
+
+    # ③ 组装提示词并生成
+    prompt = build_prompt(query, general, tenant_hits, full_hits, price_context)
     llm_result = call_llm(prompt)
 
     return {
@@ -86,6 +120,7 @@ def ask(query: str, tenant_id: int | str) -> dict:
         "general_hits": general,
         "tenant_hits": tenant_hits,
         "full_hits": full_hits,  # JTG5310 全文兜底命中（可能为空）
+        "price_standard": price_context,  # 细目清单标准价（可能为空）
         "answer": llm_result["content"],
         "llm_latency_s": llm_result["latency_s"],
         "eval_tokens": llm_result["eval_count"],
@@ -121,8 +156,11 @@ def ask_stream(query: str, tenant_id: int | str):
         },
     }
 
-    # ② 流式调用 Ollama
-    prompt = build_prompt(query, general, tenant_hits, full_hits)
+    # ② 细目清单标准价上下文
+    price_context = _resolve_price_context(query)
+
+    # ③ 流式调用 Ollama
+    prompt = build_prompt(query, general, tenant_hits, full_hits, price_context)
     payload = {
         "model": config.LLM_MODEL,
         "messages": [{"role": "system", "content": prompt}],

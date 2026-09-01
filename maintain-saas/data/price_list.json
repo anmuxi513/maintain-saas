@@ -1,0 +1,2199 @@
+{
+  "chapters": [
+    {
+      "no": "3-1",
+      "name": "第一节路基",
+      "code": "3-1LJB1",
+      "items": [
+        {
+          "no": "B101",
+          "name": "边坡土石方局部维修",
+          "unit": "",
+          "price": null,
+          "children": [
+            {
+              "no": "B101-1",
+              "name": "平整土路肩",
+              "unit": "m",
+              "price": 0.0,
+              "children": []
+            },
+            {
+              "no": "B101-2",
+              "name": "土石方清理",
+              "unit": "立方米(m³)",
+              "price": 54.8,
+              "children": []
+            },
+            {
+              "no": "B101-3",
+              "name": "回填土方",
+              "unit": "立方米(m³)",
+              "price": 36.3,
+              "children": []
+            }
+          ]
+        },
+        {
+          "no": "B102",
+          "name": "边坡砌体防护局部维修",
+          "unit": "",
+          "price": null,
+          "children": [
+            {
+              "no": "B102-2",
+              "name": "砼预制块砌体维修",
+              "unit": "立方米(m³)",
+              "price": 643.27,
+              "children": []
+            },
+            {
+              "no": "B102-3",
+              "name": "砌体砂浆封（勾）缝",
+              "unit": "m",
+              "price": 5.97,
+              "children": []
+            },
+            {
+              "no": "B102-4",
+              "name": "砌体砂浆抹面",
+              "unit": "m²",
+              "price": 14.74,
+              "children": []
+            },
+            {
+              "no": "B102-5",
+              "name": "砼骨架维修",
+              "unit": "立方米(m³)",
+              "price": 691.39,
+              "children": []
+            },
+            {
+              "no": "B102-7",
+              "name": "现浇混凝土",
+              "unit": "立方米(m³)",
+              "price": 659.71,
+              "children": []
+            }
+          ]
+        },
+        {
+          "no": "B103",
+          "name": "排水设施局部维修",
+          "unit": "",
+          "price": null,
+          "children": [
+            {
+              "no": "B103-2",
+              "name": "砼预制块砌体维修",
+              "unit": "立方米(m³)",
+              "price": 625.84,
+              "children": []
+            },
+            {
+              "no": "B103-3",
+              "name": "砌体砂浆封（勾）缝",
+              "unit": "m",
+              "price": 5.97,
+              "children": []
+            },
+            {
+              "no": "B103-4",
+              "name": "砌体砂浆抹面",
+              "unit": "m²",
+              "price": 14.74,
+              "children": []
+            },
+            {
+              "no": "B103-5",
+              "name": "现浇混凝土",
+              "unit": "立方米(m³)",
+              "price": 757.79,
+              "children": []
+            },
+            {
+              "no": "B103-6",
+              "name": "急流槽",
+              "unit": "",
+              "price": null,
+              "children": [
+                {
+                  "no": "B103-6-2",
+                  "name": "现浇混凝土急流槽",
+                  "unit": "立方米(m³)",
+                  "price": 719.97,
+                  "children": []
+                }
+              ]
+            },
+            {
+              "no": "B103-7",
+              "name": "砖砌蓄水池",
+              "unit": "立方米(m³)",
+              "price": 778.04,
+              "children": []
+            },
+            {
+              "no": "B103-8",
+              "name": "修整边沟",
+              "unit": "m",
+              "price": 10.24,
+              "children": []
+            }
+          ]
+        },
+        {
+          "no": "B104",
+          "name": "路基沉陷深层压浆",
+          "unit": "",
+          "price": null,
+          "children": [
+            {
+              "no": "B104-1",
+              "name": "压浆",
+              "unit": "t",
+              "price": 599.77,
+              "children": []
+            }
+          ]
+        }
+      ]
+    },
+    {
+      "no": "3-2",
+      "name": "第二节路面",
+      "code": "3-2LMB2",
+      "items": [
+        {
+          "no": "B201",
+          "name": "水泥路面",
+          "unit": "",
+          "price": null,
+          "children": [
+            {
+              "no": "B201-3",
+              "name": "裂缝封补",
+              "unit": "",
+              "price": null,
+              "children": [
+                {
+                  "no": "B201-3-1",
+                  "name": "热沥青",
+                  "unit": "m",
+                  "price": 9.19,
+                  "children": []
+                }
+              ]
+            },
+            {
+              "no": "B201-4",
+              "name": "裂缝灌缝",
+              "unit": "",
+              "price": null,
+              "children": [
+                {
+                  "no": "B201-4-1",
+                  "name": "热沥青",
+                  "unit": "m",
+                  "price": 9.19,
+                  "children": []
+                }
+              ]
+            },
+            {
+              "no": "B201-5",
+              "name": "面板维修",
+              "unit": "",
+              "price": null,
+              "children": [
+                {
+                  "no": "B201-5-1",
+                  "name": "混凝土路面板",
+                  "unit": "立方米(m³)",
+                  "price": 552.91,
+                  "children": []
+                },
+                {
+                  "no": "B201-5-2",
+                  "name": "钢筋混凝土路面板",
+                  "unit": "立方米(m³)",
+                  "price": 702.08,
+                  "children": []
+                },
+                {
+                  "no": "B201-5-5",
+                  "name": "快硬混凝土路面板",
+                  "unit": "立方米(m³)",
+                  "price": 1932.4,
+                  "children": []
+                },
+                {
+                  "no": "B201-5-6",
+                  "name": "钢筋",
+                  "unit": "kg",
+                  "price": 4.7,
+                  "children": []
+                },
+                {
+                  "no": "B201-5-7",
+                  "name": "钻孔植筋",
+                  "unit": "根",
+                  "price": 15.34,
+                  "children": []
+                }
+              ]
+            },
+            {
+              "no": "B201-6",
+              "name": "砼换填基层",
+              "unit": "立方米(m³)",
+              "price": 519.91,
+              "children": []
+            },
+            {
+              "no": "B201-7",
+              "name": "板底脱空压浆",
+              "unit": "m²",
+              "price": 307.33,
+              "children": []
+            },
+            {
+              "no": "B201-8",
+              "name": "碎石盲沟",
+              "unit": "m",
+              "price": 229.81,
+              "children": []
+            },
+            {
+              "no": "B201-10",
+              "name": "修复硬路肩",
+              "unit": "",
+              "price": null,
+              "children": [
+                {
+                  "no": "B201-10-1",
+                  "name": "混凝土修复",
+                  "unit": "立方米(m³)",
+                  "price": 580.98,
+                  "children": []
+                }
+              ]
+            },
+            {
+              "no": "B201-11",
+              "name": "挖除、铣刨旧路面",
+              "unit": "",
+              "price": null,
+              "children": []
+            }
+          ]
+        },
+        {
+          "no": "B202",
+          "name": "沥青路面",
+          "unit": "",
+          "price": null,
+          "children": [
+            {
+              "no": "B202-2",
+              "name": "裂缝灌缝",
+              "unit": "",
+              "price": null,
+              "children": [
+                {
+                  "no": "B202-2-1",
+                  "name": "改性沥青",
+                  "unit": "m",
+                  "price": 8.9,
+                  "children": []
+                },
+                {
+                  "no": "B202-2-2",
+                  "name": "开槽灌缝",
+                  "unit": "m",
+                  "price": 10.75,
+                  "children": []
+                }
+              ]
+            },
+            {
+              "no": "B202-3",
+              "name": "临时性修补坑槽（冷补料）",
+              "unit": "",
+              "price": null,
+              "children": [
+                {
+                  "no": "B202-3-1",
+                  "name": "单层",
+                  "unit": "m²",
+                  "price": 123.5,
+                  "children": []
+                },
+                {
+                  "no": "B202-3-2",
+                  "name": "双层",
+                  "unit": "m²",
+                  "price": 304.0,
+                  "children": []
+                },
+                {
+                  "no": "B202-3-3",
+                  "name": "三层及多层",
+                  "unit": "m²",
+                  "price": 551.0,
+                  "children": []
+                }
+              ]
+            },
+            {
+              "no": "B202-5",
+              "name": "冷接缝修补坑槽",
+              "unit": "",
+              "price": null,
+              "children": [
+                {
+                  "no": "B202-5-1",
+                  "name": "单层",
+                  "unit": "m²",
+                  "price": 133.81,
+                  "children": []
+                },
+                {
+                  "no": "B202-5-2",
+                  "name": "双层",
+                  "unit": "m²",
+                  "price": 334.52,
+                  "children": []
+                },
+                {
+                  "no": "B202-5-3",
+                  "name": "三层及多层",
+                  "unit": "m²",
+                  "price": 570.0,
+                  "children": []
+                }
+              ]
+            },
+            {
+              "no": "B202-6",
+              "name": "砼换填基层",
+              "unit": "立方米(m³)",
+              "price": 519.91,
+              "children": []
+            },
+            {
+              "no": "B202-7",
+              "name": "基层压浆补强",
+              "unit": "m²",
+              "price": 307.33,
+              "children": []
+            },
+            {
+              "no": "B202-8",
+              "name": "碎石盲沟",
+              "unit": "m",
+              "price": 229.81,
+              "children": []
+            }
+          ]
+        },
+        {
+          "no": "B203",
+          "name": "护路肩带及中分带硬化修复",
+          "unit": "",
+          "price": null,
+          "children": [
+            {
+              "no": "B203-2",
+              "name": "中分带硬化修复",
+              "unit": "m²",
+              "price": 91.18,
+              "children": []
+            }
+          ]
+        },
+        {
+          "no": "B204",
+          "name": "排水设施",
+          "unit": "",
+          "price": null,
+          "children": [
+            {
+              "no": "B204-1",
+              "name": "横向排水管",
+              "unit": "m",
+              "price": 296.86,
+              "children": []
+            }
+          ]
+        }
+      ]
+    },
+    {
+      "no": "3-3",
+      "name": "第三节桥涵",
+      "code": "3-3QHB3",
+      "items": [
+        {
+          "no": "B301",
+          "name": "桥面铺装层维修",
+          "unit": "",
+          "price": null,
+          "children": [
+            {
+              "no": "B301-1",
+              "name": "钢筋混凝土桥面铺装",
+              "unit": "立方米(m³)",
+              "price": 796.22,
+              "children": []
+            },
+            {
+              "no": "B301-3",
+              "name": "钢筋双快混凝土桥面铺装",
+              "unit": "立方米(m³)",
+              "price": 1932.4,
+              "children": []
+            }
+          ]
+        },
+        {
+          "no": "B302",
+          "name": "伸缩缝更换维修",
+          "unit": "",
+          "price": null,
+          "children": [
+            {
+              "no": "B302-1",
+              "name": "模数式伸缩缝",
+              "unit": "",
+              "price": null,
+              "children": [
+                {
+                  "no": "B302-1-1",
+                  "name": "D60",
+                  "unit": "m",
+                  "price": 1758.04,
+                  "children": []
+                },
+                {
+                  "no": "B302-1-2",
+                  "name": "D80",
+                  "unit": "m",
+                  "price": 1965.14,
+                  "children": []
+                },
+                {
+                  "no": "B302-1-4",
+                  "name": "D160",
+                  "unit": "m",
+                  "price": 5184.34,
+                  "children": []
+                }
+              ]
+            },
+            {
+              "no": "B302-2",
+              "name": "梳齿板伸缩缝",
+              "unit": "",
+              "price": null,
+              "children": [
+                {
+                  "no": "B302-2-2",
+                  "name": "120型",
+                  "unit": "m",
+                  "price": 3953.52,
+                  "children": []
+                },
+                {
+                  "no": "B302-2-3",
+                  "name": "160型",
+                  "unit": "m",
+                  "price": 0.0,
+                  "children": []
+                },
+                {
+                  "no": "B302-2-4",
+                  "name": "240型",
+                  "unit": "m",
+                  "price": 0.0,
+                  "children": []
+                },
+                {
+                  "no": "B302-2-5",
+                  "name": "320型",
+                  "unit": "m",
+                  "price": 0.0,
+                  "children": []
+                },
+                {
+                  "no": "B302-2-6",
+                  "name": "梳齿板维修",
+                  "unit": "m",
+                  "price": 0.0,
+                  "children": []
+                }
+              ]
+            },
+            {
+              "no": "B302-3",
+              "name": "橡胶条更换",
+              "unit": "m",
+              "price": 264.53,
+              "children": []
+            },
+            {
+              "no": "B302-4",
+              "name": "刚性带维修",
+              "unit": "",
+              "price": null,
+              "children": [
+                {
+                  "no": "B302-4-2",
+                  "name": "钢纤维混凝土",
+                  "unit": "立方米(m³)",
+                  "price": 1661.48,
+                  "children": []
+                },
+                {
+                  "no": "B302-4-3",
+                  "name": "微膨胀混凝土",
+                  "unit": "立方米(m³)",
+                  "price": 0.0,
+                  "children": []
+                },
+                {
+                  "no": "B302-4-4",
+                  "name": "早强混凝土",
+                  "unit": "立方米(m³)",
+                  "price": 1932.4,
+                  "children": []
+                }
+              ]
+            },
+            {
+              "no": "B302-5",
+              "name": "无缝式伸缩缝",
+              "unit": "m",
+              "price": 1542.34,
+              "children": []
+            },
+            {
+              "no": "B302-6",
+              "name": "其他",
+              "unit": "",
+              "price": null,
+              "children": [
+                {
+                  "no": "B302-6-2",
+                  "name": "止水带",
+                  "unit": "m",
+                  "price": 354.86,
+                  "children": []
+                }
+              ]
+            }
+          ]
+        },
+        {
+          "no": "B303",
+          "name": "结构局部维修",
+          "unit": "",
+          "price": null,
+          "children": [
+            {
+              "no": "B303-1",
+              "name": "裂缝封补",
+              "unit": "m",
+              "price": 37.2,
+              "children": []
+            },
+            {
+              "no": "B303-2",
+              "name": "裂缝灌浆",
+              "unit": "m",
+              "price": 158.18,
+              "children": []
+            },
+            {
+              "no": "B303-3",
+              "name": "沉降缝维护",
+              "unit": "m",
+              "price": 10.09,
+              "children": []
+            },
+            {
+              "no": "B303-4",
+              "name": "表层缺损修补",
+              "unit": "",
+              "price": null,
+              "children": [
+                {
+                  "no": "B303-4-1",
+                  "name": "环氧砂浆修补",
+                  "unit": "m²",
+                  "price": 179.53,
+                  "children": []
+                },
+                {
+                  "no": "B303-4-2",
+                  "name": "环氧混凝土修补",
+                  "unit": "立方米(m³)",
+                  "price": 10249.27,
+                  "children": []
+                },
+                {
+                  "no": "B303-4-3",
+                  "name": "环氧胶泥修补",
+                  "unit": "立方米(m³)",
+                  "price": 0.0,
+                  "children": []
+                }
+              ]
+            },
+            {
+              "no": "B303-5",
+              "name": "混凝土修补",
+              "unit": "立方米(m³)",
+              "price": 1529.05,
+              "children": []
+            }
+          ]
+        },
+        {
+          "no": "B306",
+          "name": "其他",
+          "unit": "",
+          "price": null,
+          "children": [
+            {
+              "no": "B306-2",
+              "name": "泄水管更换维修",
+              "unit": "",
+              "price": null,
+              "children": [
+                {
+                  "no": "B306-2-1",
+                  "name": "Φ110",
+                  "unit": "m",
+                  "price": 88.92,
+                  "children": []
+                }
+              ]
+            },
+            {
+              "no": "B306-3",
+              "name": "桥名牌更换维修",
+              "unit": "块",
+              "price": 285.0,
+              "children": []
+            },
+            {
+              "no": "B306-4",
+              "name": "桥下空间清理",
+              "unit": "",
+              "price": null,
+              "children": [
+                {
+                  "no": "B306-4-1",
+                  "name": "土方（土、淤泥等）",
+                  "unit": "立方米(m³)",
+                  "price": 35.45,
+                  "children": []
+                },
+                {
+                  "no": "B306-4-2",
+                  "name": "石方（砂、石、砖、混凝土等）",
+                  "unit": "立方米(m³)",
+                  "price": 44.49,
+                  "children": []
+                },
+                {
+                  "no": "B306-4-3",
+                  "name": "其他杂物",
+                  "unit": "立方米(m³)",
+                  "price": 33.25,
+                  "children": []
+                }
+              ]
+            },
+            {
+              "no": "B306-6",
+              "name": "涵洞、通道清理",
+              "unit": "",
+              "price": null,
+              "children": [
+                {
+                  "no": "B306-6-1",
+                  "name": "涵洞",
+                  "unit": "条",
+                  "price": 421.88,
+                  "children": []
+                },
+                {
+                  "no": "B306-6-2",
+                  "name": "通道",
+                  "unit": "条",
+                  "price": 283.64,
+                  "children": []
+                }
+              ]
+            }
+          ]
+        }
+      ]
+    },
+    {
+      "no": "3-5",
+      "name": "第五节交通安全及沿线设施",
+      "code": "3-5JAB5",
+      "items": [
+        {
+          "no": "B501",
+          "name": "护栏设施更换及维修",
+          "unit": "",
+          "price": null,
+          "children": [
+            {
+              "no": "B501-1",
+              "name": "波形梁护栏更换（包工包料）",
+              "unit": "",
+              "price": null,
+              "children": [
+                {
+                  "no": "B501-1-1",
+                  "name": "波形板更换",
+                  "unit": "",
+                  "price": null,
+                  "children": [
+                    {
+                      "no": "B501-1-1-1",
+                      "name": "两波板",
+                      "unit": "m",
+                      "price": 201.76,
+                      "children": []
+                    },
+                    {
+                      "no": "B501-1-1-3",
+                      "name": "过渡板",
+                      "unit": "m",
+                      "price": 138.85,
+                      "children": []
+                    },
+                    {
+                      "no": "B501-1-1-5",
+                      "name": "波形板更换（加强型北二环）",
+                      "unit": "m",
+                      "price": 0.0,
+                      "children": []
+                    },
+                    {
+                      "no": "B501-1-1-7",
+                      "name": "Gr-SB/Gr-SBm三波板",
+                      "unit": "m",
+                      "price": 466.46,
+                      "children": []
+                    },
+                    {
+                      "no": "B501-1-1-8",
+                      "name": "波形梁护栏和混凝土护栏过渡板",
+                      "unit": "m",
+                      "price": 760.0,
+                      "children": []
+                    },
+                    {
+                      "no": "B501-1-1-6",
+                      "name": "Gr-A/Gr-Am三波板",
+                      "unit": "m",
+                      "price": 305.81,
+                      "children": []
+                    }
+                  ]
+                },
+                {
+                  "no": "B501-1-3",
+                  "name": "立柱更换",
+                  "unit": "",
+                  "price": null,
+                  "children": [
+                    {
+                      "no": "B501-1-3-1",
+                      "name": "土基立柱",
+                      "unit": "根",
+                      "price": 311.77,
+                      "children": []
+                    },
+                    {
+                      "no": "B501-1-3-3",
+                      "name": "混凝土基立柱（小桥、通道、明涵等构造物上）",
+                      "unit": "套",
+                      "price": 714.96,
+                      "children": []
+                    },
+                    {
+                      "no": "B501-1-3-4",
+                      "name": "立柱（法兰盘固定）",
+                      "unit": "根",
+                      "price": 1167.01,
+                      "children": []
+                    },
+                    {
+                      "no": "B501-1-3-5",
+                      "name": "三波板立柱",
+                      "unit": "根",
+                      "price": 374.37,
+                      "children": []
+                    }
+                  ]
+                },
+                {
+                  "no": "B501-1-4",
+                  "name": "防阻块更换",
+                  "unit": "",
+                  "price": null,
+                  "children": [
+                    {
+                      "no": "B501-1-4-1",
+                      "name": "普通防阻块",
+                      "unit": "个",
+                      "price": 23.22,
+                      "children": []
+                    },
+                    {
+                      "no": "B501-1-4-2",
+                      "name": "F型防阻块（A型）",
+                      "unit": "个",
+                      "price": 43.94,
+                      "children": []
+                    },
+                    {
+                      "no": "B501-1-4-3",
+                      "name": "F型防阻块（B型）",
+                      "unit": "个",
+                      "price": 45.0,
+                      "children": []
+                    },
+                    {
+                      "no": "B501-1-4-4",
+                      "name": "A/Am级护栏防阻块",
+                      "unit": "个",
+                      "price": 61.89,
+                      "children": []
+                    },
+                    {
+                      "no": "B501-1-4-5",
+                      "name": "SB/SBm级护栏防阻块",
+                      "unit": "个",
+                      "price": 54.5,
+                      "children": []
+                    }
+                  ]
+                },
+                {
+                  "no": "B501-1-6",
+                  "name": "端头更换",
+                  "unit": "",
+                  "price": null,
+                  "children": [
+                    {
+                      "no": "B501-1-6-1",
+                      "name": "分设型圆头式端头",
+                      "unit": "个",
+                      "price": 243.55,
+                      "children": []
+                    },
+                    {
+                      "no": "B501-1-6-3",
+                      "name": "组合型圆端头",
+                      "unit": "个",
+                      "price": 246.18,
+                      "children": []
+                    }
+                  ]
+                },
+                {
+                  "no": "B501-1-7",
+                  "name": "柱帽更换",
+                  "unit": "个",
+                  "price": 14.52,
+                  "children": []
+                },
+                {
+                  "no": "B501-1-8",
+                  "name": "连接螺栓更换",
+                  "unit": "套",
+                  "price": 9.31,
+                  "children": []
+                }
+              ]
+            },
+            {
+              "no": "B501-2",
+              "name": "波形梁护栏更换（甲供材料）",
+              "unit": "",
+              "price": null,
+              "children": [
+                {
+                  "no": "B501-2-1",
+                  "name": "波形板更换",
+                  "unit": "",
+                  "price": null,
+                  "children": [
+                    {
+                      "no": "B501-2-1-1",
+                      "name": "两波板",
+                      "unit": "m",
+                      "price": 21.06,
+                      "children": []
+                    },
+                    {
+                      "no": "B501-2-1-2",
+                      "name": "三波板",
+                      "unit": "",
+                      "price": null,
+                      "children": [
+                        {
+                          "no": "B501-2-1-2-1",
+                          "name": "A/Am级护栏",
+                          "unit": "m",
+                          "price": 24.58,
+                          "children": []
+                        },
+                        {
+                          "no": "B501-2-1-2-2",
+                          "name": "SB/SBm级护栏",
+                          "unit": "m",
+                          "price": 32.77,
+                          "children": []
+                        }
+                      ]
+                    },
+                    {
+                      "no": "B501-2-1-3",
+                      "name": "过渡板",
+                      "unit": "m",
+                      "price": 26.91,
+                      "children": []
+                    },
+                    {
+                      "no": "B501-2-1-4",
+                      "name": "三波与桥头搭接板",
+                      "unit": "处",
+                      "price": 40.57,
+                      "children": []
+                    }
+                  ]
+                },
+                {
+                  "no": "B501-2-3",
+                  "name": "立柱更换",
+                  "unit": "根",
+                  "price": null,
+                  "children": [
+                    {
+                      "no": "B501-2-3-1",
+                      "name": "土基立柱",
+                      "unit": "根",
+                      "price": 129.47,
+                      "children": []
+                    },
+                    {
+                      "no": "B501-2-3-3",
+                      "name": "混凝土基立柱（小桥、通道、明涵等构造物上）",
+                      "unit": "套",
+                      "price": 391.04,
+                      "children": []
+                    },
+                    {
+                      "no": "B501-2-3-4",
+                      "name": "三波板立柱",
+                      "unit": "根",
+                      "price": 153.92,
+                      "children": []
+                    }
+                  ]
+                },
+                {
+                  "no": "B501-2-4",
+                  "name": "防阻块更换",
+                  "unit": "个",
+                  "price": 5.03,
+                  "children": []
+                },
+                {
+                  "no": "B501-2-6",
+                  "name": "端头更换",
+                  "unit": "",
+                  "price": null,
+                  "children": [
+                    {
+                      "no": "B501-2-6-1",
+                      "name": "分设型圆头式端头",
+                      "unit": "个",
+                      "price": 38.01,
+                      "children": []
+                    },
+                    {
+                      "no": "B501-2-6-3",
+                      "name": "组合型圆端头",
+                      "unit": "个",
+                      "price": 52.93,
+                      "children": []
+                    }
+                  ]
+                },
+                {
+                  "no": "B501-2-7",
+                  "name": "柱帽更换",
+                  "unit": "个",
+                  "price": 4.41,
+                  "children": []
+                },
+                {
+                  "no": "B501-2-8",
+                  "name": "连接螺栓更换",
+                  "unit": "套",
+                  "price": 0.45,
+                  "children": []
+                }
+              ]
+            },
+            {
+              "no": "B501-3",
+              "name": "波形梁护栏线形调整",
+              "unit": "",
+              "price": null,
+              "children": [
+                {
+                  "no": "B501-3-1",
+                  "name": "波形板线形调整",
+                  "unit": "m",
+                  "price": 0.69,
+                  "children": []
+                },
+                {
+                  "no": "B501-3-2",
+                  "name": "立柱调整",
+                  "unit": "根",
+                  "price": 34.68,
+                  "children": []
+                }
+              ]
+            },
+            {
+              "no": "B501-4",
+              "name": "砼护栏维修",
+              "unit": "",
+              "price": null,
+              "children": [
+                {
+                  "no": "B501-4-1",
+                  "name": "混凝土防撞护栏",
+                  "unit": "立方米(m³)",
+                  "price": 583.5,
+                  "children": []
+                },
+                {
+                  "no": "B501-4-2",
+                  "name": "钢筋混凝土防撞护栏",
+                  "unit": "立方米(m³)",
+                  "price": 782.8,
+                  "children": []
+                },
+                {
+                  "no": "B501-4-3",
+                  "name": "砼护栏表面砂浆修复",
+                  "unit": "m²",
+                  "price": 27.67,
+                  "children": []
+                }
+              ]
+            },
+            {
+              "no": "B501-5",
+              "name": "活动护栏更换维修",
+              "unit": "",
+              "price": null,
+              "children": [
+                {
+                  "no": "B501-5-2",
+                  "name": "预应力活动护栏",
+                  "unit": "m",
+                  "price": 1186.36,
+                  "children": []
+                },
+                {
+                  "no": "B501-5-3",
+                  "name": "组合式活动护栏",
+                  "unit": "m",
+                  "price": 1688.62,
+                  "children": []
+                }
+              ]
+            },
+            {
+              "no": "B501-6",
+              "name": "防撞垫",
+              "unit": "",
+              "price": null,
+              "children": [
+                {
+                  "no": "B501-6-1",
+                  "name": "导向防撞垫",
+                  "unit": "",
+                  "price": null,
+                  "children": [
+                    {
+                      "no": "B501-6-1-1",
+                      "name": "三（TS）级",
+                      "unit": "套",
+                      "price": 21463.52,
+                      "children": []
+                    }
+                  ]
+                }
+              ]
+            }
+          ]
+        },
+        {
+          "no": "B502",
+          "name": "防眩设施修复",
+          "unit": "",
+          "price": null,
+          "children": [
+            {
+              "no": "B502-1",
+              "name": "防眩板",
+              "unit": "",
+              "price": null,
+              "children": [
+                {
+                  "no": "B502-1-1",
+                  "name": "防眩板(含支座)",
+                  "unit": "套",
+                  "price": 92.46,
+                  "children": []
+                },
+                {
+                  "no": "B502-1-2",
+                  "name": "防眩板(不含支座)",
+                  "unit": "块",
+                  "price": 53.78,
+                  "children": []
+                },
+                {
+                  "no": "B502-1-3",
+                  "name": "桥梁防眩板(不含支座)",
+                  "unit": "块",
+                  "price": 53.78,
+                  "children": []
+                },
+                {
+                  "no": "B502-1-4",
+                  "name": "桥梁防眩板(含支座)",
+                  "unit": "套",
+                  "price": 87.42,
+                  "children": []
+                },
+                {
+                  "no": "B502-1-5",
+                  "name": "支架",
+                  "unit": "m",
+                  "price": 38.68,
+                  "children": []
+                }
+              ]
+            },
+            {
+              "no": "B502-2",
+              "name": "防眩网",
+              "unit": "m²",
+              "price": 54.45,
+              "children": []
+            }
+          ]
+        },
+        {
+          "no": "B503",
+          "name": "交通标志修复",
+          "unit": "",
+          "price": null,
+          "children": [
+            {
+              "no": "B503-1",
+              "name": "交通标志牌",
+              "unit": "",
+              "price": null,
+              "children": [
+                {
+                  "no": "B503-1-1",
+                  "name": "标志牌版面更换",
+                  "unit": "",
+                  "price": null,
+                  "children": [
+                    {
+                      "no": "B503-1-1-1",
+                      "name": "反光标志牌（铝合金板）",
+                      "unit": "m²",
+                      "price": 1567.13,
+                      "children": []
+                    }
+                  ]
+                },
+                {
+                  "no": "B503-1-2",
+                  "name": "反光膜更换",
+                  "unit": "",
+                  "price": null,
+                  "children": [
+                    {
+                      "no": "B503-1-2-1",
+                      "name": "一级反光膜",
+                      "unit": "m²",
+                      "price": 467.82,
+                      "children": []
+                    },
+                    {
+                      "no": "B503-1-2-2",
+                      "name": "二级反光膜",
+                      "unit": "m²",
+                      "price": 368.82,
+                      "children": []
+                    }
+                  ]
+                },
+                {
+                  "no": "B503-1-3",
+                  "name": "标志杆、立柱、法兰钢构件更换",
+                  "unit": "kg",
+                  "price": 9.37,
+                  "children": []
+                },
+                {
+                  "no": "B503-1-4",
+                  "name": "基础混凝土修补",
+                  "unit": "",
+                  "price": null,
+                  "children": [
+                    {
+                      "no": "B503-1-4-1",
+                      "name": "C25混凝土",
+                      "unit": "立方米(m³)",
+                      "price": 719.43,
+                      "children": []
+                    }
+                  ]
+                }
+              ]
+            },
+            {
+              "no": "B503-2",
+              "name": "里程牌（碑）更换",
+              "unit": "个",
+              "price": 482.29,
+              "children": []
+            },
+            {
+              "no": "B503-3",
+              "name": "公路界碑更换",
+              "unit": "个",
+              "price": 0.0,
+              "children": []
+            },
+            {
+              "no": "B503-4",
+              "name": "百米牌(桩)更换",
+              "unit": "个",
+              "price": 64.6,
+              "children": []
+            },
+            {
+              "no": "B503-5",
+              "name": "示警桩更换",
+              "unit": "",
+              "price": null,
+              "children": [
+                {
+                  "no": "B503-5-2",
+                  "name": "PU柔性示警桩",
+                  "unit": "根",
+                  "price": 43.83,
+                  "children": []
+                }
+              ]
+            },
+            {
+              "no": "B503-6",
+              "name": "防撞桶",
+              "unit": "个",
+              "price": 617.5,
+              "children": []
+            }
+          ]
+        },
+        {
+          "no": "B504",
+          "name": "路面导向设施修复",
+          "unit": "",
+          "price": null,
+          "children": [
+            {
+              "no": "B504-1",
+              "name": "道路标线",
+              "unit": "",
+              "price": null,
+              "children": [
+                {
+                  "no": "B504-1-1",
+                  "name": "热熔标线",
+                  "unit": "m²",
+                  "price": 49.86,
+                  "children": []
+                },
+                {
+                  "no": "B504-1-2",
+                  "name": "清除标线",
+                  "unit": "m²",
+                  "price": 10.55,
+                  "children": []
+                },
+                {
+                  "no": "B504-1-3",
+                  "name": "减速（振动）标线",
+                  "unit": "m²",
+                  "price": 160.2,
+                  "children": []
+                },
+                {
+                  "no": "B504-1-4",
+                  "name": "彩色标线",
+                  "unit": "m²",
+                  "price": 216.01,
+                  "children": []
+                },
+                {
+                  "no": "B504-1-5",
+                  "name": "全天候雨夜标线",
+                  "unit": "m²",
+                  "price": 51.3,
+                  "children": []
+                }
+              ]
+            },
+            {
+              "no": "B504-2",
+              "name": "突起路标更换",
+              "unit": "",
+              "price": null,
+              "children": [
+                {
+                  "no": "B504-2-2",
+                  "name": "铝合金道钉",
+                  "unit": "",
+                  "price": null,
+                  "children": [
+                    {
+                      "no": "B504-2-2-1",
+                      "name": "单面反光",
+                      "unit": "个",
+                      "price": 14.12,
+                      "children": []
+                    }
+                  ]
+                }
+              ]
+            },
+            {
+              "no": "B504-3",
+              "name": "轮廓标更换",
+              "unit": "",
+              "price": null,
+              "children": [
+                {
+                  "no": "B504-3-2",
+                  "name": "附着式轮廓标",
+                  "unit": "个",
+                  "price": 69.22,
+                  "children": []
+                },
+                {
+                  "no": "B504-3-3",
+                  "name": "反光膜更换",
+                  "unit": "个",
+                  "price": 14.25,
+                  "children": []
+                }
+              ]
+            }
+          ]
+        },
+        {
+          "no": "B505",
+          "name": "隔离栅与防落物网、防撞墩更换维修",
+          "unit": "",
+          "price": null,
+          "children": [
+            {
+              "no": "B505-1",
+              "name": "浸塑网",
+              "unit": "m²",
+              "price": 29.48,
+              "children": []
+            },
+            {
+              "no": "B505-2",
+              "name": "刺铁丝网",
+              "unit": "m²",
+              "price": 34.34,
+              "children": []
+            },
+            {
+              "no": "B505-4",
+              "name": "钢立柱",
+              "unit": "根",
+              "price": 54.22,
+              "children": []
+            },
+            {
+              "no": "B505-5",
+              "name": "防落物网",
+              "unit": "m²",
+              "price": 141.41,
+              "children": []
+            },
+            {
+              "no": "B505-6",
+              "name": "防撞墩",
+              "unit": "立方米(m³)",
+              "price": 1140.0,
+              "children": []
+            },
+            {
+              "no": "B505-7",
+              "name": "基础更换维修",
+              "unit": "立方米(m³)",
+              "price": 807.5,
+              "children": []
+            }
+          ]
+        },
+        {
+          "no": "B506",
+          "name": "油漆翻新",
+          "unit": "",
+          "price": null,
+          "children": [
+            {
+              "no": "B506-1",
+              "name": "金属构件漆面",
+              "unit": "",
+              "price": null,
+              "children": [
+                {
+                  "no": "B506-1-2",
+                  "name": "收费岛防撞柱",
+                  "unit": "m²",
+                  "price": 61.75,
+                  "children": []
+                },
+                {
+                  "no": "B506-1-6",
+                  "name": "中分带活动护栏",
+                  "unit": "m²",
+                  "price": 61.75,
+                  "children": []
+                },
+                {
+                  "no": "B506-1-8",
+                  "name": "波形钢板护栏",
+                  "unit": "m²",
+                  "price": 61.75,
+                  "children": []
+                },
+                {
+                  "no": "B506-1-9",
+                  "name": "钢结构桥",
+                  "unit": "m²",
+                  "price": 114.0,
+                  "children": []
+                }
+              ]
+            },
+            {
+              "no": "B506-2",
+              "name": "混凝土构件漆面",
+              "unit": "",
+              "price": null,
+              "children": [
+                {
+                  "no": "B506-2-1",
+                  "name": "收费岛",
+                  "unit": "m²",
+                  "price": 61.75,
+                  "children": []
+                },
+                {
+                  "no": "B506-2-4",
+                  "name": "水泥混凝土防撞墩",
+                  "unit": "m²",
+                  "price": 61.75,
+                  "children": []
+                }
+              ]
+            }
+          ]
+        },
+        {
+          "no": "B507",
+          "name": "收费设施维修",
+          "unit": "",
+          "price": null,
+          "children": [
+            {
+              "no": "B507-1",
+              "name": "收费亭防撞柱维修",
+              "unit": "m",
+              "price": 19.0,
+              "children": []
+            },
+            {
+              "no": "B507-2",
+              "name": "收费大棚维修",
+              "unit": "m²",
+              "price": 332.5,
+              "children": []
+            },
+            {
+              "no": "B507-3",
+              "name": "收费岛维修",
+              "unit": "立方米(m³)",
+              "price": 1425.0,
+              "children": []
+            },
+            {
+              "no": "B507-4",
+              "name": "收费设施贴膜",
+              "unit": "m²",
+              "price": 332.5,
+              "children": []
+            },
+            {
+              "no": "B507-6",
+              "name": "屋面卷材防水",
+              "unit": "m²",
+              "price": 114.0,
+              "children": []
+            },
+            {
+              "no": "B507-7",
+              "name": "限高门架更换维修",
+              "unit": "",
+              "price": null,
+              "children": [
+                {
+                  "no": "B507-7-1",
+                  "name": "横梁",
+                  "unit": "根",
+                  "price": 28500.0,
+                  "children": []
+                },
+                {
+                  "no": "B507-7-2",
+                  "name": "立柱",
+                  "unit": "根",
+                  "price": 14250.0,
+                  "children": []
+                },
+                {
+                  "no": "B507-7-3",
+                  "name": "标志牌",
+                  "unit": "m²",
+                  "price": 1425.0,
+                  "children": []
+                }
+              ]
+            },
+            {
+              "no": "B507-9",
+              "name": "太阳能黄闪灯",
+              "unit": "",
+              "price": null,
+              "children": [
+                {
+                  "no": "B507-9-1",
+                  "name": "太阳能黄闪灯（含立柱）",
+                  "unit": "套",
+                  "price": 1900.0,
+                  "children": []
+                }
+              ]
+            },
+            {
+              "no": "B507-11",
+              "name": "收费站铝塑板维修",
+              "unit": "m²",
+              "price": 427.5,
+              "children": []
+            }
+          ]
+        },
+        {
+          "no": "B508",
+          "name": "其他设施",
+          "unit": "",
+          "price": null,
+          "children": [
+            {
+              "no": "B508-1",
+              "name": "交通锥更换",
+              "unit": "个",
+              "price": 33.25,
+              "children": []
+            },
+            {
+              "no": "B508-2",
+              "name": "活动水泥墩维修更换",
+              "unit": "立方米(m³)",
+              "price": 760.0,
+              "children": []
+            },
+            {
+              "no": "B508-3",
+              "name": "水码更换",
+              "unit": "",
+              "price": null,
+              "children": [
+                {
+                  "no": "B508-3-1",
+                  "name": "常规水码",
+                  "unit": "个",
+                  "price": 427.5,
+                  "children": []
+                }
+              ]
+            },
+            {
+              "no": "B508-4",
+              "name": "声屏障更换维修",
+              "unit": "",
+              "price": null,
+              "children": [
+                {
+                  "no": "B508-4-1",
+                  "name": "轻型声屏障",
+                  "unit": "m²",
+                  "price": 540.0,
+                  "children": []
+                },
+                {
+                  "no": "B508-4-8",
+                  "name": "国标H钢立柱（L2.5m*H2.5m）",
+                  "unit": "根",
+                  "price": 427.5,
+                  "children": []
+                },
+                {
+                  "no": "B508-4-9",
+                  "name": "国标H钢立柱（L2.5m*H3.0m）",
+                  "unit": "根",
+                  "price": 475.0,
+                  "children": []
+                }
+              ]
+            },
+            {
+              "no": "B508-5",
+              "name": "减速带更换维修",
+              "unit": "m",
+              "price": 152.21,
+              "children": [
+                {
+                  "no": "B508-4-13",
+                  "name": "混凝土基础",
+                  "unit": "立方米(m³)",
+                  "price": 807.5,
+                  "children": []
+                }
+              ]
+            }
+          ]
+        }
+      ]
+    },
+    {
+      "no": "3-6",
+      "name": "第六节绿化",
+      "code": "3-6LHB6",
+      "items": [
+        {
+          "no": "B601",
+          "name": "补植",
+          "unit": "",
+          "price": null,
+          "children": [
+            {
+              "no": "B601-1",
+              "name": "乔木",
+              "unit": "",
+              "price": null,
+              "children": [
+                {
+                  "no": "B601-1-9",
+                  "name": "笔柏（截顶高160cm，截顶处冠幅≧20cm）",
+                  "unit": "株",
+                  "price": 141.86,
+                  "children": []
+                }
+              ]
+            },
+            {
+              "no": "B601-4",
+              "name": "草皮",
+              "unit": "",
+              "price": null,
+              "children": [
+                {
+                  "no": "B601-4-1",
+                  "name": "草皮",
+                  "unit": "m²",
+                  "price": 14.13,
+                  "children": []
+                },
+                {
+                  "no": "B601-4-2",
+                  "name": "人工草皮",
+                  "unit": "m²",
+                  "price": 14.13,
+                  "children": []
+                }
+              ]
+            }
+          ]
+        },
+        {
+          "no": "B602",
+          "name": "砍伐清理杂树、杂草",
+          "unit": "",
+          "price": null,
+          "children": [
+            {
+              "no": "B602-1",
+              "name": "砍伐清理杂树、杂草",
+              "unit": "m²",
+              "price": 1.02,
+              "children": []
+            }
+          ]
+        },
+        {
+          "no": "B603",
+          "name": "绿化修剪",
+          "unit": "",
+          "price": null,
+          "children": [
+            {
+              "no": "B603-1",
+              "name": "中分带",
+              "unit": "km",
+              "price": 792.13,
+              "children": []
+            }
+          ]
+        }
+      ]
+    },
+    {
+      "no": "3-9",
+      "name": "第九节其他",
+      "code": "3-9QTB9",
+      "items": [
+        {
+          "no": "B901",
+          "name": "小型预制构件维修",
+          "unit": "",
+          "price": null,
+          "children": [
+            {
+              "no": "B901-1",
+              "name": "混凝土预制实心砖",
+              "unit": "",
+              "price": null,
+              "children": [
+                {
+                  "no": "B901-1-4",
+                  "name": "中分带普通防水盖板",
+                  "unit": "m²",
+                  "price": 110.39,
+                  "children": []
+                },
+                {
+                  "no": "B901-1-6",
+                  "name": "路缘石",
+                  "unit": "m",
+                  "price": 64.88,
+                  "children": []
+                }
+              ]
+            },
+            {
+              "no": "B901-2",
+              "name": "混凝土预制空心砖",
+              "unit": "",
+              "price": null,
+              "children": [
+                {
+                  "no": "B901-2-3",
+                  "name": "场地植草空心砖",
+                  "unit": "块",
+                  "price": 9.5,
+                  "children": []
+                }
+              ]
+            },
+            {
+              "no": "B901-3",
+              "name": "水沟（井）砼盖板",
+              "unit": "",
+              "price": null,
+              "children": [
+                {
+                  "no": "B901-3-1",
+                  "name": "砼盖板",
+                  "unit": "立方米(m³)",
+                  "price": 646.51,
+                  "children": []
+                },
+                {
+                  "no": "B901-3-2",
+                  "name": "钢筋砼盖板",
+                  "unit": "立方米(m³)",
+                  "price": 966.49,
+                  "children": []
+                }
+              ]
+            },
+            {
+              "no": "B901-4",
+              "name": "水沟（井）金属盖板",
+              "unit": "",
+              "price": null,
+              "children": [
+                {
+                  "no": "B901-4-1",
+                  "name": "钢盖板",
+                  "unit": "kg",
+                  "price": 8.27,
+                  "children": []
+                },
+                {
+                  "no": "B901-4-2",
+                  "name": "铸铁盖板",
+                  "unit": "kg",
+                  "price": 13.21,
+                  "children": []
+                }
+              ]
+            }
+          ]
+        },
+        {
+          "no": "B902",
+          "name": "防灾措施",
+          "unit": "",
+          "price": null,
+          "children": [
+            {
+              "no": "B902-1",
+              "name": "预防路面结冰",
+              "unit": "",
+              "price": null,
+              "children": [
+                {
+                  "no": "B902-1-2",
+                  "name": "撒融雪剂（甲供材）",
+                  "unit": "t",
+                  "price": 522.5,
+                  "children": []
+                },
+                {
+                  "no": "B902-1-3",
+                  "name": "除雪、除冰（半幅双车道）",
+                  "unit": "km·次",
+                  "price": 418.0,
+                  "children": []
+                }
+              ]
+            },
+            {
+              "no": "B902-3",
+              "name": "防风防汛措施",
+              "unit": "",
+              "price": null,
+              "children": [
+                {
+                  "no": "B902-3-3",
+                  "name": "铺设彩条布",
+                  "unit": "m²",
+                  "price": 14.25,
+                  "children": []
+                },
+                {
+                  "no": "B902-3-4",
+                  "name": "砍伐危险行道树",
+                  "unit": "株",
+                  "price": 171.0,
+                  "children": []
+                }
+              ]
+            },
+            {
+              "no": "B902-4",
+              "name": "路基边坡灭火",
+              "unit": "",
+              "price": null,
+              "children": [
+                {
+                  "no": "B902-4-1",
+                  "name": "小型规模（30㎡以内）",
+                  "unit": "处",
+                  "price": 2375.0,
+                  "children": []
+                },
+                {
+                  "no": "B902-4-2",
+                  "name": "中型规模（300㎡以内）",
+                  "unit": "处",
+                  "price": 9500.0,
+                  "children": []
+                }
+              ]
+            }
+          ]
+        },
+        {
+          "no": "B903",
+          "name": "清理事故现场",
+          "unit": "",
+          "price": null,
+          "children": [
+            {
+              "no": "B903-1",
+              "name": "小型清障（4小时以内）",
+              "unit": "宗",
+              "price": 950.0,
+              "children": []
+            },
+            {
+              "no": "B903-2",
+              "name": "中型清障（4～12小时）",
+              "unit": "宗",
+              "price": 4750.0,
+              "children": []
+            },
+            {
+              "no": "B903-3",
+              "name": "大型清障（12小时以上）",
+              "unit": "宗",
+              "price": 9500.0,
+              "children": []
+            }
+          ]
+        },
+        {
+          "no": "B904",
+          "name": "交通管制工程",
+          "unit": "",
+          "price": null,
+          "children": [
+            {
+              "no": "B904-1",
+              "name": "小型规模（1km以内）",
+              "unit": "天",
+              "price": 754.35,
+              "children": []
+            },
+            {
+              "no": "B904-2",
+              "name": "中型规模（1～2km以内）",
+              "unit": "天",
+              "price": 1508.7,
+              "children": []
+            },
+            {
+              "no": "B904-3",
+              "name": "大型规模（2km以上）",
+              "unit": "天",
+              "price": 2263.05,
+              "children": []
+            },
+            {
+              "no": "B905-2",
+              "name": "材料",
+              "unit": "",
+              "price": null,
+              "children": [
+                {
+                  "no": "B905-2-1",
+                  "name": "水泥",
+                  "unit": "t",
+                  "price": 475.0,
+                  "children": []
+                },
+                {
+                  "no": "B905-2-2",
+                  "name": "砂",
+                  "unit": "立方米(m³)",
+                  "price": 237.5,
+                  "children": []
+                },
+                {
+                  "no": "B905-2-3",
+                  "name": "碎石",
+                  "unit": "立方米(m³)",
+                  "price": 142.5,
+                  "children": []
+                }
+              ]
+            },
+            {
+              "no": "B905-3",
+              "name": "机械",
+              "unit": "",
+              "price": null,
+              "children": [
+                {
+                  "no": "B905-3-1",
+                  "name": "装载机",
+                  "unit": "台班",
+                  "price": 1140.0,
+                  "children": []
+                },
+                {
+                  "no": "B905-3-2",
+                  "name": "工具车",
+                  "unit": "台班",
+                  "price": 475.0,
+                  "children": []
+                },
+                {
+                  "no": "B905-3-3",
+                  "name": "洒水车",
+                  "unit": "台班",
+                  "price": 950.0,
+                  "children": []
+                },
+                {
+                  "no": "B905-3-4",
+                  "name": "载货汽车",
+                  "unit": "",
+                  "price": null,
+                  "children": [
+                    {
+                      "no": "B905-3-4-1",
+                      "name": "5t以内载货汽车",
+                      "unit": "台班",
+                      "price": 427.5,
+                      "children": []
+                    }
+                  ]
+                },
+                {
+                  "no": "B905-3-5",
+                  "name": "挖掘机",
+                  "unit": "台班",
+                  "price": 1140.0,
+                  "children": []
+                },
+                {
+                  "no": "B905-3-6",
+                  "name": "平板拖车",
+                  "unit": "台班",
+                  "price": 1900.0,
+                  "children": []
+                },
+                {
+                  "no": "B905-3-7",
+                  "name": "柴油发电机组",
+                  "unit": "台班",
+                  "price": 760.0,
+                  "children": []
+                },
+                {
+                  "no": "B905-3-8",
+                  "name": "汽车式起重机",
+                  "unit": "",
+                  "price": null,
+                  "children": [
+                    {
+                      "no": "B905-3-8-2",
+                      "name": "15t以内汽车式起重机",
+                      "unit": "台班",
+                      "price": 1045.25,
+                      "children": []
+                    }
+                  ]
+                },
+                {
+                  "no": "B905-3-9",
+                  "name": "吊车",
+                  "unit": "台班",
+                  "price": 1900.0,
+                  "children": []
+                },
+                {
+                  "no": "B905-3-10",
+                  "name": "小型工程车",
+                  "unit": "台班",
+                  "price": 475.0,
+                  "children": []
+                },
+                {
+                  "no": "B905-3-11",
+                  "name": "水泵",
+                  "unit": "台班",
+                  "price": 285.0,
+                  "children": []
+                },
+                {
+                  "no": "B905-3-18",
+                  "name": "自卸汽车",
+                  "unit": "",
+                  "price": null,
+                  "children": [
+                    {
+                      "no": "B905-3-18-5",
+                      "name": "自卸汽车（20T以上）",
+                      "unit": "台班",
+                      "price": 1425.0,
+                      "children": []
+                    },
+                    {
+                      "no": "B905-3-18-6",
+                      "name": "桥检车",
+                      "unit": "台班",
+                      "price": 2280.0,
+                      "children": []
+                    },
+                    {
+                      "no": "B905-3-18-7",
+                      "name": "防撞缓冲车",
+                      "unit": "台班",
+                      "price": 1900.0,
+                      "children": []
+                    }
+                  ]
+                }
+              ]
+            }
+          ]
+        }
+      ]
+    }
+  ],
+  "stats": {
+    "chapters": 6,
+    "items": 294,
+    "priced": 205,
+    "zero_price": 9
+  }
+}
