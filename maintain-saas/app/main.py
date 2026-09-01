@@ -1,0 +1,155 @@
+# -*- coding: utf-8 -*-
+"""FastAPI 入口：养护管理 SaaS API"""
+import json
+import sys
+import time
+import uuid
+from pathlib import Path
+
+sys.path.insert(0, str(Path(__file__).resolve().parent.parent))
+
+from fastapi import FastAPI, File, UploadFile, HTTPException
+from fastapi.responses import FileResponse, StreamingResponse
+from pydantic import BaseModel
+
+from app import db
+from app.services import ask_pipeline
+from app.services import import_excel
+from app.services import retrieval
+
+app = FastAPI(title="养护管理 SaaS API", version="0.1.0")
+
+# 启动时初始化元数据库
+db.init_db()
+
+# 导入任务暂存（开发期内存态；生产切 Celery/DB）
+_import_tasks: dict = {}
+
+
+class AskRequest(BaseModel):
+    query: str
+    tenant_id: int | str = 1
+
+
+class AskResponse(BaseModel):
+    tenant_id: int | str
+    query: str
+    search_latency_s: float
+    general_hits: list
+    tenant_hits: list
+    answer: str
+    llm_latency_s: float
+    eval_tokens: int
+    model: str
+
+
+class RegisterRequest(BaseModel):
+    name: str
+    code: str
+
+
+@app.get("/health")
+def health():
+    return {"status": "ok", "llm": "qwen3.5:4b", "embed": "bge-m3"}
+
+
+@app.post("/api/v1/ask", response_model=AskResponse)
+def ask(req: AskRequest):
+    return ask_pipeline.ask(req.query, req.tenant_id)
+
+
+@app.post("/api/v1/ask/stream")
+def ask_stream(req: AskRequest):
+    """SSE 流式提问：先发 search 事件，再逐段发 token 事件，最后发 done 事件"""
+    def event_stream():
+        for ev in ask_pipeline.ask_stream(req.query, req.tenant_id):
+            data = json.dumps(ev["data"], ensure_ascii=False)
+            yield f"event: {ev['event']}\ndata: {data}\n\n"
+    return StreamingResponse(event_stream(), media_type="text/event-stream")
+
+
+@app.post("/api/v1/auth/register")
+def register(req: RegisterRequest):
+    """租户注册：写元数据 + 自动创建向量集合 collection_tenant_{code}"""
+    try:
+        tenant = db.create_tenant(req.name, req.code)
+    except ValueError as e:
+        raise HTTPException(status_code=400, detail=str(e))
+    # 自动创建向量集合
+    client = retrieval.get_client()
+    collection = f"collection_tenant_{tenant['code']}"
+    retrieval.ensure_collection(client, collection)
+    return {"tenant": tenant, "collection": collection, "status": "created"}
+
+
+@app.get("/api/v1/auth/tenants")
+def tenants():
+    """租户列表"""
+    return db.list_tenants()
+
+
+@app.get("/api/v1/knowledge/template")
+def download_template():
+    """下载 Excel 台账导入模板"""
+    path = Path(__file__).resolve().parent.parent / "data" / "台账导入模板.xlsx"
+    if not path.exists():
+        raise HTTPException(status_code=404, detail="模板未生成，请先运行 scripts/make_excel_template.py")
+    return FileResponse(path, filename="台账导入模板.xlsx", media_type="application/vnd.openxmlformats-officedocument.spreadsheetml.sheet")
+
+
+@app.post("/api/v1/knowledge/import")
+async def import_ledger(tenant_id: int | str = 1, file: UploadFile = File(...)):
+    """上传 Excel 台账（同步导入；数据量小时足够，量大再改异步）"""
+    if not file.filename.endswith((".xlsx", ".xls")):
+        raise HTTPException(status_code=400, detail="仅支持 .xlsx/.xls 文件")
+    data = await file.read()
+    result = import_excel.import_excel(data, tenant_id, file.filename)
+    task_id = str(uuid.uuid4())[:8]
+    _import_tasks[task_id] = {**result, "status": "success", "created_at": time.time()}
+    return {"task_id": task_id, **result}
+
+
+@app.get("/api/v1/knowledge/import/{task_id}")
+def import_status(task_id: str):
+    task = _import_tasks.get(task_id)
+    if not task:
+        raise HTTPException(status_code=404, detail="任务不存在")
+    return task
+
+
+@app.get("/api/v1/knowledge/collections")
+def list_collections():
+    """列出向量库所有集合（调试用）"""
+    client = retrieval.get_client()
+    return [c.name for c in client.get_collections().collections]
+
+
+@app.get("/api/v1/knowledge/points")
+def list_points(collection: str, limit: int = 200):
+    """列出指定集合的全部数据点（向量内容，供数据浏览页使用）"""
+    client = retrieval.get_client()
+    if collection not in [c.name for c in client.get_collections().collections]:
+        raise HTTPException(status_code=404, detail=f"集合不存在: {collection}")
+    points, offset, out = [], None, []
+    while True:
+        batch, offset = client.scroll(
+            collection_name=collection, limit=min(limit, 200), offset=offset,
+            with_payload=True, with_vectors=False,
+        )
+        out.extend([
+            {"id": str(p.id), "score": None, "payload": p.payload}
+            for p in batch
+        ])
+        if offset is None or len(out) >= limit:
+            break
+    info = client.get_collection(collection)
+    return {"collection": collection, "count": len(out), "points": out[:limit]}
+
+
+@app.get("/admin")
+def admin_page():
+    """数据浏览页（租户 + 向量集合内容）"""
+    html = (Path(__file__).resolve().parent.parent / "app" / "static" / "admin.html")
+    if html.exists():
+        return FileResponse(html)
+    raise HTTPException(status_code=404, detail="admin.html 未生成")

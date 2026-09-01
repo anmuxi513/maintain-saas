@@ -1,0 +1,27 @@
+import { createRouter, createWebHashHistory } from 'vue-router'
+
+// 使用 hash 模式：构建产物可被任意静态服务器直接托管
+const router = createRouter({
+  history: createWebHashHistory(),
+  routes: [
+    { path: '/', redirect: '/chat' },
+    {
+      path: '/chat',
+      name: 'chat',
+      component: () => import('../views/ChatView.vue'),
+    },
+    {
+      path: '/knowledge',
+      name: 'knowledge',
+      component: () => import('../views/KnowledgeView.vue'),
+    },
+    {
+      path: '/vector-kb',
+      name: 'vector-kb',
+      component: () => import('../views/VectorKBView.vue'),
+    },
+    { path: '/:pathMatch(.*)*', redirect: '/chat' },
+  ],
+})
+
+export default router

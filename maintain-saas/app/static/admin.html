@@ -1,0 +1,185 @@
+<!DOCTYPE html>
+<html lang="zh-CN">
+<head>
+<meta charset="UTF-8" />
+<meta name="viewport" content="width=device-width, initial-scale=1.0" />
+<title>养护管理 · 数据浏览</title>
+<style>
+  :root {
+    --color-primary: #1e40af;
+    --color-on-primary: #ffffff;
+    --color-secondary: #3b82f6;
+    --color-accent: #16a34a;
+    --color-background: #eff6ff;
+    --color-foreground: #1e3a8a;
+    --color-card: #ffffff;
+    --color-muted: #e9eff5;
+    --color-muted-foreground: #475569;
+    --color-border: #bfdbfe;
+    --font-heading: 'Segoe UI', 'Microsoft YaHei', system-ui, sans-serif;
+    --font-body: -apple-system, 'Segoe UI', 'Microsoft YaHei', system-ui, sans-serif;
+    --font-mono: Consolas, 'Courier New', monospace;
+    --radius-lg: 12px;
+    --radius-md: 8px;
+    --shadow-md: 0 4px 12px rgba(30, 64, 175, 0.08);
+  }
+  * { box-sizing: border-box; }
+  body {
+    margin: 0;
+    font-family: var(--font-body);
+    font-size: 14px;
+    line-height: 1.5;
+    color: var(--color-foreground);
+    background: var(--color-background);
+    -webkit-font-smoothing: antialiased;
+  }
+  .page { max-width: 1100px; margin: 0 auto; padding: 28px 20px 60px; }
+  header.top { display: flex; align-items: center; justify-content: space-between; gap: 16px; margin-bottom: 24px; flex-wrap: wrap; }
+  h1 { font-family: var(--font-heading); font-size: 22px; margin: 0; }
+  .sub { color: var(--color-muted-foreground); font-size: 13px; margin-top: 4px; }
+  .badge { display: inline-flex; align-items: center; gap: 6px; padding: 5px 12px; border-radius: 999px; font-size: 12px; font-weight: 600; background: var(--color-muted); color: var(--color-primary); border: 1px solid var(--color-border); }
+  .badge .dot { width: 7px; height: 7px; border-radius: 50%; background: #16a34a; }
+
+  .card { background: var(--color-card); border: 1px solid var(--color-border); border-radius: var(--radius-lg); padding: 20px; margin-bottom: 20px; box-shadow: var(--shadow-md); }
+  .card h2 { font-family: var(--font-heading); font-size: 16px; margin: 0 0 12px; display: flex; align-items: center; gap: 10px; }
+  .card h2 .count { font-size: 12px; color: var(--color-muted-foreground); font-weight: 500; }
+
+  /* 租户卡片 */
+  .tenant-grid { display: grid; grid-template-columns: repeat(auto-fill, minmax(240px, 1fr)); gap: 12px; }
+  .tenant-card { border: 1px solid var(--color-border); border-radius: var(--radius-md); padding: 14px 16px; transition: all 0.2s ease; }
+  .tenant-card:hover { border-color: var(--color-secondary); box-shadow: var(--shadow-md); }
+  .tenant-card .t-name { font-weight: 700; font-size: 15px; }
+  .tenant-card .t-code { font-family: var(--font-mono); font-size: 12px; color: var(--color-secondary); margin-top: 2px; }
+  .tenant-card .t-col { font-size: 11px; color: var(--color-muted-foreground); margin-top: 6px; word-break: break-all; }
+
+  /* 集合导航 */
+  .col-tabs { display: flex; flex-wrap: wrap; gap: 8px; margin-bottom: 14px; }
+  .col-tab { padding: 7px 14px; border: 1px solid var(--color-border); border-radius: 999px; background: var(--color-card); color: var(--color-muted-foreground); font-size: 13px; font-weight: 600; cursor: pointer; transition: all 0.2s ease; }
+  .col-tab:hover { border-color: var(--color-secondary); color: var(--color-primary); }
+  .col-tab.active { background: linear-gradient(135deg, var(--color-primary), #2563eb); color: #fff; border-color: transparent; }
+
+  /* 数据点 */
+  .point { border: 1px solid var(--color-border); border-radius: var(--radius-md); padding: 12px 16px; margin-bottom: 10px; background: #fafcff; }
+  .point-meta { display: flex; align-items: center; gap: 10px; margin-bottom: 6px; flex-wrap: wrap; }
+  .point-id { font-family: var(--font-mono); font-size: 11px; color: var(--color-muted-foreground); }
+  .tag { display: inline-flex; padding: 2px 8px; border-radius: 6px; font-size: 11px; font-weight: 600; background: var(--color-muted); color: var(--color-primary); }
+  .point-text { font-size: 13px; white-space: pre-wrap; word-break: break-word; color: var(--color-foreground); }
+
+  .muted { color: var(--color-muted-foreground); }
+  .loading { color: var(--color-muted-foreground); font-size: 13px; padding: 20px; text-align: center; }
+  pre { font-family: var(--font-mono); font-size: 12px; background: #0f172a; color: #e2e8f0; padding: 12px; border-radius: 8px; overflow-x: auto; }
+  @media (max-width: 640px) { .page { padding: 16px 12px 40px; } }
+</style>
+</head>
+<body>
+<div class="page">
+  <header class="top">
+    <div>
+      <h1>养护管理 · 数据浏览</h1>
+      <div class="sub">SQLite 租户元数据 + Qdrant 向量知识库（服务器模式）</div>
+    </div>
+    <span class="badge"><span class="dot"></span>Qdrant Server v1.19</span>
+  </header>
+
+  <!-- 租户 -->
+  <section class="card">
+    <h2>租户（SQLite）<span class="count" id="tenantCount"></span></h2>
+    <div class="tenant-grid" id="tenantGrid"><div class="loading">加载中…</div></div>
+  </section>
+
+  <!-- 向量集合 -->
+  <section class="card">
+    <h2>向量知识库（Qdrant）<span class="count" id="colCount"></span></h2>
+    <div class="col-tabs" id="colTabs"></div>
+    <div id="pointsArea"><div class="loading">请选择集合查看数据…</div></div>
+  </section>
+</div>
+
+<script>
+const API = '/api/v1';
+
+async function getJSON(url) {
+  const r = await fetch(url);
+  if (!r.ok) throw new Error('HTTP ' + r.status);
+  return r.json();
+}
+
+/* ---------- 租户 ---------- */
+async function loadTenants() {
+  try {
+    const rows = await getJSON(API + '/auth/tenants');
+    const grid = document.getElementById('tenantGrid');
+    document.getElementById('tenantCount').textContent = rows.length + ' 个';
+    if (!rows.length) { grid.innerHTML = '<div class="muted">暂无租户</div>'; return; }
+    grid.innerHTML = rows.map(t => `
+      <div class="tenant-card">
+        <div class="t-name">${t.name}</div>
+        <div class="t-code">code: ${t.code}</div>
+        <div class="t-col">${t.collection}</div>
+        <div class="t-col">id=${t.id} · status=${t.status} · ${t.created_at}</div>
+      </div>`).join('');
+  } catch (e) {
+    document.getElementById('tenantGrid').innerHTML = `<div class="muted">租户加载失败：${e.message}（后端是否已启动？）</div>`;
+  }
+}
+
+/* ---------- 集合 ---------- */
+let activeCol = null;
+
+async function loadCollections() {
+  try {
+    const cols = await getJSON(API + '/knowledge/collections');
+    document.getElementById('colCount').textContent = cols.length + ' 个';
+    const tabs = document.getElementById('colTabs');
+    tabs.innerHTML = cols.map(c =>
+      `<button class="col-tab ${c === activeCol ? 'active' : ''}" onclick="selectCol('${c}')">${c}</button>`
+    ).join('');
+    if (cols.length && !activeCol) selectCol(cols[0]);
+  } catch (e) {
+    document.getElementById('colTabs').innerHTML = `<div class="muted">集合加载失败：${e.message}</div>`;
+  }
+}
+
+async function selectCol(name) {
+  activeCol = name;
+  document.querySelectorAll('.col-tab').forEach(b => b.classList.toggle('active', b.textContent === name));
+  const area = document.getElementById('pointsArea');
+  area.innerHTML = '<div class="loading">加载数据…</div>';
+  try {
+    const data = await getJSON(API + '/knowledge/points?collection=' + encodeURIComponent(name) + '&limit=500');
+    if (!data.points.length) {
+      area.innerHTML = '<div class="loading">该集合暂无数据（0 条向量）</div>';
+      return;
+    }
+    area.innerHTML = data.points.map((p, i) => {
+      const pl = p.payload || {};
+      const text = pl.text || '';
+      const metaTags = Object.entries(pl)
+        .filter(([k]) => k !== 'text')
+        .map(([k, v]) => `<span class="tag">${k}: ${String(v).slice(0, 40)}</span>`)
+        .join('');
+      return `<div class="point">
+        <div class="point-meta">
+          <span class="point-id">#${i + 1} · ${p.id}</span>
+          ${metaTags}
+        </div>
+        <div class="point-text">${escapeHtml(text)}</div>
+      </div>`;
+    }).join('');
+  } catch (e) {
+    area.innerHTML = `<div class="loading">数据加载失败：${e.message}</div>`;
+  }
+}
+
+function escapeHtml(s) {
+  return String(s || '').replace(/[&<>"']/g, c => ({
+    '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;'
+  }[c]));
+}
+
+loadTenants();
+loadCollections();
+setInterval(loadTenants, 30000); // 30s 自动刷新
+</script>
+</body>
+</html>
