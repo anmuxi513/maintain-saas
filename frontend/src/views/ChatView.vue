@@ -339,6 +339,15 @@ onBeforeUnmount(() => {
           <!-- 检索命中提示（可选展开） -->
           <details v-if="chat.lastHits" class="hits-panel">
             <summary>已检索：通用库 {{ chat.lastHits.general_hits?.length || 0 }} 条 · 规范全文 {{ chat.lastHits.full_hits?.length || 0 }} 条 · 租户库 {{ chat.lastHits.tenant_hits?.length || 0 }} 条 · 检索耗时 {{ chat.lastHits.search_latency_s }}s</summary>
+            <!-- 细目清单标准价（金额依据） -->
+            <div v-if="chat.lastHits.price_standard" class="price-strip">
+              <svg width="14" height="14" viewBox="0 0 24 24" fill="none" aria-hidden="true">
+                <circle cx="12" cy="12" r="10" stroke="currentColor" stroke-width="1.8" />
+                <path d="M12 6v12M9 9c0-1.1 1.3-2 3-2s3 .9 3 2-1.3 2-3 2-3 .9-3 2 1.3 2 3 2 3-.9 3-2" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" />
+              </svg>
+              <span class="price-label">细目标准价</span>
+              <span class="price-text">{{ chat.lastHits.price_standard }}</span>
+            </div>
             <div class="hits-body">
               <div class="hits-col">
                 <div class="hits-col-title">【通用养护规范】</div>
@@ -1021,6 +1030,26 @@ onBeforeUnmount(() => {
   user-select: none;
 }
 .hits-panel summary:hover { background: var(--color-muted); }
+
+/* 细目标准价条 */
+.price-strip {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  padding: 9px 14px;
+  background: linear-gradient(90deg, #f0fdf4, #f8fafc);
+  border-bottom: 1px solid var(--color-border);
+  font-size: 12px;
+}
+.price-strip svg { color: var(--color-accent); flex-shrink: 0; }
+.price-label {
+  flex-shrink: 0;
+  font-weight: 700;
+  color: var(--color-accent);
+  font-size: 11px;
+  letter-spacing: 0.05em;
+}
+.price-text { color: var(--color-foreground); line-height: 1.5; }
 .hits-panel summary::before {
   content: '';
   width: 0;

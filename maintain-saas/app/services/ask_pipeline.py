@@ -145,19 +145,20 @@ def ask_stream(query: str, tenant_id: int | str):
     t0 = time.time()
     general, tenant_hits, full_hits = retrieval.triple_search(client, tenant_collection, query)
     search_latency = round(time.time() - t0, 2)
+
+    # ② 细目清单标准价上下文
+    price_context = _resolve_price_context(query)
     yield {
         "event": "search",
         "data": {
             "general_hits": general,
             "tenant_hits": tenant_hits,
             "full_hits": full_hits,
+            "price_standard": price_context,
             "search_latency_s": search_latency,
             "model": config.LLM_MODEL,
         },
     }
-
-    # ② 细目清单标准价上下文
-    price_context = _resolve_price_context(query)
 
     # ③ 流式调用 Ollama
     prompt = build_prompt(query, general, tenant_hits, full_hits, price_context)
