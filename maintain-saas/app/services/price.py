@@ -42,6 +42,11 @@ DISEASE_MAP = {
     "边沟": [("B103-8", {}), ("B103-6-2", {})],
     "盲沟": [("B201-8", {}), ("B202-8", {})],
     "换填": [("B201-6", {}), ("B202-6", {})],
+    "换板": [("B201-5-1", {}), ("B201-5-2", {}), ("B201-5-5", {})],
+    "路面板": [("B201-5-1", {"road_type": "水泥"}), ("B201-5-2", {}), ("B201-5-5", {})],
+    "面板": [("B201-5-1", {"road_type": "水泥"}), ("B201-5-2", {}), ("B201-5-5", {})],
+    "混凝土板": [("B201-5-1", {}), ("B201-5-2", {}), ("B201-5-5", {})],
+    "混凝土路面": [("B201-5-1", {"road_type": "水泥"}), ("B201-5-2", {})],
     "压浆": [("B201-7", {}), ("B202-7", {}), ("B104-1", {})],
     "桥涵": [("B303-1", {}), ("B306-2-1", {})],
     "绿化": [("B601-4-1", {}), ("B603-1", {})],
@@ -135,6 +140,24 @@ for std, aliases in UNIT_ALIAS.items():
     for a in aliases:
         _ALIAS_TO_UNIT[a] = std
 
+
+def _normalize_unit(u: str) -> str:
+    """把细目单位（如 '立方米(m³)' 'm²' 'km·次'）归一化为标准单位"""
+    if not u:
+        return ""
+    s = u.strip()
+    # 直接命中别名表
+    if s in _ALIAS_TO_UNIT:
+        return _ALIAS_TO_UNIT[s]
+    # 提取括号内单位，如 立方米(m³) -> m³
+    import re as _re
+    m = _re.search(r"[（(]([^）)]+)[）)]", s)
+    if m:
+        inner = m.group(1).strip()
+        if inner in _ALIAS_TO_UNIT:
+            return _ALIAS_TO_UNIT[inner]
+    return s
+
 # query 中提取 数量+单位 的正则
 QTY_UNIT_RE = re.compile(
     r"(\d+(?:\.\d+)?)\s*(平米|平方米|m²|m2|㎡|平方|立方|立方米|m³|m3|米|延米|m|公里|km|吨|t|千克|公斤|kg|个|块|根|套|条|处|宗|天|株|台班)"
@@ -202,12 +225,13 @@ class PriceService:
             return {"matched": False, "reason": "未识别到数量/面积，请补充如'面积约40平米'"}
 
         # 2. 匹配细目（映射表优先，含条件过滤）
-        item = self._match_item(disease, level, road_type)
+        item = self._match_item(disease, level, road_type, query=q)
 
-        # 3. 单位校验
+        # 3. 单位校验（双向归一化：用户单位 与 细目单位都转标准单位比较）
         if item and qty_unit:
             std_qty_unit = _ALIAS_TO_UNIT.get(qty_unit, qty_unit)
-            if std_qty_unit != item["unit"] and item["unit"] not in UNIT_ALIAS.get(std_qty_unit, []):
+            std_item_unit = _normalize_unit(item["unit"])
+            if std_qty_unit != std_item_unit:
                 return {
                     "matched": False,
                     "reason": f"单位不符：您给的是{qty_unit}，细目[{item['no']} {item['name']}]计价单位是{item['unit']}，请确认",
@@ -253,19 +277,22 @@ class PriceService:
             return float(m.group(1)), m.group(2)
         return None, ""
 
-    def _match_item(self, disease: str, level: str, road_type: str) -> dict | None:
-        """映射表匹配：按条件过滤，返回第一个符合的带价细目"""
+    def _match_item(self, disease: str, level: str, road_type: str, query: str = "") -> dict | None:
+        """映射表匹配：按条件过滤，返回第一个符合的带价细目
+        query 用于兜底搜索（在完整提问里搜细目关键词）
+        """
         candidates = DISEASE_MAP.get(disease, [])
         if not candidates:
-            # 关键词兜底
+            # 关键词兜底：在完整 query 中搜（而非空 disease）
+            search_src = query or disease
             for kw in FALLBACK_KEYWORDS:
-                if kw in disease or (disease and kw in disease):
+                if kw in search_src:
                     hits = self.search_by_name(kw, limit=3)
                     if hits:
                         return hits[0]
-            # 全名兜底
-            if disease:
-                hits = self.search_by_name(disease, limit=3)
+            # 全名兜底：把 query 里的病害词直接搜细目名
+            if search_src:
+                hits = self.search_by_name(search_src[:10], limit=3)
                 if hits:
                     return hits[0]
             return None

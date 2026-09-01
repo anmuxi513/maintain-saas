@@ -50,6 +50,18 @@ def _resolve_price_context(query: str) -> str:
     return ""
 
 
+def _resolve_price_amount(query: str) -> dict:
+    """程序化金额计算：返回 {amount_text, price_info}，供后端强制写入金额字段"""
+    from . import price
+    r = price.price_service.estimate(query)
+    if r.get("matched"):
+        return {
+            "amount_text": f"约 {r['total']} 元（{r['item_no']} {r['item_name']}，单价{r['unit_price']}元/{r['unit']} × {r['quantity']}{r['unit']}，细目清单标准价）",
+            "price_info": r,
+        }
+    return {"amount_text": "", "price_info": r}
+
+
 def _extract_tenant_price(tenant_hits: list) -> str:
     """从租户案例命中中提取单价/总价信息（供金额引用）"""
     for h in tenant_hits[:3]:
@@ -108,10 +120,27 @@ def ask(query: str, tenant_id: int | str) -> dict:
 
     # ② 细目清单标准价（租户无历史价时的兜底单价）
     price_context = _resolve_price_context(query)
+    price_amount = _resolve_price_amount(query)
 
     # ③ 组装提示词并生成
     prompt = build_prompt(query, general, tenant_hits, full_hits, price_context)
     llm_result = call_llm(prompt)
+
+    # ④ 金额增强：若 LLM 未给出金额（写"待踏勘/暂无"）且程序已算出细目价，则强制写入
+    answer = llm_result["content"]
+    if price_amount["amount_text"]:
+        # 检查回答里是否已有租户案例金额（含"元"且有具体数字）
+        has_amount = re.search(r"预估维修金额[:：]\s*[^待\n]*[\d.]+ *元", answer)
+        if not has_amount:
+            # 把"预估维修金额：待..."或"暂无"替换为程序金额；没有该行则追加
+            if re.search(r"预估维修金额[:：]", answer):
+                answer = re.sub(
+                    r"预估维修金额[:：][^\n]*",
+                    f"预估维修金额：{price_amount['amount_text']}",
+                    answer, count=1,
+                )
+            else:
+                answer = answer.rstrip() + f"\n预估维修金额：{price_amount['amount_text']}"
 
     return {
         "tenant_id": tenant_id,
@@ -121,7 +150,8 @@ def ask(query: str, tenant_id: int | str) -> dict:
         "tenant_hits": tenant_hits,
         "full_hits": full_hits,  # JTG5310 全文兜底命中（可能为空）
         "price_standard": price_context,  # 细目清单标准价（可能为空）
-        "answer": llm_result["content"],
+        "price_amount": price_amount["amount_text"],  # 程序化金额（可能为空）
+        "answer": answer,
         "llm_latency_s": llm_result["latency_s"],
         "eval_tokens": llm_result["eval_count"],
         "model": config.LLM_MODEL,
