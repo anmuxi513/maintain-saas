@@ -1,59 +1,172 @@
 <script setup>
-import { ref, onMounted } from 'vue'
+import { ref, computed, onMounted, watch } from 'vue'
 
 const API = '/api/v1'
 
-const collections = ref([])
-const activeCol = ref('')
-const points = ref([])
-const loadingCols = ref(false)
-const loadingPoints = ref(false)
+/* ================= 模块结构 ================= */
+// 模块定义：通过集合名前缀与租户表把集合归类到业务模块
+const MODULES = [
+  { key: 'tenant', label: '租户数据', desc: '各租户历史台账案例（Excel 导入后进入对应租户集合）' },
+  { key: 'general', label: '通用知识', desc: '通用养护规范精选条目（全局共享知识）' },
+  { key: 'spec', label: '路面规范', desc: '行业规范全文（JTG5310 / CJJ36 / 水泥 / 沥青）' },
+]
+
+/* ================= 数据 ================= */
+const tenants = ref([])          // 租户元数据（用于租户名映射）
+const collections = ref([])      // 全部集合名
+const points = ref([])           // 当前集合全部点
+const activeModule = ref('tenant')
+const activeKey = ref('')        // 当前选中的"数据源 key"（租户 code 或集合名）
+const search = ref('')           // 关键词筛选
+const sourceFilter = ref('all')  // 来源/分类筛选（二级筛选）
+const loading = ref(false)
 const error = ref(null)
 
-/* ---- 加载集合列表 ---- */
+const MODULE_LABELS = { general_maintain: '通用养护规范', jtg5310_full: 'JTG5310 决策规范', cjj36_full: 'CJJ36 城镇道路', cement_pavement_full: 'JTJ073.1 水泥路面', asphalt_spec_full: 'JTG5142 沥青路面' }
+
+/* 当前模块说明（模块行内一行展示） */
+const activeModuleDesc = computed(() => MODULES.find((m) => m.key === activeModule.value)?.desc || '')
+
+/* ============ 归类：集合 → 模块 ============ */
+const byModule = computed(() => {
+  const out = { tenant: [], general: [], spec: [] }
+  for (const name of collections.value) {
+    if (name.startsWith('collection_tenant_')) out.tenant.push(name)
+    else if (name === 'collection_general_maintain') out.general.push(name)
+    else out.spec.push(name)
+  }
+  return out
+})
+
+/* 模块下的"数据源"列表：租户模块显示租户（code），其他模块显示集合 */
+const moduleSources = computed(() => {
+  if (activeModule.value === 'tenant') {
+    // 只列出有集合的租户（避免空租户点进去没数据），并显示租户名
+    return tenants.value
+      .filter((t) => byModule.value.tenant.includes(t.collection))
+      .map((t) => ({ key: t.collection, label: t.name, sub: `${t.code} · ${t.collection}` }))
+  }
+  const names = byModule.value[activeModule.value] || []
+  return names.map((n) => {
+    const short = n.replace('collection_', '')
+    return { key: n, label: MODULE_LABELS[short] || short, sub: n }
+  })
+})
+
+/* ============ 加载 ============ */
+let reqSeq = 0            // 请求序号：丢弃过期响应，避免竞态
+let kwTimer = null        // 关键词输入防抖
+
+async function loadTenants() {
+  try {
+    const resp = await fetch(`${API}/auth/tenants`)
+    if (resp.ok) tenants.value = await resp.json()
+  } catch { /* 忽略，集合名够用 */ }
+}
+
 async function loadCollections() {
-  loadingCols.value = true
+  loading.value = true
   error.value = null
   try {
     const resp = await fetch(`${API}/knowledge/collections`)
     if (!resp.ok) throw new Error(`HTTP ${resp.status}`)
     collections.value = await resp.json()
-    if (collections.value.length && !activeCol.value) {
-      selectCol(collections.value[0])
-    } else if (activeCol.value) {
-      loadPoints(activeCol.value)
-    }
   } catch (e) {
-    error.value = `集合加载失败：${e.message}`
+    error.value = `加载失败：${e.message}`
   } finally {
-    loadingCols.value = false
+    loading.value = false
   }
 }
 
-/* ---- 加载选中集合的数据点 ---- */
-async function loadPoints(name) {
-  activeCol.value = name
-  loadingPoints.value = true
+/* 拉取当前集合数据：keyword 服务端过滤（真正的数据请求），左侧知识库列表保持展示 */
+async function fetchPoints() {
+  const key = activeKey.value
+  if (!key) return
+  const seq = ++reqSeq
+  const q = search.value.trim()
+  loading.value = true
   error.value = null
-  points.value = []
   try {
-    const resp = await fetch(`${API}/knowledge/points?collection=${encodeURIComponent(name)}&limit=500`)
+    const url =
+      `${API}/knowledge/points?collection=${encodeURIComponent(key)}&limit=1000` +
+      (q ? `&keyword=${encodeURIComponent(q)}` : '')
+    const resp = await fetch(url)
     if (!resp.ok) throw new Error(`HTTP ${resp.status}`)
     const data = await resp.json()
+    if (seq !== reqSeq) return // 已有更新的请求，丢弃本次结果
     points.value = data.points || []
+    // 关键词结果里已无当前分类时，自动回到"全部分类"
+    if (sourceFilter.value !== 'all' && !sourceOptions.value.includes(sourceFilter.value)) {
+      sourceFilter.value = 'all'
+    }
   } catch (e) {
-    error.value = `数据加载失败：${e.message}`
+    if (seq === reqSeq) error.value = `数据加载失败：${e.message}`
   } finally {
-    loadingPoints.value = false
+    if (seq === reqSeq) loading.value = false
   }
 }
 
-function selectCol(name) {
-  if (name === activeCol.value) return
-  loadPoints(name)
+function selectSource(src) {
+  if (activeKey.value === src.key) return
+  activeKey.value = src.key
+  sourceFilter.value = 'all'
+  fetchPoints()
 }
 
-/* ---- payload 标签（排除 text 原文） ---- */
+/* 切换模块：自动选中该模块第一个数据源并加载数据 */
+function switchModule(m) {
+  if (m === activeModule.value) return // 已是当前模块，不重置
+  activeModule.value = m
+  search.value = ''
+  sourceFilter.value = 'all'
+  reqSeq++ // 作废在途请求
+  const first = moduleSources.value[0]
+  if (first) {
+    activeKey.value = first.key
+    fetchPoints()
+  } else {
+    activeKey.value = ''
+    points.value = []
+    loading.value = false
+    error.value = null
+  }
+}
+
+/* 关键词输入：防抖后请求数据（不隐藏左侧知识库列表） */
+watch(search, () => {
+  clearTimeout(kwTimer)
+  kwTimer = setTimeout(() => {
+    if (activeKey.value) fetchPoints()
+  }, 300)
+})
+
+/* ============ 筛选 ============ */
+// 二级筛选项：从当前点提取 category/source 作为小分类
+const sourceOptions = computed(() => {
+  const set = new Set()
+  for (const p of points.value) {
+    const cat = p.payload?.category || p.payload?.source || ''
+    if (cat) set.add(String(cat).slice(0, 40))
+  }
+  return ['all', ...set]
+})
+
+const filteredPoints = computed(() => {
+  const q = search.value.trim().toLowerCase()
+  const sf = sourceFilter.value
+  return points.value.filter((p) => {
+    const text = String(p.payload?.text || '')
+    const cat = String(p.payload?.category || p.payload?.source || '')
+    if (sf !== 'all' && !cat.startsWith(sf)) return false
+    if (q) {
+      const hay = (text + ' ' + cat).toLowerCase()
+      if (!hay.includes(q)) return false
+    }
+    return true
+  })
+})
+
+/* ============ payload 标签 ============ */
 function metaTags(payload) {
   if (!payload) return []
   return Object.entries(payload)
@@ -61,12 +174,22 @@ function metaTags(payload) {
     .map(([k, v]) => ({ key: k, value: String(v).slice(0, 60) }))
 }
 
-/* ---- 集合名友好显示 ---- */
-function colLabel(name) {
-  return name.replace('collection_', '').replace('_', ' · ')
+/* 数据源名友好显示 */
+function keyLabel(k) {
+  const short = String(k).replace('collection_', '')
+  return MODULE_LABELS[short] || short
 }
 
-onMounted(loadCollections)
+function moduleBadgeCount() {
+  if (activeModule.value === 'tenant') return byModule.value.tenant.length
+  return (byModule.value[activeModule.value] || []).length
+}
+
+onMounted(async () => {
+  await Promise.all([loadTenants(), loadCollections()])
+  // 默认选中第一个模块的首个数据源
+  if (moduleSources.value.length) selectSource(moduleSources.value[0])
+})
 </script>
 
 <template>
@@ -74,133 +197,268 @@ onMounted(loadCollections)
     <div class="kb-head">
       <div>
         <h2 class="kb-title">向量知识库</h2>
-        <p class="kb-desc muted">Qdrant 服务器模式 · 全库数据浏览（通用规范 + 各租户历史案例）</p>
+        <p class="kb-desc muted">按业务模块查阅：租户台账案例 / 通用知识 / 路面规范，支持关键词与分类筛选</p>
       </div>
-      <span class="badge badge-running mono">{{ collections.length }} 个集合</span>
     </div>
 
-    <!-- 集合 Tab -->
-    <div v-if="loadingCols" class="loading muted">加载集合列表…</div>
-    <div v-else class="col-tabs" role="tablist" aria-label="向量集合">
-      <button
-        v-for="c in collections"
-        :key="c"
-        class="col-tab"
-        :class="{ active: c === activeCol }"
-        role="tab"
-        :aria-selected="c === activeCol"
-        @click="selectCol(c)"
-      >
-        {{ colLabel(c) }}
-      </button>
-      <p v-if="!collections.length" class="muted col-empty">暂无集合（注册租户或导入数据后出现）</p>
+    <!-- 一级：模块切换 + 模块说明（一行展示） -->
+    <div class="mod-bar">
+      <nav class="mod-tabs" role="tablist" aria-label="知识模块">
+        <button
+          v-for="m in MODULES"
+          :key="m.key"
+          class="mod-tab"
+          :class="{ active: m.key === activeModule }"
+          role="tab"
+          :aria-selected="m.key === activeModule"
+          @click="switchModule(m.key)"
+        >
+          <span class="mod-name">{{ m.label }}</span>
+          <span class="mod-count mono">{{ m.key === 'tenant' ? byModule.tenant.length : (byModule[m.key] || []).length }}</span>
+        </button>
+      </nav>
+      <p class="mod-desc muted" :title="activeModuleDesc">{{ activeModuleDesc }}</p>
     </div>
 
-    <!-- 数据点 -->
-    <div v-if="loadingPoints" class="loading muted">加载数据…</div>
-    <div v-else-if="error" class="err-box" role="alert">{{ error }}</div>
-    <div v-else-if="!activeCol" class="empty muted">请选择集合查看数据</div>
-    <div v-else-if="!points.length" class="empty muted">
-      集合「{{ activeCol }}」暂无数据（0 条向量）
-    </div>
-    <div v-else class="points-list">
-      <div class="points-head">
-        <span class="points-count mono">{{ points.length }} 条</span>
-        <span class="points-col mono">{{ activeCol }}</span>
-      </div>
-      <article v-for="(p, i) in points" :key="p.id" class="point-card">
-        <div class="point-meta">
-          <span class="point-id mono">#{{ i + 1 }}</span>
-          <span
-            v-for="t in metaTags(p.payload)"
-            :key="t.key"
-            class="tag"
-            :title="`${t.key}: ${t.value}`"
-          >{{ t.key }}: {{ t.value }}</span>
+    <div class="kb-body">
+      <!-- 左侧：模块内数据源列表（常驻展示，请求数据时不消失） -->
+      <aside class="src-panel">
+        <div class="src-list">
+          <button
+            v-for="s in moduleSources"
+            :key="s.key"
+            class="src-item"
+            :class="{ active: s.key === activeKey }"
+            @click="selectSource(s)"
+          >
+            <span class="src-label">{{ s.label }}</span>
+            <span class="src-sub mono">{{ s.sub }}</span>
+          </button>
+          <p v-if="!moduleSources.length" class="muted src-empty">该模块暂无数据源（注册租户/导入数据/seed 后出现）</p>
         </div>
-        <p class="point-text">{{ p.payload?.text || '（无正文）' }}</p>
-      </article>
+      </aside>
+
+      <!-- 右侧：数据详情 -->
+      <section class="data-panel">
+        <!-- 顶部：当前源 + 筛选 -->
+        <div v-if="activeKey" class="data-toolbar">
+          <div class="data-title">
+            <span class="data-name">{{ keyLabel(activeKey) }}</span>
+            <span class="data-side">
+              <span v-if="loading && points.length" class="updating">查询中…</span>
+              <span class="badge badge-running mono">{{ filteredPoints.length }} / {{ points.length }} 条</span>
+            </span>
+          </div>
+          <div class="filters">
+            <input v-model="search" class="input search-input" type="search" placeholder="关键词筛选（如：坑槽 / 灌缝 / 强度）" />
+            <select v-if="sourceOptions.length > 1" v-model="sourceFilter" class="input source-select">
+              <option value="all">全部分类</option>
+              <option v-for="s in sourceOptions.slice(1)" :key="s" :value="s">{{ s }}</option>
+            </select>
+          </div>
+        </div>
+
+        <!-- 列表 -->
+        <div v-if="!activeKey" class="empty muted">从左侧选择一个数据源查看内容</div>
+        <div v-else-if="loading" class="loading muted">加载数据…</div>
+        <div v-else-if="error" class="err-box" role="alert">{{ error }}</div>
+        <div v-else-if="!filteredPoints.length" class="empty muted">
+          {{ !points.length ? (search.trim() ? '无符合关键词的数据' : '该数据源暂无内容') : '当前分类下无匹配数据' }}
+        </div>
+        <div v-else class="points-scroll">
+          <article v-for="(p, i) in filteredPoints" :key="p.id" class="point-card">
+            <div class="point-meta">
+              <span class="point-id mono">#{{ i + 1 }}</span>
+              <span v-for="t in metaTags(p.payload)" :key="t.key" class="tag" :title="`${t.key}: ${t.value}`">{{ t.key }}: {{ t.value }}</span>
+            </div>
+            <p class="point-text">{{ p.payload?.text || '（无正文）' }}</p>
+          </article>
+        </div>
+      </section>
     </div>
   </div>
 </template>
 
 <style scoped>
+/* ---- 页面布局规范：flex 占满 .content，四周边距固定 20px，不整页滚动（详见 docs/前端页面布局规范.md）---- */
 .kb-browse {
   flex: 1;
-  overflow-y: auto;
-  padding: var(--space-xl);
-  max-width: 1100px;
+  min-width: 0;
+  min-height: 0;
   width: 100%;
-  margin: 0 auto;
-}
-.kb-head {
+  box-sizing: border-box;
   display: flex;
-  align-items: center;
-  justify-content: space-between;
-  gap: var(--space-md);
-  margin-bottom: var(--space-lg);
-  flex-wrap: wrap;
+  flex-direction: column;
+  padding: 20px;
+  overflow: hidden;
 }
-.kb-title {
-  font-family: var(--font-heading);
-  font-size: 20px;
-  margin: 0 0 4px;
-}
+.kb-head { margin-bottom: var(--space-md); flex-shrink: 0; }
+.kb-title { font-family: var(--font-heading); font-size: 20px; margin: 0 0 4px; }
 .kb-desc { font-size: 13px; margin: 0; }
 
-/* ---- 集合 Tab ---- */
-.col-tabs {
+/* ---- 模块 Tab ---- */
+.mod-tabs {
   display: flex;
-  flex-wrap: wrap;
-  gap: 8px;
-  margin-bottom: var(--space-lg);
+  gap: 6px;
+  padding: 4px;
+  background: var(--color-muted);
+  border-radius: 12px;
+  flex-shrink: 0;
 }
-.col-tab {
-  padding: 8px 16px;
-  border: 1px solid var(--color-border);
-  border-radius: 999px;
-  background: var(--color-card);
+
+/* 模块行：Tab + 模块说明（说明恒一行，超宽省略，悬停看全） */
+.mod-bar {
+  display: flex;
+  align-items: center;
+  gap: var(--space-md);
+  margin-bottom: var(--space-md);
+  flex-shrink: 0;
+}
+.mod-desc {
+  flex: 1;
+  min-width: 0;
+  margin: 0;
+  font-size: 12.5px;
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+.mod-tab {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  padding: 8px 18px;
+  border: none;
+  border-radius: 9px;
+  background: transparent;
   color: var(--color-muted-foreground);
-  font-size: 13px;
+  font-size: 13.5px;
   font-weight: 600;
   cursor: pointer;
   transition: all var(--transition-fast);
 }
-.col-tab:hover {
-  border-color: var(--color-secondary);
+.mod-tab:hover { color: var(--color-primary); }
+.mod-tab.active {
+  background: var(--color-card);
   color: var(--color-primary);
+  box-shadow: var(--shadow-sm);
 }
-.col-tab.active {
-  background: linear-gradient(135deg, var(--color-primary), #2563eb);
-  color: var(--color-on-primary);
-  border-color: transparent;
-  box-shadow: 0 3px 10px rgba(30, 64, 175, 0.25);
+.mod-count {
+  font-size: 11px;
+  padding: 1px 8px;
+  border-radius: 999px;
+  background: var(--color-border);
 }
-.col-empty { font-size: 13px; }
+.mod-tab.active .mod-count { background: rgba(37, 99, 235, 0.12); }
 
-/* ---- 状态 ---- */
-.loading { padding: 30px 0; text-align: center; font-size: 13px; }
-.empty { padding: 40px 0; text-align: center; font-size: 13px; }
-.err-box {
-  border: 1px solid #fecaca;
-  background: #fef2f2;
-  color: var(--color-destructive);
-  padding: 12px 16px;
+/* ---- 主体两栏 ---- */
+.kb-body {
+  flex: 1;
+  min-height: 0;
+  display: flex;
+  gap: var(--space-lg);
+}
+.src-panel {
+  width: 280px;
+  flex-shrink: 0;
+  display: flex;
+  flex-direction: column;
+  min-height: 0;
+}
+.src-list {
+  flex: 1;
+  min-height: 0;
+  overflow-y: auto;
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+  padding: 2px;
+  scrollbar-width: thin;
+}
+.src-list::-webkit-scrollbar { width: 8px; }
+.src-list::-webkit-scrollbar-thumb { background: var(--color-border); border-radius: 4px; }
+.src-item {
+  text-align: left;
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+  padding: 10px 14px;
+  border: 1px solid var(--color-border);
   border-radius: var(--radius-md);
-  font-size: 13px;
+  background: var(--color-card);
+  cursor: pointer;
+  transition: all var(--transition-fast);
 }
+.src-item:hover { border-color: var(--color-secondary); }
+.src-item.active {
+  border-color: var(--color-secondary);
+  box-shadow: 0 0 0 3px rgba(37, 99, 235, 0.1);
+}
+.src-label { font-size: 13.5px; font-weight: 600; color: var(--color-foreground); }
+.src-sub { font-size: 11px; color: var(--color-muted-foreground); }
+.src-empty { font-size: 12.5px; padding: 10px 0; }
 
-/* ---- 数据点列表 ---- */
-.points-list { display: flex; flex-direction: column; gap: 10px; }
-.points-head {
+/* ---- 右侧数据 ---- */
+.data-panel {
+  flex: 1;
+  min-width: 0;
+  min-height: 0;
+  display: flex;
+  flex-direction: column;
+}
+.data-toolbar {
+  flex-shrink: 0;
+  margin-bottom: var(--space-md);
+}
+.data-title {
   display: flex;
   align-items: center;
   justify-content: space-between;
-  padding: 0 4px;
-  font-size: 12px;
+  margin-bottom: var(--space-sm);
 }
-.points-count { color: var(--color-accent); font-weight: 600; }
-.points-col { color: var(--color-muted-foreground); }
+.data-name {
+  font-family: var(--font-heading);
+  font-size: 16px;
+  font-weight: 600;
+}
+.data-side {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+}
+.updating {
+  font-size: 12px;
+  color: var(--color-primary);
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+}
+.updating::before {
+  content: '';
+  width: 12px;
+  height: 12px;
+  border-radius: 50%;
+  border: 2px solid rgba(37, 99, 235, 0.25);
+  border-top-color: var(--color-primary);
+  animation: vkb-spin 0.8s linear infinite;
+}
+@keyframes vkb-spin { to { transform: rotate(360deg); } }
+.filters { display: flex; gap: 8px; }
+.search-input { flex: 1; font-size: 13px; padding: 8px 12px; }
+.source-select { width: 200px; font-size: 13px; padding: 8px 10px; }
+
+.points-scroll {
+  flex: 1;
+  min-height: 0;
+  overflow-y: auto;
+  display: flex;
+  flex-direction: column;
+  gap: 10px;
+  padding-right: 4px;
+  scrollbar-width: thin;
+}
+.points-scroll::-webkit-scrollbar { width: 8px; }
+.points-scroll::-webkit-scrollbar-thumb { background: var(--color-border); border-radius: 4px; }
 
 .point-card {
   background: var(--color-card);
@@ -208,11 +466,9 @@ onMounted(loadCollections)
   border-radius: var(--radius-lg);
   padding: 14px 18px;
   transition: all var(--transition-fast);
+  flex-shrink: 0;
 }
-.point-card:hover {
-  border-color: var(--color-secondary);
-  box-shadow: var(--shadow-md);
-}
+.point-card:hover { border-color: var(--color-secondary); box-shadow: var(--shadow-md); }
 .point-meta {
   display: flex;
   align-items: center;
@@ -241,5 +497,24 @@ onMounted(loadCollections)
   white-space: pre-wrap;
   word-break: break-word;
   color: var(--color-foreground);
+}
+
+/* ---- 状态 ---- */
+.loading { padding: 30px 0; text-align: center; font-size: 13px; }
+.empty { padding: 40px 0; text-align: center; font-size: 13px; }
+.err-box {
+  border: 1px solid #fecaca;
+  background: #fef2f2;
+  color: var(--color-destructive);
+  padding: 12px 16px;
+  border-radius: var(--radius-md);
+  font-size: 13px;
+}
+
+@media (max-width: 900px) {
+  .kb-browse { overflow-y: auto; }
+  .kb-body { flex-direction: column; }
+  .src-panel { width: 100%; }
+  .src-list { max-height: 40vh; }
 }
 </style>

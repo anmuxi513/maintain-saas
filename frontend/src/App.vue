@@ -10,7 +10,7 @@ const tenant = useTenantStore()
 
 const navItems = [
   { name: '病害问答', to: '/chat', icon: 'chat', desc: '养护建议 · 造价参考' },
-  { name: '知识库', to: '/knowledge', icon: 'library', desc: '台账导入 · 租户管理' },
+  { name: '租户管理', to: '/knowledge', icon: 'library', desc: '租户增删改查 · 台账导入' },
   { name: '向量知识库', to: '/vector-kb', icon: 'database', desc: '全库数据浏览' },
   { name: '养护规划', to: '/planning', icon: 'plan', desc: '需求分析 · 项目库' },
   { name: '细目清单', to: '/price-list', icon: 'price', desc: '标准单价浏览' },
@@ -25,7 +25,7 @@ const topbarSub = computed(() => {
   if (route.path.startsWith('/chat')) {
     return chat.activeSid ? chat.activeTitle : '开始新的对话'
   }
-  if (route.path.startsWith('/knowledge')) return '台账导入 · 租户管理'
+  if (route.path.startsWith('/knowledge')) return '租户管理 · 增删改查与台账导入'
   if (route.path.startsWith('/vector-kb')) return '向量知识库 · 全库数据'
   if (route.path.startsWith('/planning')) return '养护规划 · 需求分析到项目库'
   if (route.path.startsWith('/price-list')) return '细目清单 · 标准单价'

@@ -153,3 +153,44 @@ def get_tenant(tenant_id: int | str) -> dict | None:
         return None
     finally:
         conn.close()
+
+
+def update_tenant(tenant_id: int, name: str) -> dict | None:
+    """按 id 更新租户名称（保留 code/collection 不变）"""
+    conn = get_conn()
+    try:
+        if _IS_PG:
+            cur = _cur(conn)
+            cur.execute(
+                "UPDATE tenants SET name = %s WHERE id = %s RETURNING id, name, code, collection, status, created_at",
+                (name, int(tenant_id)),
+            )
+            row = cur.fetchone()
+            conn.commit()
+            return dict(row) if row else None
+        conn.execute("UPDATE tenants SET name = ? WHERE id = ?", (name, int(tenant_id)))
+        conn.commit()
+        row = conn.execute("SELECT * FROM tenants WHERE id = ?", (int(tenant_id),)).fetchone()
+        return dict(row) if row else None
+    finally:
+        conn.close()
+
+
+def delete_tenant(tenant_id: int) -> dict | None:
+    """按 id 删除租户（返回被删租户信息，调用方负责清理其向量集合）"""
+    conn = get_conn()
+    try:
+        if _IS_PG:
+            cur = _cur(conn)
+            cur.execute("DELETE FROM tenants WHERE id = %s RETURNING id, name, code, collection", (int(tenant_id),))
+            row = cur.fetchone()
+            conn.commit()
+            return dict(row) if row else None
+        row = conn.execute("SELECT * FROM tenants WHERE id = ?", (int(tenant_id),)).fetchone()
+        if not row:
+            return None
+        conn.execute("DELETE FROM tenants WHERE id = ?", (int(tenant_id),))
+        conn.commit()
+        return dict(row)
+    finally:
+        conn.close()

@@ -64,5 +64,43 @@ export const useTenantStore = defineStore('tenant', {
         throw e
       }
     },
+
+    async updateName(id, name) {
+      this.error = null
+      try {
+        const resp = await fetch(`${API_BASE}/v1/auth/tenants/${id}`, {
+          method: 'PUT',
+          headers: { 'Content-Type': 'application/json' },
+          body: JSON.stringify({ name }),
+        })
+        if (!resp.ok) {
+          const err = await resp.json().catch(() => ({}))
+          throw new Error(err.detail || `HTTP ${resp.status}`)
+        }
+        const data = await resp.json()
+        await this.fetchTenants()
+        return data
+      } catch (e) {
+        this.error = e.message
+        throw e
+      }
+    },
+
+    async remove(id) {
+      this.error = null
+      try {
+        const resp = await fetch(`${API_BASE}/v1/auth/tenants/${id}`, { method: 'DELETE' })
+        if (!resp.ok) {
+          const err = await resp.json().catch(() => ({}))
+          throw new Error(err.detail || `HTTP ${resp.status}`)
+        }
+        const data = await resp.json()
+        await this.fetchTenants()
+        return data
+      } catch (e) {
+        this.error = e.message
+        throw e
+      }
+    },
   },
 })

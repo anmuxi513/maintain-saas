@@ -194,13 +194,15 @@ function typeBadge(t) {
 </template>
 
 <style scoped>
+/* ---- 页面布局规范：flex 占满 .content，四周边距固定 20px（详见 docs/前端页面布局规范.md）---- */
 .plan-page {
   flex: 1;
-  overflow-y: auto;
-  padding: var(--space-xl);
-  max-width: 1200px;
+  min-width: 0;
+  min-height: 0;
   width: 100%;
-  margin: 0 auto;
+  box-sizing: border-box;
+  overflow-y: auto;
+  padding: 20px;
 }
 .plan-head {
   display: flex;

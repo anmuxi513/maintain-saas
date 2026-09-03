@@ -62,6 +62,10 @@ class RegisterRequest(BaseModel):
     code: str
 
 
+class UpdateTenantRequest(BaseModel):
+    name: str
+
+
 @app.get("/health")
 def health():
     return {"status": "ok", "llm": "qwen3.5:4b", "embed": "bge-m3"}
@@ -102,6 +106,33 @@ def tenants():
     return db.list_tenants()
 
 
+@app.put("/api/v1/auth/tenants/{tenant_id}")
+def update_tenant(tenant_id: int, req: UpdateTenantRequest):
+    """改租户名称"""
+    name = req.name.strip()
+    if not name:
+        raise HTTPException(status_code=400, detail="租户名称不能为空")
+    updated = db.update_tenant(tenant_id, name)
+    if not updated:
+        raise HTTPException(status_code=404, detail="租户不存在")
+    return {"tenant": updated, "status": "updated"}
+
+
+@app.delete("/api/v1/auth/tenants/{tenant_id}")
+def delete_tenant(tenant_id: int):
+    """删除租户：删元数据 + 删其 Qdrant 向量集合"""
+    removed = db.delete_tenant(tenant_id)
+    if not removed:
+        raise HTTPException(status_code=404, detail="租户不存在")
+    # 清理向量集合（存在则删；不存在静默）
+    try:
+        client = retrieval.get_client()
+        client.delete_collection(removed["collection"])
+    except Exception:
+        pass
+    return {"deleted": removed, "status": "deleted"}
+
+
 @app.get("/api/v1/knowledge/template")
 def download_template():
     """下载 Excel 台账导入模板（静态资源，随代码发布）"""
@@ -139,21 +170,25 @@ def list_collections():
 
 
 @app.get("/api/v1/knowledge/points")
-def list_points(collection: str, limit: int = 200):
-    """列出指定集合的全部数据点（向量内容，供数据浏览页使用）"""
+def list_points(collection: str, limit: int = 200, keyword: str = ""):
+    """列出指定集合的数据点（供数据浏览页）。keyword 非空时服务端按正文/分类模糊过滤后再返回。"""
     client = retrieval.get_client()
     if collection not in [c.name for c in client.get_collections().collections]:
         raise HTTPException(status_code=404, detail=f"集合不存在: {collection}")
+    kw = keyword.strip().lower()
     points, offset, out = [], None, []
     while True:
         batch, offset = client.scroll(
             collection_name=collection, limit=min(limit, 200), offset=offset,
             with_payload=True, with_vectors=False,
         )
-        out.extend([
-            {"id": str(p.id), "score": None, "payload": p.payload}
-            for p in batch
-        ])
+        for p in batch:
+            pl = p.payload or {}
+            text = str(pl.get("text") or "")
+            cat = str(pl.get("category") or pl.get("source") or "")
+            if kw and kw not in text.lower() and kw not in cat.lower():
+                continue
+            out.append({"id": str(p.id), "score": None, "payload": pl})
         if offset is None or len(out) >= limit:
             break
     info = client.get_collection(collection)
