@@ -86,8 +86,14 @@ docker exec maintain-ubuntu bash -c "/opt/py312/bin/python3.12 -m pip install -r
 
 ### 3.5 重启容器内后端
 ```bash
-docker exec -u root maintain-ubuntu bash -c "pkill -f 'uvicorn app.main' 2>/dev/null; sleep 2; cd /opt/maintain/maintain-saas && env OLLAMA_HOST=http://host.docker.internal:11434 LLM_MODEL=qwen3:1.7b QDRANT_MODE=server QDRANT_URL=http://127.0.0.1:6333 DB_URL=postgresql://maintain:maintain123@127.0.0.1:5432/maintain nohup /opt/py312/bin/python -m uvicorn app.main:app --host 0.0.0.0 --port 8000 >/tmp/backend.log 2>&1 &"
-sleep 5
+# 先杀旧进程
+docker exec -u root maintain-ubuntu bash -c "pkill -f 'uvicorn app.main' 2>/dev/null; sleep 2"
+# ★ 用 docker exec -d 后台启动（实测教训：`docker exec ... nohup ... &` 的 &
+#   在 exec 会话结束时会被回收，后端起不来；-d 脱离会话才可靠）
+docker exec -d -u root maintain-ubuntu bash -c "cd /opt/maintain/maintain-saas && env OLLAMA_HOST=http://host.docker.internal:11434 LLM_MODEL=qwen3:1.7b QDRANT_MODE=server QDRANT_URL=http://127.0.0.1:6333 DB_URL=postgresql://maintain:maintain123@127.0.0.1:5432/maintain /opt/py312/bin/python -m uvicorn app.main:app --host 0.0.0.0 --port 8000 >/tmp/backend.log 2>&1"
+sleep 8
+# 确认进程真的起来了（否则排查 /tmp/backend.log）
+docker exec maintain-ubuntu bash -c "ps aux | grep 'uvicorn app.main' | grep -v grep"
 ```
 > nginx 无需重启（静态 dist 即时生效）；若 nginx 没起：`docker exec -u root maintain-ubuntu bash -c "nginx"`。
 
@@ -133,7 +139,7 @@ docker exec maintain-ubuntu bash -c "rm -rf /opt/maintain/maintain-saas && cp -r
 | 坑 | 说明/解法 |
 |---|---|
 | 覆盖了容器内 data/ | 容器 `/opt/maintain/maintain-saas/data/` 里有**容器自己的** maintain.db/qdrant_local（LocalMode 残留）——若你整体 docker cp 了本地 maintain-saas 会把本地 data 覆盖进去。**只覆盖 app/ scripts/ requirements.txt** |
-| 忘记重启后端 | docker cp 后不重启 = 旧代码还在跑。必须 pkill uvicorn 再拉起 |
+| 忘记重启后端 / 重启后进程没起来 | docker cp 后不重启 = 旧代码还在跑。重启**必须用 `docker exec -d`**（`nohup ... &` 在 exec 会话结束时被回收，后端起不来）；重启后 `ps aux | grep uvicorn` 确认进程在 |
 | 依赖没装 | 新增依赖后必须 pip install，否则 import 报错 |
 | 端口连错 | 生产验证用 8001（后端）、8090（前端）、6333（Qdrant）、5432（PG）；**不是**开发用的 8000/5174/6335/5433 |
 | LLM_MODEL | 生产固定 qwen3:1.7b（env 已含）；health 端点的 "qwen3.5:4b" 字样是硬编码展示，勿误解 |
