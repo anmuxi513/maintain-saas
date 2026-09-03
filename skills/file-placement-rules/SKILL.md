@@ -8,7 +8,7 @@ description: Use when creating, moving, or reorganizing any file in the 养护�
 ## Overview
 
 本项目工作区按**仓库/本地**边界组织：
-- **入库**（git 提交）：`services/` `frontend/` `docs/` `data/` `skills/` `assets/` `centos7-env/`
+- **入库**（git 提交）：`services/` `frontend/` `docs/` `data/` `skills/` `assets/` `centos7-env/` `deploy/`
 - **本地专用（git 忽略，不提交）**：`local/`（内部中文子目录：脚本 / 需求 / 文档）
 目录名英文为主（兼容 Linux 部署），`local/` 内部用中文子目录。任何新文件都必须放入对应位置，**禁止散落在工作区根目录**，**禁止新建顶层目录**（除非更新本技能）。
 
@@ -23,6 +23,7 @@ description: Use when creating, moving, or reorganizing any file in the 养护�
 ├── skills/        ✅ 入库 · Agent 技能库（每个技能一个独立目录）
 ├── assets/        ✅ 入库 · 共享静态资源（图标、logo）
 ├── centos7-env/   ✅ 入库 · 部署参考（Docker 环境定义）
+├── deploy/        ✅ 入库 · 环境编排（dev compose + init 脚本，团队共享）
 ├── local/         🚫 不入库（git 忽略）· 本地专用
 │   ├── 脚本/      一键启停 bat、运维/部署脚本、研究工具、便携工具
 │   ├── 需求/      需求原始材料（posm、需求说明、提取产物）
@@ -47,6 +48,7 @@ description: Use when creating, moving, or reorganizing any file in the 养护�
 | `skills/` | ✅ | Agent 技能库 | 每个技能一个子目录 |
 | `assets/` | ✅ | 共享静态资源 | 图标、logo |
 | `centos7-env/` | ✅ | 部署参考 | Dockerfile、部署 README |
+| `deploy/` | ✅ | 环境编排（团队共享） | dev compose、init 脚本、服务器部署编排 |
 | `local/脚本/` | 🚫 | 本地脚本与工具 | 一键启停 bat、运维/研究脚本、便携工具 |
 | `local/需求/` | 🚫 | 需求原始材料 | posm 思维导图、需求说明 |
 | `local/文档/` | 🚫 | 本地文档 | 全部运维/部署/接口文档（体积大、含机器路径，不入库） |
@@ -72,7 +74,7 @@ description: Use when creating, moving, or reorganizing any file in the 养护�
 
 ## 命名规则
 
-- **顶层目录英文**：services/frontend/docs/data/skills/assets/centos7-env/local
+- **顶层目录英文**：services/frontend/docs/data/skills/assets/centos7-env/deploy/local
 - **local/ 内部中文子目录**：脚本 / 需求 / 文档（用户约定）
 - **代码/脚本**：`snake_case.py`、`kebab-case`（前端组件 `PascalCase.vue`）
 - **文档**：中文名直接描述主题（如 `系统说明.md`）
