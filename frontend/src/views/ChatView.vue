@@ -99,6 +99,25 @@ function focusInput() {
 }
 
 /* ---------------- 发送 ---------------- */
+function levelLabel(lv) {
+  const map = {
+    fast_l0: '速答 · 案例直答',
+    fast_l1: '速答 · 知识工艺',
+    fast_l2: '速答 · 智能短答',
+    full: '全量 · 详细',
+    refuse: '未检索到依据',
+  }
+  return map[lv] || lv
+}
+
+// 依据摘要：取证据 basis 首条（命中租户案例/通用工艺句等）
+const evidenceBasis = computed(() => {
+  const ev = chat.lastEvidence
+  if (!ev || !Array.isArray(ev.basis) || !ev.basis.length) return ''
+  if (ev.band === 'zero') return ''
+  return ev.basis[0].length > 46 ? ev.basis[0].slice(0, 46) + '…' : ev.basis[0]
+})
+
 async function send(text) {
   const msg = (text ?? input.value).trim()
   if (!msg || chat.streaming) return
@@ -121,8 +140,7 @@ async function openSession(sid) {
 }
 
 // 全局快捷键：Esc 停止生成；"/" 聚焦输入框
-function onGlobalKeydown(e) {
-  const tag = document.activeElement?.tagName
+function onGlobalKeydown(e) {  const tag = document.activeElement?.tagName
   const typing = tag === 'INPUT' || tag === 'TEXTAREA'
   if (e.key === 'Escape' && chat.streaming) {
     chat.stop()
@@ -336,6 +354,14 @@ onBeforeUnmount(() => {
 
         <!-- 消息流 -->
         <div v-else key="messages" class="messages">
+          <!-- 回答档位徽标（速答自动升级时提示；依据摘要可核） -->
+          <div v-if="chat.lastLevel || evidenceBasis" class="answer-level">
+            <span v-if="chat.lastLevel" class="level-chip" :class="'lv-' + chat.lastLevel">{{ levelLabel(chat.lastLevel) }}</span>
+            <span v-if="chat.lastUpgraded" class="level-note">速答模式已自动升级为更详细的回答</span>
+            <span v-if="evidenceBasis" class="level-note evidence-note" :title="chat.lastEvidence?.basis?.join('；')">
+              {{ evidenceBasis }}
+            </span>
+          </div>
           <!-- 检索命中提示（可选展开） -->
           <details v-if="chat.lastHits" class="hits-panel">
             <summary>已检索：通用库 {{ chat.lastHits.general_hits?.length || 0 }} 条 · 规范全文 {{ chat.lastHits.full_hits?.length || 0 }} 条 · 租户库 {{ chat.lastHits.tenant_hits?.length || 0 }} 条 · 检索耗时 {{ chat.lastHits.search_latency_s }}s</summary>
@@ -401,6 +427,41 @@ onBeforeUnmount(() => {
 
       <!-- 输入区 -->
       <div class="input-area">
+        <!-- 回答模式切换：养护专家(速答) / 全量专家(详细) -->
+        <div class="mode-bar">
+          <div class="mode-switch" role="tablist" aria-label="回答模式">
+            <button
+              class="mode-opt"
+              :class="{ active: chat.mode === 'fast' }"
+              :disabled="chat.streaming"
+              role="tab"
+              :aria-selected="chat.mode === 'fast'"
+              @click="chat.setMode('fast')"
+            >
+              <svg width="13" height="13" viewBox="0 0 24 24" fill="none" aria-hidden="true">
+                <path d="M13 2L4 14h6l-1 8 9-12h-6l1-8z" stroke="currentColor" stroke-width="2" stroke-linejoin="round" />
+              </svg>
+              养护专家 · 速答
+            </button>
+            <button
+              class="mode-opt"
+              :class="{ active: chat.mode === 'full' }"
+              :disabled="chat.streaming"
+              role="tab"
+              :aria-selected="chat.mode === 'full'"
+              @click="chat.setMode('full')"
+            >
+              <svg width="13" height="13" viewBox="0 0 24 24" fill="none" aria-hidden="true">
+                <rect x="4" y="4" width="16" height="16" rx="3" stroke="currentColor" stroke-width="2" />
+                <path d="M9 8v8M12 8v8M15 8v8" stroke="currentColor" stroke-width="2" stroke-linecap="round" />
+              </svg>
+              全量专家 · 详细
+            </button>
+          </div>
+          <span class="mode-tip muted">{{ chat.mode === 'fast'
+            ? '命中租户案例/知识秒回处置方案+金额；未命中自动模型短答'
+            : '完整诊断 + 工艺工序 + 造价（生成较慢，约半分钟）' }}</span>
+        </div>
         <div class="input-box">
           <span class="model-chip mono" title="本地大模型 qwen3.5:4b">
             <span class="model-chip-dot" aria-hidden="true"></span>
@@ -878,6 +939,51 @@ onBeforeUnmount(() => {
   padding: 14px 32px 20px;
   background: linear-gradient(transparent, var(--color-background) 35%);
 }
+
+/* ---- 回答模式切换条 ---- */
+.mode-bar {
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  gap: 14px;
+  max-width: 860px;
+  margin: 0 auto 10px;
+  flex-wrap: wrap;
+}
+.mode-switch {
+  display: inline-flex;
+  gap: 4px;
+  padding: 4px;
+  background: var(--color-muted);
+  border-radius: 12px;
+  border: 1px solid var(--color-border);
+}
+.mode-opt {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  padding: 6px 14px;
+  border: none;
+  border-radius: 9px;
+  background: transparent;
+  color: var(--color-muted-foreground);
+  font-size: 12.5px;
+  font-weight: 600;
+  cursor: pointer;
+  transition: all var(--transition-fast);
+}
+.mode-opt:hover:not(:disabled) { color: var(--color-primary); }
+.mode-opt.active {
+  background: var(--color-card);
+  color: var(--color-primary);
+  box-shadow: var(--shadow-sm);
+}
+.mode-opt:disabled { opacity: 0.55; cursor: not-allowed; }
+.mode-tip {
+  font-size: 12px;
+  line-height: 1.4;
+  max-width: 420px;
+}
 .input-box {
   display: flex;
   align-items: flex-end;
@@ -1007,6 +1113,53 @@ onBeforeUnmount(() => {
   box-shadow: 0 0 0 3px rgba(37, 99, 235, 0.12);
 }
 .tenant-select:disabled { opacity: 0.5; cursor: not-allowed; }
+
+/* ---- 回答档位徽标 ---- */
+.answer-level {
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  gap: 10px;
+  margin: 0 auto 12px;
+  max-width: 860px;
+}
+.level-chip {
+  display: inline-flex;
+  align-items: center;
+  font-size: 11px;
+  font-weight: 600;
+  padding: 3px 10px;
+  border-radius: 999px;
+  border: 1px solid var(--color-border);
+  background: var(--color-muted);
+  color: var(--color-muted-foreground);
+}
+.level-chip.lv-fast_l0, .level-chip.lv-fast_l1 {
+  color: #15803d;
+  border-color: #bbf7d0;
+  background: #f0fdf4;
+}
+.level-chip.lv-fast_l2 {
+  color: var(--color-primary);
+  border-color: var(--color-secondary);
+  background: rgba(37, 99, 235, 0.06);
+}
+.level-chip.lv-full {
+  color: #7c3aed;
+  border-color: #e9d5ff;
+  background: #faf5ff;
+}
+.level-note {
+  font-size: 12px;
+  color: var(--color-muted-foreground);
+}
+.evidence-note {
+  color: #15803d;
+  max-width: 460px;
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
 
 /* ---- 检索命中面板 ---- */
 .hits-panel {

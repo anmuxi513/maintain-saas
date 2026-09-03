@@ -1,0 +1,12 @@
+{"id":"T01","tenant":1,"query":"沥青路面龟裂，面积约85平方米，费用？","exp_band":"strong","exp_level":"fast_l0","exp_amount":true,"note":"seed案例直答"}
+{"id":"T02","tenant":1,"query":"水泥路面坑槽，面积约40平方米，怎么处理？费用？","exp_band":"strong","exp_level":"fast_l0","exp_amount":true,"note":"seed案例直答(面积跨案例仍用中档)"}
+{"id":"T03","tenant":1,"query":"沥青路面沉陷，面积约200平方米，费用？","exp_band":"strong","exp_level":"fast_l0","exp_amount":true,"note":"seed沉陷重案例"}
+{"id":"T04","tenant":1,"query":"水泥路面板底脱空灌浆怎么处理？","exp_band":"weak","exp_level":"full","exp_amount":false,"exp_no_residual":true,"note":"红线：不得出现'水泥'残词，规范依据不足→L3+依据提示"}
+{"id":"T05","tenant":1,"query":"沥青路面坑槽加沉陷，面积约200平方米，怎么处理？","exp_level":"full","exp_no_residual":true,"note":"多病害→复杂升级"}
+{"id":"T06","tenant":"__empty__","query":"路基边坡垮塌怎么处治？","exp_band":"zero","exp_level":"refuse","note":"零证据拒答引导"}
+{"id":"T07","tenant":1,"query":"路灯不亮怎么处理？","exp_band":"weak","exp_level":"full","exp_amount":false,"note":"路灯无台账案例，规范含附属设施内容→L3注明依据有限，不编金额"}
+{"id":"T08","tenant":1,"query":"水泥路面错台怎么处理？","exp_band":"*","exp_level":"fast_l1","exp_no_residual":true,"note":"通用知识工艺句(L1)"}
+{"id":"T09","tenant":1,"query":"水泥路面裂缝密封怎么做？","exp_band":"*","exp_level":"fast_l1","exp_no_residual":true,"note":"通用知识裂缝密封条目"}
+{"id":"T10","tenant":"__empty__","query":"办公大楼屋面防水怎么做？","exp_band":"weak","exp_level":"full","exp_no_residual":true,"note":"领域外但规范有边料→L3并注明依据有限"}
+{"id":"T11","tenant":1,"query":"沥青路面车辙，面积约30平方米，费用？","exp_amount":true,"note":"车辙无seed案例但细目清单标准价可兜底→金额可算"}
+{"id":"T12","tenant":1,"query":"水泥路面坑槽，面积约40平方米","exp_band":"strong","exp_amount":true,"note":"无'怎么处理'也要出金额(程序化计价)"}

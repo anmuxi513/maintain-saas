@@ -6,6 +6,7 @@ from io import BytesIO
 import pandas as pd
 
 from app import config
+from app.services import disease_map
 from app.services import embed
 from app.services import retrieval
 
@@ -72,12 +73,21 @@ def import_excel(file_bytes: bytes, tenant_id: int | str, filename: str = "uploa
                 errors.append(f"第{idx + 2}行: 病害类型为空，已跳过")
                 continue
             docs.append(build_case_markdown(r))
+            # 病害归一：录入端受控词表（泥浆翻冒→唧泥…），未知原文保留
+            disease_code, disease_std = disease_map.normalize_disease(str(r.get("disease_type", "")))
             payloads.append({
                 "ref": f"tenant{tenant_id}-{uuid.uuid4().hex[:8]}",
                 "tenant_id": tenant_id,
                 "project": str(r.get("project", "")),
-                "disease_type": str(r.get("disease_type", "")),
+                "disease_type": disease_std or str(r.get("disease_type", "")),  # 标准名（未知则原文）
+                "disease_raw": str(r.get("disease_type", "")),                   # 原始写法，可查
+                "disease_code": disease_code,                                    # 标准码（结构化过滤用）
                 "disease_level": str(r.get("disease_level", "")),
+                "road_type": str(r.get("road_type", "")),
+                "treatment": str(r.get("treatment", "")),                        # 处置方式（独立字段）
+                "unit_price": str(r.get("unit_price", "")),
+                "area": str(r.get("area", "")),
+                "year": str(r.get("year", "")),
                 "source_file": filename,
                 "excel_row": idx + 2,
             })

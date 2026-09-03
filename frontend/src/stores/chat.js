@@ -66,7 +66,11 @@ export const useChatStore = defineStore('chat', {
     streaming: false,
     error: null,
     lastHits: null,        // 最近一次检索命中（通用/租户）
+    lastLevel: null,       // 最近一次回答实际档位 fast_l0/fast_l1/fast_l2/full/refuse
+    lastUpgraded: false,   // 速答是否自动升级过
+    lastEvidence: null,    // 最近一次回答的证据强度 {score, band, basis, same_n}
     abortController: null, // 停止生成
+    mode: 'fast',          // 回答模式：fast=养护专家速答（秒回）；full=全量专家详细
   }),
 
   getters: {
@@ -83,10 +87,13 @@ export const useChatStore = defineStore('chat', {
       if (this.streaming) return
       const now = Math.floor(Date.now() / 1000)
       const sid = `s-${Date.now()}-${Math.random().toString(36).slice(2, 8)}`
-      this.sessions.unshift({ sid, title: '新对话', created: now, updated: now, messages: [] })
+      this.sessions.unshift({ sid, title: '新对话', created: now, updated: now, messages: [], mode: this.mode })
       this.activeSid = sid
       this.messages = []
       this.lastHits = null
+      this.lastLevel = null
+      this.lastUpgraded = false
+      this.lastEvidence = null
       this._persist()
       return sid
     },
@@ -97,6 +104,22 @@ export const useChatStore = defineStore('chat', {
       const s = this.sessions.find((x) => x.sid === sid)
       this.messages = s ? (s.messages || []) : []
       this.lastHits = null
+      this.lastLevel = null
+      this.lastUpgraded = false
+      this.lastEvidence = null
+      // 恢复该会话记忆的回答模式（旧会话无记录则按全量，保持原行为）
+      if (s) this.mode = s.mode || 'full'
+    },
+
+    // 切换回答模式（记录到当前会话；生成中禁止切换）
+    setMode(m) {
+      if (this.streaming || (m !== 'fast' && m !== 'full')) return
+      this.mode = m
+      const s = this.sessions.find((x) => x.sid === this.activeSid)
+      if (s) {
+        s.mode = m
+        this._persist()
+      }
     },
 
     deleteSession(sid) {
@@ -143,6 +166,9 @@ export const useChatStore = defineStore('chat', {
       this.streaming = true
       this.error = null
       this.lastHits = null
+      this.lastLevel = null
+      this.lastUpgraded = false
+      this.lastEvidence = null
 
       const abort = new AbortController()
       this.abortController = abort
@@ -151,7 +177,7 @@ export const useChatStore = defineStore('chat', {
         const resp = await fetch(`${API_BASE}/v1/ask/stream`, {
           method: 'POST',
           headers: { 'Content-Type': 'application/json' },
-          body: JSON.stringify({ query: msg, tenant_id: tenantId }),
+          body: JSON.stringify({ query: msg, tenant_id: tenantId, mode: this.mode }),
           signal: abort.signal,
         })
         if (!resp.ok) {
@@ -167,6 +193,9 @@ export const useChatStore = defineStore('chat', {
             last.content += ev.data
           } else if (ev.type === 'done') {
             last.content = ev.data.answer || last.content
+            this.lastLevel = ev.data.level || null
+            this.lastUpgraded = !!ev.data.upgraded
+            this.lastEvidence = ev.data.evidence || null
           }
         }
 

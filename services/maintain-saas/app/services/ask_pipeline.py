@@ -6,7 +6,10 @@ import time
 import urllib.request
 
 from app import config
+from . import disease_map
 from . import embed
+from . import evidence
+from . import fast_quality
 from . import retrieval
 
 
@@ -69,60 +72,107 @@ def _resolve_price_context(query: str) -> str:
     return ""
 
 
-def _extract_tenant_price(tenant_hits: list, disease_hint: str = "", level_hint: str = "") -> dict:
-    """从租户案例命中中提取与病害/等级匹配的面积单价
-    返回: {"matched": bool, "unit_price", "disease", "level", "text", "method"}
-    选档规则（保证确定性）：
-      - 有等级提示 → 取该等级单价
-      - 无等级提示 → 优先取「中」档（行业默认）→ 无中档取首个命中
-    租户历史案例是最真实的造价依据。
+_UNIT_PRICE_RE = r"单价[：: ]*([\d.]+)\s*元\s*/?\s*(m²|m2|平米|平方米)"
+
+
+def _price_from_hit(h) -> float | None:
+    """案例包单价：优先 payload.unit_price，旧数据回退 text 正则"""
+    pl = h.get("payload") or {}
+    raw = str(pl.get("unit_price", "") or "")
+    m = re.search(r"\d+(\.\d+)?", raw)
+    if m:
+        return float(m.group(0))
+    tm = re.search(_UNIT_PRICE_RE, h.get("text", ""))
+    return float(tm.group(1)) if tm else None
+
+
+def _level_from_hit(h) -> str:
+    pl = h.get("payload") or {}
+    raw = str(pl.get("disease_level", "") or "").strip()
+    if raw:
+        m = re.search(r"轻|中|重", raw)
+        if m:
+            return m.group(0)
+    tm = re.search(r"[（(](轻|中|重)[）)]", h.get("text", ""))
+    return tm.group(1) if tm else ""
+
+
+def _treatment_from_hit(h) -> str:
+    """处置方式：优先 payload.treatment，旧数据回退 text 工艺句"""
+    pl = h.get("payload") or {}
+    t = str(pl.get("treatment", "") or "").strip()
+    if t:
+        return t
+    m = re.search(_DISPOSAL_PATTERNS[0], h.get("text", ""))
+    return _strip_tail(m.group(1)) if m else ""
+
+
+def select_case(query: str, tenant_hits: list) -> dict | None:
+    """同案包择优：从租户命中里选出与问题最匹配的【整条案例】。
+    一行台账 = 不可拆包（病害+等级+处置方式+单价+面积绑定），方案与金额必须同源。
+    选优键：同病（硬过滤）→ 等级贴合 → 路面类型贴合 → 向量分。
+    返回 {unit_price, level, treatment, text, payload, road_type, score, disease_name} 或 None。
     """
-    if not tenant_hits:
-        return {"matched": False}
+    qdis = disease_map.resolve_query(query)
+    if not qdis or not tenant_hits:
+        return None
+    qcodes = {d["code"] for d in qdis}
+    qnames = {d["name"] for d in qdis}
+    qlevel = ""
+    lm = re.search(r"[（(]?(轻|中|重)[度级]?[）)]?", query)
+    if lm:
+        qlevel = lm.group(1)
+    q_road = ""
+    if "沥青" in query:
+        q_road = "沥青"
+    elif "水泥" in query or "混凝土" in query:
+        q_road = "水泥"
 
-    # 收集同病害各等级的面积单价（同等级多条取第一条）
-    by_level: dict = {}
-    first_any = None
-    for h in tenant_hits[:8]:
-        t = h.get("text", "")
-        for m in re.finditer(r"单价[：: ]*([\d.]+)\s*元\s*/?\s*(m²|m2|平米|平方米)", t):
-            price = float(m.group(1))
-            case_disease = ""
-            for d in ("龟裂", "坑槽", "坑洞", "沉陷", "车辙", "松散", "麻面", "裂缝", "路面板", "换板"):
-                if d in t:
-                    case_disease = d
-                    break
-            if disease_hint and case_disease != disease_hint:
-                continue  # 只看同病害案例
-            lm = re.search(r"[（(](轻|中|重)[）)]", t)
-            case_level = lm.group(1) if lm else ""
-            rec = {
-                "unit_price": price, "disease": case_disease or disease_hint,
-                "level": case_level, "text": t,
+    best = None
+    best_key = None
+    for h in tenant_hits[:15]:
+        pl = h.get("payload") or {}
+        text = h.get("text", "")
+        # 同病判断（结构化 code 精确 > 文本开头病名 > 开头别名词；防处置方式文字误命中）
+        code = str(pl.get("disease_code", "") or "")
+        head = text[:40]
+        cd = ""
+        for dd in ("龟裂", "坑槽", "坑洞", "沉陷", "车辙", "松散", "麻面", "裂缝", "错台", "唧泥", "脱空", "拱起", "啃边"):
+            if dd in head:
+                cd = dd
+                break
+        if code in qcodes:
+            pass
+        elif cd and cd not in qnames:
+            continue
+        elif not cd and not any(d["word"] in head for d in qdis):
+            continue
+        level = _level_from_hit(h)
+        road = str(pl.get("road_type", "") or "")
+        if not road:
+            road = "沥青" if ("沥青" in text) else ("水泥" if ("水泥" in text or "混凝土" in text) else "")
+        unit_price = _price_from_hit(h)
+        treatment = _treatment_from_hit(h)
+        # 排序键（数值越大越优先）
+        if qlevel:
+            lv = 1.0 if level == qlevel else 0.0
+        else:
+            lv = 1.0 if level == "中" else (0.7 if level else 0.5)
+        rv = 1.0 if (q_road and road == q_road) else (0.8 if q_road else 0.5)
+        key = (lv, rv, float(h.get("score", 0) or 0))
+        if best_key is None or key > best_key:
+            best_key = key
+            best = {
+                "unit_price": unit_price,
+                "level": level,
+                "treatment": treatment,
+                "text": text,
+                "payload": pl,
+                "road_type": road,
+                "score": float(h.get("score", 0) or 0),
+                "disease_name": next((n for n in qnames), ""),
             }
-            if first_any is None:
-                first_any = {**rec, "level": case_level or "中"}
-            if case_level and case_level not in by_level:
-                by_level[case_level] = {**rec, "level": case_level}
-
-    # 选档
-    pick = None
-    if level_hint:
-        pick = by_level.get(level_hint)
-    else:
-        pick = by_level.get("中") or first_any
-    if not pick:
-        return {"matched": False}
-    # 补充 method
-    pick["matched"] = True
-    am = re.search(r"面积[：: ]*([\d.]+)\s*(m²|m2|平米|平方米)", pick["text"])
-    pick["area"] = float(am.group(1)) if am else None
-    pick["method"] = (
-        f"本租户历史案例（{pick['disease'] or '同病害'}"
-        f"{('·' + pick['level']) if pick['level'] else ''} "
-        f"{pick['unit_price']}元/m²）"
-    )
-    return pick
+    return best
 
 
 def _detect_disease_level(query: str) -> tuple:
@@ -139,24 +189,30 @@ def _detect_disease_level(query: str) -> tuple:
 
 def _resolve_price_amount(query: str, tenant_hits: list | None = None) -> dict:
     """程序化金额计算（唯一权威，不交 LLM）：
-    1) 租户历史面积单价（同病害+等级，元/m²）× 面积 —— 最真实
-    2) 无租户历史 → 细目清单标准价
+    1) select_case 同案包（同病+等级+路面最优案例）的面积单价 × 面积 —— 与方案同源
+    2) 无租户案例 → 细目清单标准价
     3) 均无法确定性计价 → 返回空（提示待现场踏勘，绝不编价）
     返回: {"amount_text", "price_info", "matched"}
     """
     from . import price
 
-    disease, level = _detect_disease_level(query)
-    # 1. 租户历史面积单价
+    # 1. 租户同案包面积单价（方案与金额来自同一条案例）
     if tenant_hits:
-        tp = _extract_tenant_price(tenant_hits, disease_hint=disease, level_hint=level)
-        if tp.get("matched"):
-            # 从 query 取面积（与细目 estimate 同一解析）
+        case = select_case(query, tenant_hits)
+        if case and case["unit_price"]:
             qty = price.price_service._extract_qty_unit(query)[0]
+            if not qty:  # 口语单位兜底："30平/30平?方" 等
+                m = re.search(r"(\d+(?:\.\d+)?)\s*平(?:方)?", query)
+                qty = float(m.group(1)) if m else None
             if qty:
-                total = round(tp["unit_price"] * qty, 2)
-                txt = f"约 {total} 元（单价{tp['unit_price']}元/m² × {qty}㎡）"
-                return {"amount_text": txt, "price_info": tp, "matched": True}
+                total = round(case["unit_price"] * qty, 2)
+                txt = f"约 {total} 元（单价{case['unit_price']}元/m² × {qty}㎡）"
+                case["method"] = (
+                    f"本租户历史案例（{case['disease_name'] or '同病害'}"
+                    f"{('·' + case['level']) if case['level'] else ''} "
+                    f"{case['unit_price']}元/m²）"
+                )
+                return {"amount_text": txt, "price_info": case, "matched": True}
 
     # 2. 细目清单标准价兜底
     r = price.price_service.estimate(query)
@@ -182,18 +238,21 @@ def _fmt_unit(u: str) -> str:
     return u
 
 
-def call_llm(prompt: str) -> dict:
+def call_llm(prompt: str, max_tokens: int | None = None) -> dict:
     payload = {
         "model": config.LLM_MODEL,
         "messages": [{"role": "system", "content": prompt}],
         "think": False,  # qwen3.5 混合推理模型：关闭思考模式，提升响应速度
         "stream": False,
+        "keep_alive": "30m",  # 模型常驻，避免闲置 5 分钟后被卸载重载
         "options": {
             "temperature": config.TEMPERATURE,
             "top_p": config.TOP_P,
             "num_ctx": config.NUM_CTX,
         },
     }
+    if max_tokens:
+        payload["options"]["num_predict"] = max_tokens
     req = urllib.request.Request(
         config.OLLAMA_HOST + "/api/chat",
         data=json.dumps(payload).encode("utf-8"),
@@ -210,8 +269,45 @@ def call_llm(prompt: str) -> dict:
     }
 
 
-def ask(query: str, tenant_id: int | str) -> dict:
-    """核心编排入口"""
+def _fast_decision(query: str, general: list, tenant_hits: list, full_hits: list) -> dict:
+    """速答档位决策（ask 与 stream 共用）：
+    计算 同案包/处置方式/程序化可用性 + 证据强度 → 返回决策 dict。
+    """
+    cplx = fast_quality.complexity(query)
+    case = None
+    disposal = via = case_text = ""
+    if cplx != "high":
+        case = select_case(query, tenant_hits)
+        if case:
+            disposal = disease_map.norm_treatment(case["treatment"] or "")
+            via, case_text = "tenant", case["text"]
+            if not disposal:
+                m = re.search(_DISPOSAL_PATTERNS[0], case["text"])
+                disposal = _strip_tail(m.group(1)) if m else ""
+        else:
+            disposal, via, case_text = _extract_disposal(general, [], query=query)
+    prog_ok, _reason = fast_quality.validate_disposal(
+        disposal, query=query, source=via, case_text=case_text)
+    ev = evidence.score(query, general, tenant_hits, full_hits, case=case, prog_ok=prog_ok, via=via)
+    return {"cplx": cplx, "case": case, "disposal": disposal, "via": via,
+            "case_text": case_text, "prog_ok": prog_ok, "ev": ev}
+
+
+def _assemble_refuse(query: str) -> str:
+    """零证据拒答引导：不硬答，明确告知并给下一步路径"""
+    return (
+        f"抱歉，当前租户已录入的资料中未检索到与「{query[:50]}」相关的养护案例或规范依据。\n\n"
+        f"建议您：\n"
+        f"① 在「租户管理」导入相关历史台账后重新提问；\n"
+        f"② 切换「全量专家·详细」按通用规范回答；\n"
+        f"③ 转专业养护人员咨询。\n\n"
+        f"预估维修金额：待现场踏勘后确定\n\n{DISCLAIMER}"
+    )
+
+
+def ask(query: str, tenant_id: int | str, mode: str = "full") -> dict:
+    """核心编排入口。mode: full=全量详细（LLM 组织方案）；fast=养护专家速答
+    （优先程序化取处置方式+金额，秒回；抽不出处置方式时降级 LLM 限幅短答）"""
     # 集合名由服务端映射（tenant_id/code → collection），客户端不可指定
     from app import db
     tenant = db.get_tenant(tenant_id)
@@ -219,20 +315,77 @@ def ask(query: str, tenant_id: int | str) -> dict:
     client = retrieval.get_client()
     retrieval.ensure_collection(client, tenant_collection)
 
-    # ① 并行检索（精选+租户+规范全文兜底）
+    # ① 检索：fast 用三通道召回（录入必中），full 用常规三库
     t0 = time.time()
-    general, tenant_hits, full_hits = retrieval.triple_search(client, tenant_collection, query)
+    if mode == "fast":
+        general, tenant_hits, full_hits = retrieval.fast_search(client, tenant_collection, query)
+    else:
+        general, tenant_hits, full_hits = retrieval.triple_search(client, tenant_collection, query)
     search_latency = round(time.time() - t0, 2)
 
     # ② 程序化造价（唯一权威：租户历史面积单价优先 → 细目标准价兜底）
     price_context = _resolve_price_context(query)
     price_amount = _resolve_price_amount(query, tenant_hits)
 
-    # ③ 组装提示词并生成
+    # ③ 速答模式：证据强度驱动的档位（zero 拒答 / weak·high→L3 / strong+程序化→L0/L1 / 其余 L2）
+    if mode == "fast":
+        dec = _fast_decision(query, general, tenant_hits, full_hits)
+        base = {
+            "tenant_id": tenant_id, "query": query,
+            "search_latency_s": search_latency,
+            "general_hits": general, "tenant_hits": tenant_hits, "full_hits": full_hits,
+            "price_standard": price_context,
+            "price_amount": price_amount["amount_text"],
+            "mode": "fast", "evidence": dec["ev"],
+        }
+        # zero：已录入资料无任何相关命中 → 拒答引导（不调 LLM）
+        if dec["ev"]["band"] == "zero":
+            return {**base, "answer": _assemble_refuse(query),
+                    "llm_latency_s": 0.0, "eval_tokens": 0, "model": "system",
+                    "level": "refuse", "upgraded": True}
+        # weak / high：依据不足不硬答；复杂问题直接详细 → L3 全量
+        if dec["ev"]["band"] == "weak" or dec["cplx"] == "high":
+            note = ("已录入资料对当前问题的支撑有限，以下方案基于通用规范与常识整理，"
+                    "建议以现场踏勘与专业复核为准。") if dec["ev"]["band"] == "weak" else ""
+            prompt = build_prompt(query, general, tenant_hits, full_hits, price_context)
+            llm_result = call_llm(prompt)
+            answer = _assemble_answer(llm_result["content"], price_amount["amount_text"], note=note)
+            return {**base, "answer": answer,
+                    "llm_latency_s": llm_result["latency_s"], "eval_tokens": llm_result["eval_count"],
+                    "model": config.LLM_MODEL,
+                    "level": "full", "upgraded": True}
+        # strong + 程序化可用：L0/L1 秒回（方案与金额同源）
+        if dec["prog_ok"]:
+            level = "fast_l0" if dec["via"] == "tenant" else "fast_l1"
+            answer = _assemble_fast(dec["disposal"], price_amount["amount_text"])
+            return {**base, "answer": answer,
+                    "llm_latency_s": 0.0, "eval_tokens": 0,
+                    "model": "programmatic" if level == "fast_l0" else config.LLM_MODEL,
+                    "level": level, "upgraded": False}
+        # mid（或 strong 但无现成工艺句）：L2 LLM 限幅短答
+        fallback = _fast_fallback_prompt(query, general, tenant_hits, full_hits)
+        llm_result = call_llm(fallback, max_tokens=120)
+        ok, disposal = fast_quality.validate_llm_short(llm_result["content"])
+        if ok:
+            answer = _assemble_fast(disposal, price_amount["amount_text"])
+            return {**base, "answer": answer,
+                    "llm_latency_s": llm_result["latency_s"], "eval_tokens": llm_result["eval_count"],
+                    "model": config.LLM_MODEL,
+                    "level": "fast_l2", "upgraded": True}
+        # 短答不合规 → L3 全量兜底
+        prompt = build_prompt(query, general, tenant_hits, full_hits, price_context)
+        llm_result = call_llm(prompt)
+        answer = _assemble_answer(llm_result["content"], price_amount["amount_text"])
+        return {**base, "answer": answer,
+                "llm_latency_s": llm_result["latency_s"], "eval_tokens": llm_result["eval_count"],
+                "model": config.LLM_MODEL,
+                "level": "full", "upgraded": True}
+
+    # ④ 全量模式：LLM 组织完整方案
     prompt = build_prompt(query, general, tenant_hits, full_hits, price_context)
     llm_result = call_llm(prompt)
 
-    # ④ 统一三段式组装（造价由程序决定，LLM 只出方案）
+    # ⑤ 统一三段式组装（造价由程序决定，LLM 只出方案）
     answer = _assemble_answer(llm_result["content"], price_amount["amount_text"])
 
     return {
@@ -248,19 +401,27 @@ def ask(query: str, tenant_id: int | str) -> dict:
         "llm_latency_s": llm_result["latency_s"],
         "eval_tokens": llm_result["eval_count"],
         "model": config.LLM_MODEL,
+        "mode": "full",
+        "level": "full", "upgraded": False,
     }
 
 
 DISCLAIMER = "> 造价来自历史市场行情价格参考，不做为工程量结算依据。本方案仅供技术参考，最终处置方案需经现场检测和专业人员确认。"
 
+# 速答 L0/L1 确定性结果缓存（同租户同问 TTL 300s；内存级，重启即清）
+_FAST_CACHE: dict = {}
 
-def _assemble_answer(plan_text: str, amount_text: str) -> str:
+
+def _assemble_answer(plan_text: str, amount_text: str, note: str = "") -> str:
     """统一组装三段式回答（顺序固定，保证每次一致）：
+    [可选依据提示]
     建议方案：{方案}
     预估维修金额：{程序金额 | 待现场踏勘后确定}
     {免责声明}
     步骤：清洗 LLM 输出中可能残留的金额行/免责声明/引用符号 → 保留方案 → 追加金额 → 追加免责声明
     """
+    # 0. 可选依据提示（弱证据自动升级全量时告知，避免误导）
+    head = f"> 依据提示：{note}\n\n" if note else ""
     # 1. 提取方案正文：去掉 LLM 可能违规输出的金额行/内嵌金额、免责声明、"建议方案："前缀
     plan = plan_text or ""
     # 去掉 LLM 可能输出的"预估维修金额：..."整行
@@ -278,12 +439,15 @@ def _assemble_answer(plan_text: str, amount_text: str) -> str:
     plan = plan.replace(">", "").strip()
     plan = plan.strip("，,。;；")
     plan = re.sub(r"\n{2,}", "\n", plan).strip()
+    # 空/无意义兜底：弱证据下 LLM 输出被清洗空时，不输出"..."这类废文案
+    if not plan or plan in {"...", "……", "。。", "。", "…"} or len(plan) <= 2:
+        plan = "暂无法给出具体处置方案（已录入资料支撑不足），建议现场踏勘核查后确定。"
 
     amount_line = f"预估维修金额：{amount_text}" if amount_text else "预估维修金额：待现场踏勘后确定"
 
     # 2. 组装（空行分隔 → 前端 marked 渲染为独立段落：方案 / 金额 / 免责声明）
     parts = [f"建议方案：{plan}", amount_line, DISCLAIMER]
-    return "\n\n".join(parts)
+    return head + "\n\n".join(parts)
 
 
 def resolve_tenant_collection(tenant_id: int | str) -> str:
@@ -293,32 +457,31 @@ def resolve_tenant_collection(tenant_id: int | str) -> str:
     return tenant["collection"] if tenant else f"collection_tenant_{tenant_id}"
 
 
-def ask_stream(query: str, tenant_id: int | str):
-    """SSE 流式编排：yield 事件 dict（search / token / done）"""
-    tenant_collection = resolve_tenant_collection(tenant_id)
-    client = retrieval.get_client()
-    retrieval.ensure_collection(client, tenant_collection)
-
-    # ① 检索（同步完成，先发给前端）
-    t0 = time.time()
-    general, tenant_hits, full_hits = retrieval.triple_search(client, tenant_collection, query)
-    search_latency = round(time.time() - t0, 2)
-
-    # ② 细目清单标准价上下文
-    price_context = _resolve_price_context(query)
-    yield {
-        "event": "search",
+def _done_stream(answer: str, price_amount: str, price_standard: str, eval_tokens: int,
+                 llm_latency: float, model: str, level: str, upgraded: bool,
+                 evidence=None) -> dict:
+    """统一 done 事件（mode 派生自 level，兼容旧前端字段）"""
+    return {
+        "event": "done",
         "data": {
-            "general_hits": general,
-            "tenant_hits": tenant_hits,
-            "full_hits": full_hits,
-            "price_standard": price_context,
-            "search_latency_s": search_latency,
-            "model": config.LLM_MODEL,
+            "answer": answer,
+            "price_amount": price_amount,
+            "price_standard": price_standard,
+            "eval_tokens": eval_tokens,
+            "llm_latency_s": llm_latency,
+            "model": model,
+            "mode": "full" if level == "full" else "fast",
+            "level": level,
+            "upgraded": upgraded,
+            "evidence": evidence,
         },
     }
 
-    # ③ 流式调用 Ollama
+
+def _full_stream(query: str, general: list, tenant_hits: list, full_hits: list,
+                 price_context: str, price_amount: dict, upgraded: bool = False,
+                 note: str = "", evidence=None):
+    """全量模式流式：完整 prompt → LLM 流式 → 三段式组装。速答 L3 复用此生成器。"""
     prompt = build_prompt(query, general, tenant_hits, full_hits, price_context)
     payload = {
         "model": config.LLM_MODEL,
@@ -351,22 +514,241 @@ def ask_stream(query: str, tenant_id: int | str):
             if delta:
                 chunks.append(delta)
                 yield {"event": "token", "data": delta}
-
     llm_latency = round(time.time() - gen_start, 2)
-    full_answer = "".join(chunks)
+    full_answer = _assemble_answer("".join(chunks), price_amount["amount_text"], note=note)
+    yield _done_stream(full_answer, price_amount["amount_text"], price_context,
+                       (final_obj or {}).get("eval_count", 0), llm_latency,
+                       config.LLM_MODEL, "full", upgraded, evidence=evidence)
 
-    # ④ 统一三段式组装（与 ask() 同一规则）
-    price_amount = _resolve_price_amount(query, tenant_hits)
-    full_answer = _assemble_answer(full_answer, price_amount["amount_text"])
 
-    yield {
-        "event": "done",
-        "data": {
-            "answer": full_answer,
-            "price_amount": price_amount["amount_text"],
-            "price_standard": price_context,
-            "eval_tokens": (final_obj or {}).get("eval_count", 0),
-            "llm_latency_s": llm_latency,
-            "model": config.LLM_MODEL,
+def _fast_stream(query: str, general: list, tenant_hits: list, full_hits: list,
+                 price_context: str, price_amount: dict):
+    """速答流式（证据强度驱动）：
+    zero → 拒答引导；weak/high → L3 全量（注明依据不足）；
+    strong+程序化 → L0/L1 秒回；其余 → L2 短答，不合格 → L3。
+    """
+    amount_text = price_amount["amount_text"]
+    dec = _fast_decision(query, general, tenant_hits, full_hits)
+    ev = dec["ev"]
+
+    # zero：已录入资料无任何相关命中 → 拒答引导（不调 LLM）
+    if ev["band"] == "zero":
+        answer = _assemble_refuse(query)
+        yield {"event": "token", "data": answer}
+        yield _done_stream(answer, amount_text, price_context, 0, 0.0, "system", "refuse", True, evidence=ev)
+        return
+
+    # weak / high：依据不足不硬答 / 复杂问题直接详细 → L3 全量
+    if ev["band"] == "weak" or dec["cplx"] == "high":
+        note = ("已录入资料对当前问题的支撑有限，以下方案基于通用规范与常识整理，"
+                "建议以现场踏勘与专业复核为准。") if ev["band"] == "weak" else ""
+        yield from _full_stream(query, general, tenant_hits, full_hits, price_context, price_amount,
+                                upgraded=True, note=note, evidence=ev)
+        return
+
+    # strong + 程序化可用：L0/L1 秒回
+    if dec["prog_ok"]:
+        level = "fast_l0" if dec["via"] == "tenant" else "fast_l1"
+        answer = _assemble_fast(dec["disposal"], amount_text)
+        yield {"event": "token", "data": answer}
+        yield _done_stream(answer, amount_text, price_context, 0, 0.0,
+                           "programmatic" if level == "fast_l0" else config.LLM_MODEL,
+                           level, False, evidence=ev)
+        return
+
+    # ---- L2：LLM 限幅短答（处置一句+要点）----
+    fallback = _fast_fallback_prompt(query, general, tenant_hits, full_hits)
+    payload = {
+        "model": config.LLM_MODEL,
+        "messages": [{"role": "system", "content": fallback}],
+        "think": False,
+        "stream": True,
+        "keep_alive": "30m",
+        "options": {
+            "temperature": config.TEMPERATURE,
+            "top_p": config.TOP_P,
+            "num_ctx": config.NUM_CTX,
+            "num_predict": 120,
         },
     }
+    req = urllib.request.Request(
+        config.OLLAMA_HOST + "/api/chat",
+        data=json.dumps(payload).encode("utf-8"),
+        headers={"Content-Type": "application/json"},
+    )
+    gen_start = time.time()
+    chunks = []
+    with urllib.request.urlopen(req, timeout=300) as resp:
+        for raw_line in resp:
+            line = raw_line.decode("utf-8", errors="ignore").strip()
+            if not line:
+                continue
+            obj = json.loads(line)
+            delta = obj.get("message", {}).get("content", "")
+            if delta:
+                chunks.append(delta)
+                yield {"event": "token", "data": delta}
+    llm_latency = round(time.time() - gen_start, 2)
+    ok, disposal = fast_quality.validate_llm_short("".join(chunks))
+    if ok:
+        answer = _assemble_fast(disposal, amount_text)
+        yield {"event": "token", "data": answer}
+        yield _done_stream(answer, amount_text, price_context, 0, llm_latency,
+                           config.LLM_MODEL, "fast_l2", True, evidence=ev)
+        return
+
+    # ---- L3：短答不合规 → 自动转全量详细 ----
+    yield from _full_stream(query, general, tenant_hits, full_hits, price_context, price_amount, upgraded=True)
+
+
+def ask_stream(query: str, tenant_id: int | str, mode: str = "full"):
+    """SSE 流式编排：yield 事件 dict（search / token / done）
+    mode=fast：程序化处置方式+金额直接返回（秒回）；抽不出处置方式 → LLM 限幅短答（流式）
+    mode=full：现状完整方案（流式）"""
+    tenant_collection = resolve_tenant_collection(tenant_id)
+    client = retrieval.get_client()
+    retrieval.ensure_collection(client, tenant_collection)
+
+    # ① 检索：fast 用三通道召回（录入必中），full 用常规三库（同步完成，先发给前端）
+    t0 = time.time()
+    if mode == "fast":
+        general, tenant_hits, full_hits = retrieval.fast_search(client, tenant_collection, query)
+    else:
+        general, tenant_hits, full_hits = retrieval.triple_search(client, tenant_collection, query)
+    search_latency = round(time.time() - t0, 2)
+
+    # ② 细目清单标准价上下文
+    price_context = _resolve_price_context(query)
+    yield {
+        "event": "search",
+        "data": {
+            "general_hits": general,
+            "tenant_hits": tenant_hits,
+            "full_hits": full_hits,
+            "price_standard": price_context,
+            "search_latency_s": search_latency,
+            "model": config.LLM_MODEL,
+            "mode": mode,
+        },
+    }
+
+    price_amount = _resolve_price_amount(query, tenant_hits)
+
+    # ---- 速答模式：L0→L3 自动梯级（L0/L1 确定性结果 5 分钟缓存，秒回）----
+    if mode == "fast":
+        cache_key = (tenant_collection, query)
+        hit = _FAST_CACHE.get(cache_key)
+        if hit and hit["expire"] > time.time():
+            for ev in hit["events"]:
+                yield ev
+            return
+        events = []
+        for ev in _fast_stream(query, general, tenant_hits, full_hits, price_context, price_amount):
+            events.append(ev)
+            yield ev
+        done = next((e["data"] for e in events if e["event"] == "done"), {})
+        if done.get("level") in ("fast_l0", "fast_l1"):
+            _FAST_CACHE[cache_key] = {"expire": time.time() + 300, "events": events}
+        return
+
+    # ③ 全量模式：流式调用 Ollama
+    yield from _full_stream(query, general, tenant_hits, full_hits, price_context, price_amount, upgraded=False)
+
+
+# ============================================================
+# 速答模式（养护专家）：程序化处置方式 + 程序金额，秒回
+# ============================================================
+
+_DISPOSAL_PATTERNS = [
+    # 租户台账案例：处置方式：开槽灌缝+薄层罩面
+    r"处置\s*方式\s*[：:]\s*([^，,。;；、\n]{1,40})",
+    r"处治\s*方式\s*[：:]\s*([^，,。;；、\n]{1,40})",
+    r"养护\s*方式\s*[：:]\s*([^，,。;；、\n]{1,40})",
+    # 通用知识正文：…宜采用开槽灌缝工艺进行处治…
+    # 惰性 group + 显式消费工艺后缀 + 句末/标点尾断言（防止取 2 字即停的残词）
+    r"宜采用([^，,。;；、\n]{2,28}?)(?:工艺|材料)?(?:进行|予以|处治|修复|处理|养护)?(?=[，,。;；、\n]|$)",
+    r"采用([^，,。;；、\n]{2,28}?)(?:工艺|材料)?(?:进行|予以)?(?:处治|修复|处理)?(?=[，,。;；、\n]|$)",
+]
+
+
+_TAIL_STRIP = re.compile(r"(?:工艺|材料|工作)?(?:进行|予以|处治|修复|处理|养护)$")
+
+
+def _strip_tail(text: str) -> str:
+    """剥离处置方式尾部的工艺缀词（…工艺进行处治 → …），最多剥 2 轮"""
+    t = (text or "").strip()
+    for _ in range(2):
+        nxt = _TAIL_STRIP.sub("", t)
+        if nxt == t:
+            break
+        t = nxt
+    return t.strip()
+
+
+def _extract_disposal(general: list, tenant_hits: list, query: str = "") -> tuple:
+    """从检索命中中提取"处置方式"一句话。
+    返回 (处置方式文本, 来源标记 tenant|general|'', 来源原文 case_text)。
+    只信任明确写出的处置/工艺句（租户台账"处置方式："列、正文"宜采用/采用…工艺"句），
+    标题/病害描述等不构成处置方式，一律不抓——抓不到就交给 LLM 限幅短答。
+    租户案例按"与问题同病"过滤：不同病害的案例跳过（防坑槽问拿沉陷案例的处置方式）。
+    """
+    qd = fast_quality.disease_of(query) if query else ""
+    # 1) 租户历史案例（最贴合：Excel 台账里的真实处置方式）
+    for h in tenant_hits[:6]:
+        t = h.get("text", "")
+        cd = fast_quality.disease_of(t)
+        if qd and cd and qd != cd:
+            continue  # 病种不一致，看下一个案例
+        for pat in _DISPOSAL_PATTERNS:
+            m = re.search(pat, t)
+            if m and m.group(1).strip():
+                return _strip_tail(m.group(1)), "tenant", t
+    # 2) 通用知识正文中的工艺句
+    for h in general[:6]:
+        t = h.get("text", "")
+        for pat in _DISPOSAL_PATTERNS:
+            m = re.search(pat, t)
+            if m and m.group(1).strip():
+                return _strip_tail(m.group(1)), "general", t
+    return "", "", ""
+
+
+def _clean_fast_text(text: str) -> str:
+    """清洗 LLM 短答：只保留一句处置方式（去编号/金额/免责/多余标点）"""
+    t = (text or "").strip()
+    if not t:
+        return ""
+    # 去掉 LLM 违规输出的前缀/金额/免责
+    t = re.sub(r"^建议方案[:：]\s*", "", t)
+    t = re.sub(r"^.*预估维修金额[:：][^\n]*$", "", t, flags=re.MULTILINE)
+    t = re.sub(r"^>?\s*造价来自[^\n]*$", "", t, flags=re.MULTILINE)
+    t = re.sub(r"[，,。;；\s]*[\d.]+\s*元[^，,。;；\n]*", "", t)
+    t = t.replace(">", "").strip()
+    t = re.sub(r"\s+", "", t)          # 中文不留空格
+    t = re.sub(r"\n+", "", t)
+    t = t.strip("，,。;；:：-—")
+    return t[:40]  # 硬截断，保证短答
+
+
+def _fast_fallback_prompt(query: str, general: list, tenant_hits: list, full_hits: list | None) -> str:
+    """降级短答 prompt：只要求一句话处置方式（≤30字），金额/免责由程序统一追加"""
+    def fmt(items):
+        if not items:
+            return "（无匹配）"
+        return "\n".join(f"- [{it['score']:.2f}] {it['text'][:120]}" for it in items[:4])
+    return (
+        "你是市政道路养护专家。请根据检索资料，用一句话直接给出处置方式"
+        "（不超过30字，工艺名之间用+连接，如：开槽灌缝+薄层罩面）。\n"
+        "不要解释、不要输出金额、不要输出免责声明、不要多余标点。\n\n"
+        "【本租户历史工程案例】\n" + fmt(tenant_hits) + "\n\n"
+        "【通用养护规范】\n" + fmt(general) + "\n\n"
+        "【规范全文】\n" + fmt(full_hits or []) + "\n\n"
+        f"用户提问：{query}\n处置方式："
+    )
+
+
+def _assemble_fast(disposal: str, amount_text: str) -> str:
+    """速答三段式：建议方案(一句话) / 预估维修金额 / 免责声明（与全量同尾款）"""
+    plan = _clean_fast_text(disposal) or "待现场踏勘后确定"
+    amount_line = f"预估维修金额：{amount_text}" if amount_text else "预估维修金额：待现场踏勘后确定"
+    return f"建议方案：{plan}\n\n{amount_line}\n\n{DISCLAIMER}"

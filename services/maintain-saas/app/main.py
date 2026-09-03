@@ -40,6 +40,7 @@ _import_tasks: dict = {}
 class AskRequest(BaseModel):
     query: str
     tenant_id: int | str = 1
+    mode: str = "full"   # full=全量详细；fast=养护专家速答（秒回）
 
 
 class AskResponse(BaseModel):
@@ -55,6 +56,10 @@ class AskResponse(BaseModel):
     llm_latency_s: float
     eval_tokens: int
     model: str
+    mode: str = "full"   # full / fast
+    level: str = "full"  # fast_l0 / fast_l1 / fast_l2 / full / refuse（fast 自动升级后的实际档位）
+    upgraded: bool = False  # fast 模式是否发生过自动升级
+    evidence: dict = {}  # 证据强度 {score, band, basis, same_n, case}
 
 
 class RegisterRequest(BaseModel):
@@ -73,14 +78,14 @@ def health():
 
 @app.post("/api/v1/ask", response_model=AskResponse)
 def ask(req: AskRequest):
-    return ask_pipeline.ask(req.query, req.tenant_id)
+    return ask_pipeline.ask(req.query, req.tenant_id, mode=req.mode)
 
 
 @app.post("/api/v1/ask/stream")
 def ask_stream(req: AskRequest):
     """SSE 流式提问：先发 search 事件，再逐段发 token 事件，最后发 done 事件"""
     def event_stream():
-        for ev in ask_pipeline.ask_stream(req.query, req.tenant_id):
+        for ev in ask_pipeline.ask_stream(req.query, req.tenant_id, mode=req.mode):
             data = json.dumps(ev["data"], ensure_ascii=False)
             yield f"event: {ev['event']}\ndata: {data}\n\n"
     return StreamingResponse(event_stream(), media_type="text/event-stream")
