@@ -40,13 +40,19 @@ def _rows_to_dicts(rows):
     return [dict(r) for r in rows]
 
 
+def _cur(conn):
+    """PostgreSQL 游标：返回 dict 行（RealDictCursor），保持与 sqlite3.Row 行为一致"""
+    return conn.cursor(cursor_factory=psycopg2.extras.RealDictCursor)
+
+
 # ---------- 建表 ----------
 
 def init_db():
     conn = get_conn()
     try:
         if _IS_PG:
-            conn.execute("""
+            cur = conn.cursor()
+            cur.execute("""
                 CREATE TABLE IF NOT EXISTS tenants (
                     id BIGSERIAL PRIMARY KEY,
                     name TEXT NOT NULL,
@@ -77,7 +83,8 @@ def create_tenant(name: str, code: str) -> dict:
     conn = get_conn()
     try:
         if _IS_PG:
-            cur = conn.execute(
+            cur = _cur(conn)
+            cur.execute(
                 "INSERT INTO tenants (name, code, collection) VALUES (%s, %s, %s) RETURNING id, name, code, collection, status, created_at",
                 (name, code, f"collection_tenant_{code}"),
             )
@@ -105,7 +112,8 @@ def list_tenants() -> list[dict]:
     conn = get_conn()
     try:
         if _IS_PG:
-            cur = conn.execute("SELECT id, name, code, collection, status, created_at FROM tenants ORDER BY id")
+            cur = _cur(conn)
+            cur.execute("SELECT id, name, code, collection, status, created_at FROM tenants ORDER BY id")
             return _rows_to_dicts(cur.fetchall())
         rows = conn.execute("SELECT * FROM tenants ORDER BY id").fetchall()
         return _rows_to_dicts(rows)
@@ -114,19 +122,34 @@ def list_tenants() -> list[dict]:
 
 
 def get_tenant(tenant_id: int | str) -> dict | None:
+    """按租户查询：优先 code（业务稳定标识），无匹配再按 id（数字）兜底。
+    说明：演示租户 code 为纯数字（'1'/'2'），若直接按 isdigit 判断会误走 id 查询
+    （PG 迁移后 id 重排导致错位），故先试 code。
+    """
     conn = get_conn()
     try:
+        key = str(tenant_id)
         if _IS_PG:
-            if str(tenant_id).isdigit():
-                cur = conn.execute("SELECT id, name, code, collection, status, created_at FROM tenants WHERE id = %s", (int(tenant_id),))
-            else:
-                cur = conn.execute("SELECT id, name, code, collection, status, created_at FROM tenants WHERE code = %s", (str(tenant_id),))
+            # 先按 code 精确匹配（含纯数字 code）
+            cur = _cur(conn)
+            cur.execute("SELECT id, name, code, collection, status, created_at FROM tenants WHERE code = %s", (key,))
             row = cur.fetchone()
+            if row:
+                return dict(row)
+            # code 未命中且是数字 → 按 id 兜底
+            if key.isdigit():
+                cur = _cur(conn)
+                cur.execute("SELECT id, name, code, collection, status, created_at FROM tenants WHERE id = %s", (int(key),))
+                row = cur.fetchone()
+                return dict(row) if row else None
+            return None
+        # SQLite 同逻辑：先 code 后 id
+        row = conn.execute("SELECT * FROM tenants WHERE code = ?", (key,)).fetchone()
+        if row:
+            return dict(row)
+        if key.isdigit():
+            row = conn.execute("SELECT * FROM tenants WHERE id = ?", (int(key),)).fetchone()
             return dict(row) if row else None
-        if str(tenant_id).isdigit():
-            row = conn.execute("SELECT * FROM tenants WHERE id = ?", (int(tenant_id),)).fetchone()
-        else:
-            row = conn.execute("SELECT * FROM tenants WHERE code = ?", (str(tenant_id),)).fetchone()
-        return dict(row) if row else None
+        return None
     finally:
         conn.close()

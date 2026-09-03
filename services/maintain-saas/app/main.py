@@ -9,6 +9,7 @@ from pathlib import Path
 sys.path.insert(0, str(Path(__file__).resolve().parent.parent))
 
 from fastapi import FastAPI, File, UploadFile, HTTPException
+from fastapi.middleware.cors import CORSMiddleware
 from fastapi.responses import FileResponse, StreamingResponse
 from pydantic import BaseModel
 
@@ -19,6 +20,15 @@ from app.services import planning
 from app.services import retrieval
 
 app = FastAPI(title="养护管理 SaaS API", version="0.1.0")
+
+# 允许跨域，供其它前端项目调用（生产建议：把 "*" 换成具体前端源，如 http://localhost:5174）
+app.add_middleware(
+    CORSMiddleware,
+    allow_origins=["*"],
+    allow_methods=["*"],
+    allow_headers=["*"],
+    allow_credentials=False,  # 纯 API 不带 Cookie 凭证；False 才能用通配符 *，最不易触发 CORS 冲突
+)
 
 # 启动时初始化元数据库
 db.init_db()

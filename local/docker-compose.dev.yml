@@ -1,0 +1,31 @@
+# ============================================================
+# 开发环境 docker-compose：独立 PG + Qdrant（与部署同版本，数据隔离）
+# 用途：本地开发随便造数据，不影响 maintain-ubuntu（交付版）数据
+# 版本对齐：Qdrant 1.10.1（与生产一致） + PostgreSQL 14（与生产一致）
+# 端口避开生产：PG 用 5433（生产 5432），Qdrant 用 6335（生产 6333）
+# 数据卷独立：./docker-data-dev/（生产数据在 ./docker-data/）
+# 用法：docker compose -f docker-compose.dev.yml up -d
+# 镜像源：本机 Docker Hub 受限，用 DaoCloud 镜像（docker.m.daocloud.io）
+# ============================================================
+services:
+  dev-pg:
+    image: docker.m.daocloud.io/postgres:14
+    container_name: maintain-dev-pg
+    environment:
+      POSTGRES_USER: maintain
+      POSTGRES_PASSWORD: maintain123
+      POSTGRES_DB: maintain
+    ports:
+      - "5433:5432"
+    volumes:
+      - ./docker-data-dev/pg:/var/lib/postgresql/data
+    restart: unless-stopped
+
+  dev-qdrant:
+    image: docker.m.daocloud.io/qdrant/qdrant:v1.10.1
+    container_name: maintain-dev-qdrant
+    ports:
+      - "6335:6333"
+    volumes:
+      - ./docker-data-dev/qdrant:/qdrant/storage
+    restart: unless-stopped

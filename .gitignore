@@ -55,3 +55,10 @@ Thumbs.db
 
 # ---------- 开发期临时验证/诊断脚本（不入库，本地保留） ----------
 local/脚本/research/
+
+# ---------- 本机大体积安装包 / 本地运行时（不入库） ----------
+local/ollama/
+local/DockerDesktopInstaller.exe
+local/wsl*.msi
+local/ubuntu_answer*.txt
+local/ask_body.json

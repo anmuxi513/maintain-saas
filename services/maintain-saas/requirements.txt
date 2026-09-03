@@ -1,0 +1,13 @@
+# 养护管理 SaaS 后端依赖（锁定版本，与生产容器 maintain/ubuntu-deploy:v5-final 一致）
+# 安装：pip install -r requirements.txt
+# 注意：qdrant-client 必须 1.10.1（与生产 Qdrant server 1.10.1 同版本，避免 client/server 兼容告警）
+
+fastapi==0.141.1
+uvicorn==0.52.4
+qdrant-client==1.10.1
+ollama==0.6.2
+pandas==3.0.5
+openpyxl==3.1.5
+numpy==2.5.2
+psycopg2-binary==2.9.12
+python-multipart==0.0.32
