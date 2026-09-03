@@ -30,8 +30,18 @@ def build_prompt(query: str, context_general: list, context_tenant: list, contex
         .replace("{{context_tenant}}", fmt(context_tenant))
         .replace("{{query}}", query)
     )
-    # 规范全文段：仅当兜底触发时有内容
-    full_text = fmt(context_full) if context_full else "（未触发规范全文检索）"
+    # 规范全文段：仅当兜底触发时有内容（带来源标签：JTG5310 / CJJ36）
+    def fmt_full(items):
+        if not items:
+            return "（未触发规范全文检索）"
+        out = []
+        for it in items:
+            src = (it.get("payload") or {}).get("source", "")
+            tag = "CJJ36" if "CJJ36" in str(src) else ("JTG5310" if "JTG" in str(src) else "规范")
+            out.append(f"- [{tag}·{it['score']:.3f}] {it['text']}")
+        return "\n".join(out)
+
+    full_text = fmt_full(context_full) if context_full else "（未触发规范全文检索）"
     prompt = prompt.replace("{{context_full}}", full_text)
     # 细目清单标准价段
     price_text = context_price if context_price else "（未匹配到细目清单标准单价）"

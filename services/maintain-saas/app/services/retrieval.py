@@ -67,8 +67,8 @@ def dual_search(client, tenant_collection: str, query: str):
 
 def triple_search(client, tenant_collection: str, query: str):
     """三库检索：精选通用库 + 租户库 + 规范全文库（兜底）
-    兜底逻辑：精选库 top1 分数 < FULL_FALLBACK_THRESHOLD 才查全文库，
-    全文库只取 top2、阈值略高（SCORE_THRESHOLD_FULL），压低检索噪音。
+    兜底逻辑：精选库 top1 分数 < FULL_FALLBACK_THRESHOLD 才查规范全文，
+    规范全文 = JTG5310(决策规范) + CJJ36(城镇道路养护规范) 两库串联，各取 top2。
     """
     general = search(client, config.GENERAL_COLLECTION, query, config.TOP_K_GENERAL, config.SCORE_THRESHOLD)
     tenant = search(client, tenant_collection, query, config.TOP_K_TENANT, config.SCORE_THRESHOLD)
@@ -79,4 +79,13 @@ def triple_search(client, tenant_collection: str, query: str):
             client, config.JTG5310_FULL_COLLECTION, query,
             config.TOP_K_FULL, config.SCORE_THRESHOLD_FULL,
         )
+        # CJJ36 规范库串联（与 JTG 同规则，扩充规范知识来源）
+        try:
+            cjj = search(
+                client, config.CJJ36_FULL_COLLECTION, query,
+                config.TOP_K_FULL, config.SCORE_THRESHOLD_FULL,
+            )
+            full = full + cjj
+        except Exception:
+            pass  # CJJ36 集合不存在时静默跳过（向后兼容旧部署）
     return general, tenant, full

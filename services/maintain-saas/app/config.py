@@ -22,6 +22,8 @@ QDRANT_PATH = os.environ.get("QDRANT_PATH", str(BASE_DIR / "data" / "qdrant_loca
 GENERAL_COLLECTION = "collection_general_maintain"
 # JTG5310 规范全文库（兜底检索用）
 JTG5310_FULL_COLLECTION = "collection_jtg5310_full"
+# CJJ36 城镇道路养护规范全文库（兜底检索用，2025 新增）
+CJJ36_FULL_COLLECTION = "collection_cjj36_full"
 
 # ---------- 数据库 ----------
 # 开发期 SQLite：sqlite:///data/maintain.db
