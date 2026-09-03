@@ -31,6 +31,10 @@ venv/
 # ---------- 工具二进制（GitHub CLI 便携版） ----------
 local/脚本/tools/
 
+# ---------- Docker 数据卷（PG + Qdrant 持久化数据，不入库） ----------
+local/docker-data/
+local/docker-data-dev/
+
 # ---------- 技能库（外部克隆仓库，不入库；本项目自建技能要入库） ----------
 skills/ui-ux-pro-max-skill/
 
@@ -48,3 +52,6 @@ Thumbs.db
 .idea/
 .vscode/
 *.log
+
+# ---------- 开发期临时验证/诊断脚本（不入库，本地保留） ----------
+local/脚本/research/
