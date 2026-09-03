@@ -37,7 +37,14 @@ def build_prompt(query: str, context_general: list, context_tenant: list, contex
         out = []
         for it in items:
             src = (it.get("payload") or {}).get("source", "")
-            tag = "CJJ36" if "CJJ36" in str(src) else ("JTG5310" if "JTG" in str(src) else "规范")
+            if "JTJ" in str(src):
+                tag = "水泥路面规范"
+            elif "CJJ36" in str(src):
+                tag = "CJJ36城镇道路"
+            elif "JTG" in str(src):
+                tag = "JTG5310"
+            else:
+                tag = "规范"
             out.append(f"- [{tag}·{it['score']:.3f}] {it['text']}")
         return "\n".join(out)
 

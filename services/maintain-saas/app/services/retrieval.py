@@ -67,25 +67,28 @@ def dual_search(client, tenant_collection: str, query: str):
 
 def triple_search(client, tenant_collection: str, query: str):
     """三库检索：精选通用库 + 租户库 + 规范全文库（兜底）
-    兜底逻辑：精选库 top1 分数 < FULL_FALLBACK_THRESHOLD 才查规范全文，
-    规范全文 = JTG5310(决策规范) + CJJ36(城镇道路养护规范) 两库串联，各取 top2。
+    兜底逻辑：精选库 top1 分数 < FULL_FALLBACK_THRESHOLD 才查规范全文。
+    规范全文按路面类型路由：
+      - 含"水泥/混凝土" → 水泥路面养护规范(JTJ073.1) 优先 + JTG5310 + CJJ36
+      - 含"沥青"       → JTG5310 + CJJ36（沥青专用规范库上线后加入）
+      - 其他           → JTG5310 + CJJ36
+    各库取 top2 合并返回。
     """
     general = search(client, config.GENERAL_COLLECTION, query, config.TOP_K_GENERAL, config.SCORE_THRESHOLD)
     tenant = search(client, tenant_collection, query, config.TOP_K_TENANT, config.SCORE_THRESHOLD)
     full = []
-    # 兜底触发：精选库无命中，或 top1 分数低于阈值 → 该问题可能属于规范/流程类
-    if not general or general[0]["score"] < config.FULL_FALLBACK_THRESHOLD:
-        full = search(
-            client, config.JTG5310_FULL_COLLECTION, query,
-            config.TOP_K_FULL, config.SCORE_THRESHOLD_FULL,
-        )
-        # CJJ36 规范库串联（与 JTG 同规则，扩充规范知识来源）
-        try:
-            cjj = search(
-                client, config.CJJ36_FULL_COLLECTION, query,
-                config.TOP_K_FULL, config.SCORE_THRESHOLD_FULL,
-            )
-            full = full + cjj
-        except Exception:
-            pass  # CJJ36 集合不存在时静默跳过（向后兼容旧部署）
+    # 是否含明确路面类型（含水泥/混凝土 → 查水泥专用规范库）
+    is_cement = ("水泥" in query or "混凝土" in query or "砼" in query)
+    # 触发兜底：精选库无命中/top1 低于阈值；或含明确路面类型时总查对应专用规范（补充知识）
+    need_fallback = (not general or general[0]["score"] < config.FULL_FALLBACK_THRESHOLD) or is_cement
+    if need_fallback:
+        spec_order = [config.JTG5310_FULL_COLLECTION, config.CJJ36_FULL_COLLECTION]
+        if is_cement:
+            spec_order.insert(0, config.CEMENT_SPEC_COLLECTION)
+        for col in spec_order:
+            try:
+                hits = search(client, col, query, config.TOP_K_FULL, config.SCORE_THRESHOLD_FULL)
+                full = full + hits
+            except Exception:
+                pass  # 集合不存在时静默跳过（向后兼容旧部署）
     return general, tenant, full
