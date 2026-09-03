@@ -27,20 +27,26 @@ def ensure_collection(client, collection_name: str):
         print(f"[retrieval] 已创建集合: {collection_name}")
 
 
-def upsert_documents(client, collection_name: str, documents: list, payloads: list):
-    """向量化并写入集合"""
-    vectors = embed.embed_texts(documents)
+def upsert_documents(client, collection_name: str, documents: list, payloads: list, batch_size: int = 20):
+    """向量化并写入集合（分批向量化，避免 Ollama embed 单次输入过大返回 400）"""
     ensure_collection(client, collection_name)
-    points = []
-    for i, (doc, vec, pl) in enumerate(zip(documents, vectors, payloads)):
-        point_id = pl.get("point_id") or str(uuid.uuid4())
-        points.append(PointStruct(
-            id=point_id,
-            vector=vec,
-            payload={**pl, "text": doc},
-        ))
-    client.upsert(collection_name=collection_name, points=points)
-    return len(points)
+    total = 0
+    for start in range(0, len(documents), batch_size):
+        batch_docs = documents[start:start + batch_size]
+        batch_payloads = payloads[start:start + batch_size]
+        vectors = embed.embed_texts(batch_docs)
+        points = []
+        for i, (doc, vec, pl) in enumerate(zip(batch_docs, vectors, batch_payloads)):
+            point_id = pl.get("point_id") or str(uuid.uuid4())
+            points.append(PointStruct(
+                id=point_id,
+                vector=vec,
+                payload={**pl, "text": doc},
+            ))
+        client.upsert(collection_name=collection_name, points=points)
+        total += len(points)
+        print(f"    [upsert] {min(start + batch_size, len(documents))}/{len(documents)}", flush=True)
+    return total
 
 
 def search(client, collection_name: str, query: str, top_k: int = 3, score_threshold: float = 0.5):
@@ -77,14 +83,17 @@ def triple_search(client, tenant_collection: str, query: str):
     general = search(client, config.GENERAL_COLLECTION, query, config.TOP_K_GENERAL, config.SCORE_THRESHOLD)
     tenant = search(client, tenant_collection, query, config.TOP_K_TENANT, config.SCORE_THRESHOLD)
     full = []
-    # 是否含明确路面类型（含水泥/混凝土 → 查水泥专用规范库）
+    # 路面类型识别：水泥/混凝土 → 水泥规范库；沥青 → 沥青规范库
     is_cement = ("水泥" in query or "混凝土" in query or "砼" in query)
-    # 触发兜底：精选库无命中/top1 低于阈值；或含明确路面类型时总查对应专用规范（补充知识）
-    need_fallback = (not general or general[0]["score"] < config.FULL_FALLBACK_THRESHOLD) or is_cement
+    is_asphalt = ("沥青" in query or "砼" not in query and "沥青" in query)
+    # 触发兜底：精选库无命中/top1 低于阈值；或含明确路面类型时总查对应专用规范
+    need_fallback = (not general or general[0]["score"] < config.FULL_FALLBACK_THRESHOLD) or is_cement or is_asphalt
     if need_fallback:
         spec_order = [config.JTG5310_FULL_COLLECTION, config.CJJ36_FULL_COLLECTION]
         if is_cement:
             spec_order.insert(0, config.CEMENT_SPEC_COLLECTION)
+        if is_asphalt:
+            spec_order.insert(0, config.ASPHALT_SPEC_COLLECTION)
         for col in spec_order:
             try:
                 hits = search(client, col, query, config.TOP_K_FULL, config.SCORE_THRESHOLD_FULL)

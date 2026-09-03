@@ -26,6 +26,8 @@ JTG5310_FULL_COLLECTION = "collection_jtg5310_full"
 CJJ36_FULL_COLLECTION = "collection_cjj36_full"
 # 水泥混凝土路面养护规范 JTJ073.1-2001 全文库（水泥路面问题检索）
 CEMENT_SPEC_COLLECTION = "collection_cement_pavement_full"
+# 沥青路面养护规范 JTG5142-2019 全文库（沥青路面问题检索）
+ASPHALT_SPEC_COLLECTION = "collection_asphalt_spec_full"
 
 # ---------- 数据库 ----------
 # 开发期 SQLite：sqlite:///data/maintain.db

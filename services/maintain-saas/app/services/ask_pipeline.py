@@ -39,6 +39,8 @@ def build_prompt(query: str, context_general: list, context_tenant: list, contex
             src = (it.get("payload") or {}).get("source", "")
             if "JTJ" in str(src):
                 tag = "水泥路面规范"
+            elif "JTG5142" in str(src) or "沥青路面养护规范" in str(src):
+                tag = "沥青路面规范"
             elif "CJJ36" in str(src):
                 tag = "CJJ36城镇道路"
             elif "JTG" in str(src):
