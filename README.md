@@ -21,54 +21,45 @@ Qdrant 向量库   SQLite/PG   Ollama（qwen3.5:4b + bge-m3）
 
 ## 部署边界（重要）
 
-| 目录 | 是否部署 | 说明 |
-|---|---|---|
-| `services/` | ✅ 部署 | 后端服务（打包 maintain-saas 上传服务器） |
-| `frontend/` | ✅ 部署 | 前端工程（构建后上传 / npm run build） |
-| `models/` `data/` `skills/` `assets/` | 🚫 不部署 | 本地运行时 / 数据源 / 技能 / 资源 |
-| `local/` | 🚫 不部署 | 本地专用：脚本 / 需求 / 文档 |
+| 目录 | 是否部署 | 是否入库 | 说明 |
+|---|---|---|---|
+| `services/` | ✅ 部署 | ✅ | 后端服务（打包 maintain-saas 上传服务器） |
+| `frontend/` | ✅ 部署 | ✅ | 前端工程（构建后上传 / npm run build） |
+| `docs/` | 🚫 | ✅ | 共享文档（系统说明等） |
+| `models/` `data/` `skills/` `assets/` | 🚫 | ✅ | 本地运行时 / 数据源 / 技能 / 资源 |
+| `local/` | 🚫 | 🚫 **不入库** | 本地专用：脚本 / 需求 / 文档（git 忽略） |
 
 > 部署时**只需打包 `services/` 与 `frontend/`**，其余全部留在本机。
-> 服务器上需要重新安装 Ollama/Qdrant 并拉取模型（见 `local/文档/服务器部署指南.md`）。
+> `local/` 是本机工作区（启动脚本/运维文档/部署记录），**git 忽略不提交**。
+> 服务器上需要重新安装 Ollama/Qdrant 并拉取模型（部署文档在本机 `local/文档/`）。
 
-## 目录结构（分类整理版）
+## 目录结构
 
 ```
-├── services/                  部署 · 后端服务（FastAPI + RAG 管线）
+├── services/                  后端服务（FastAPI + RAG 管线）
 │   └── maintain-saas/
-│       ├── app/
-│       │   ├── main.py        API 入口
-│       │   ├── config.py      配置中心（环境变量可覆盖）
-│       │   ├── db.py          元数据层（SQLite/PG 双后端）
-│       │   ├── services/      核心服务（embed/retrieval/ask_pipeline/import_excel/price/planning）
-│       │   └── prompts/       系统提示词（RAG 硬性规则）
-│       ├── data/              运行时数据（SQLite/向量库/价格清单/模板）
+│       ├── app/               main.py / config.py / db.py / services/ / prompts/
+│       ├── data/              运行时数据（SQLite/向量库/价格清单）
 │       ├── scripts/           种子数据 / Excel 模板 / Qdrant 迁移
+│       ├── requirements.txt   依赖锁定
 │       └── README.md          后端使用文档
-├── frontend/                  部署 · 前端（Vue3）
-│   ├── src/views/             病害问答 / 知识库 / 向量知识库 / 养护规划 / 细目清单
-│   ├── src/stores/            chat(SSE) / tenant
-│   └── README.md              前端使用文档
-├── models/                    本地运行时（不入库）
-│   ├── ollama/                Ollama 便携版（LLM + 向量模型）
-│   └── qdrant/                Qdrant 服务端 + 向量数据
-├── data/                      业务数据源（入库）
-│   ├── 细目清单列表.xlsx       标准单价表（解析来源）
-│   ├── 通用知识库种子数据*.md  通用知识库种子
-│   └── JTG_T_5310-2026.txt    规范全文（兜底检索来源）
-├── skills/                    Agent 技能库（各自独立目录）
+├── frontend/                  前端（Vue3）
+├── docs/                      仓库文档（系统说明.md 等）
+├── data/                      业务数据源（种子/价格表/规范文本）
+├── skills/                    Agent 技能库（file-placement-rules 等）
+├── centos7-env/               部署参考（CentOS Docker 环境）
 ├── assets/                    应用图标
-└── local/                     本地专用（不部署）
-    ├── 脚本/                  一键启停 bat + 研究验证脚本 + 便携工具
-    ├── 需求/                  需求原始材料（思维导图 + 提取产物）
-    └── 文档/                  文档（调研/架构/部署/技术解读/规范PDF/架构图/设计系统）
+└── local/                     ⚠️ 本机工作区（不入库，git 忽略）
+    ├── 脚本/                  启动/停止脚本 + 研究工具
+    ├── 需求/                  需求原始材料
+    └── 文档/                  全部运维文档（部署指南/规范流程/接口文档）
 ```
 
 ## 快速开始
 
 ```bash
-# 0. 一键启动（Qdrant + Ollama + 后端 + 前端）
-local\脚本\启动服务.bat
+# 0. 一键启动（dev 环境：Qdrant + Ollama + 后端 + 前端）
+local\脚本\启动服务.bat          # local 为本机脚本，不入库
 
 # 手动方式：
 # 1. 安装 Ollama 并拉模型
@@ -77,8 +68,8 @@ ollama pull bge-m3
 
 # 2. 启动后端（Qdrant 服务器模式 + 元数据库）
 cd services\maintain-saas
-pip install fastapi uvicorn qdrant-client ollama pandas openpyxl numpy
-export QDRANT_MODE=server          # 或 local（开发简化）
+pip install -r requirements.txt
+export QDRANT_MODE=server
 python -m uvicorn app.main:app --host 0.0.0.0 --port 8000
 
 # 3. 启动前端
@@ -87,7 +78,7 @@ npm install
 npm run dev                        # http://localhost:5174
 ```
 
-> 详细部署见 `local/文档/服务器部署指南.md`；完整技术原理见 `local/文档/项目技术解读.md`。
+> 系统说明见 `docs/系统说明.md`；详细部署文档在本机 `local/文档/`（服务器部署指南/开发部署规范流程等）。
 
 ## 核心特性
 

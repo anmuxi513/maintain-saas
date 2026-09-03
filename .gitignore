@@ -1,9 +1,13 @@
 # ============================================================
-# 养护管理 SaaS · Git 忽略规则（V3.1）
+# 养护管理 SaaS · Git 忽略规则（V4.0）
 # ============================================================
-# 部署单元：services/（后端）+ frontend/（前端）
-# 根目录：models/（运行时）、data/（数据源）、skills/（技能）、assets/（资源）
-# local/：脚本/需求/文档（本地专用）
+# 仓库只存代码与必要配置：
+#   services/（后端）frontend/（前端）data/（数据源）skills/（自建技能）
+#   docs/（共享文档）centos7-env/（部署参考）
+# local/ 全部为本地工作区内容（脚本/文档/需求/运行时/安装包）——不入库
+
+# ---------- 本地工作区（整目录不入库） ----------
+local/
 
 # ---------- 业务数据（敏感，不入库） ----------
 # 租户元数据 + Qdrant 向量库：本地保留，仓库只存代码
@@ -28,13 +32,6 @@ __pycache__/
 venv/
 .venv/
 
-# ---------- 工具二进制（GitHub CLI 便携版） ----------
-local/脚本/tools/
-
-# ---------- Docker 数据卷（PG + Qdrant 持久化数据，不入库） ----------
-local/docker-data/
-local/docker-data-dev/
-
 # ---------- 技能库（外部克隆仓库，不入库；本项目自建技能要入库） ----------
 skills/ui-ux-pro-max-skill/
 
@@ -52,13 +49,3 @@ Thumbs.db
 .idea/
 .vscode/
 *.log
-
-# ---------- 开发期临时验证/诊断脚本（不入库，本地保留） ----------
-local/脚本/research/
-
-# ---------- 本机大体积安装包 / 本地运行时（不入库） ----------
-local/ollama/
-local/DockerDesktopInstaller.exe
-local/wsl*.msi
-local/ubuntu_answer*.txt
-local/ask_body.json
