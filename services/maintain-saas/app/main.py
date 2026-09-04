@@ -41,6 +41,7 @@ class AskRequest(BaseModel):
     query: str
     tenant_id: int | str = 1
     mode: str = "full"   # full=全量详细；fast=养护专家速答（秒回）
+    llm_provider: str = "local"  # local=本地 qwen3（默认）；deepseek=DeepSeek 云端回答
 
 
 class AskResponse(BaseModel):
@@ -60,6 +61,7 @@ class AskResponse(BaseModel):
     level: str = "full"  # fast_l0 / fast_l1 / fast_l2 / full / refuse（fast 自动升级后的实际档位）
     upgraded: bool = False  # fast 模式是否发生过自动升级
     evidence: dict = {}  # 证据强度 {score, band, basis, same_n, case}
+    provider: str = "local"  # local / deepseek
 
 
 class RegisterRequest(BaseModel):
@@ -78,14 +80,15 @@ def health():
 
 @app.post("/api/v1/ask", response_model=AskResponse)
 def ask(req: AskRequest):
-    return ask_pipeline.ask(req.query, req.tenant_id, mode=req.mode)
+    return ask_pipeline.ask(req.query, req.tenant_id, mode=req.mode, provider=req.llm_provider)
 
 
 @app.post("/api/v1/ask/stream")
 def ask_stream(req: AskRequest):
     """SSE 流式提问：先发 search 事件，再逐段发 token 事件，最后发 done 事件"""
     def event_stream():
-        for ev in ask_pipeline.ask_stream(req.query, req.tenant_id, mode=req.mode):
+        for ev in ask_pipeline.ask_stream(req.query, req.tenant_id, mode=req.mode,
+                                          provider=req.llm_provider):
             data = json.dumps(ev["data"], ensure_ascii=False)
             yield f"event: {ev['event']}\ndata: {data}\n\n"
     return StreamingResponse(event_stream(), media_type="text/event-stream")
@@ -289,3 +292,88 @@ def admin_page():
     if html.exists():
         return FileResponse(html)
     raise HTTPException(status_code=404, detail="admin.html 未生成")
+
+
+# ============================================================
+# 编码专家（代码编辑模型，增量；未配置 Key 时仅 meta 返回 ready=false）
+# ============================================================
+
+from app import config  # noqa: E402
+from app.services import coder  # noqa: E402
+
+
+class CoderChatRequest(BaseModel):
+    user_prompt: str
+    sources: list = []          # [{type: tenant|collection|price_items|tenants, tenant_id?|collection?}]
+    history: list = []          # [{role: user|assistant, content}] 既往对话（可选）
+    current_html: str = ""      # 上一版页面（迭代修改时传入）
+
+
+@app.get("/api/v1/coder/meta")
+def coder_meta():
+    """编码专家：可用数据源清单与启停状态"""
+    tenants = db.list_tenants()
+    srcs = [{"type": "tenant", "tenant_id": t["code"], "label": t["name"]} for t in tenants]
+    srcs += [{"type": "collection", "collection": c, "label": n} for c, n in coder.SPEC_COLLECTIONS]
+    srcs += [{"type": "risk_stats", "label": "巡检风险统计（bvr_t_risk）"},
+             {"type": "risk_points", "label": "巡检风险明细抽样"},
+             {"type": "price_items", "label": "细目清单标准价"},
+             {"type": "tenants", "label": "全部租户列表"}]
+    return {
+        "ready": coder.is_ready(),
+        "model": config.CODER_MODEL if coder.is_ready() else "",
+        "sources": srcs,
+    }
+
+
+@app.post("/api/v1/coder/chat")
+def coder_chat(req: CoderChatRequest):
+    """对话生成/修改 HTML 页面（调用 DeepSeek deepseek-v4-flash）"""
+    msgs = [{"role": m.get("role", "user"), "content": m.get("content", "")} for m in req.history]
+    msgs.append({"role": "user", "content": req.user_prompt})
+    return coder.chat(msgs, req.sources, current_html=req.current_html)
+
+
+@app.post("/api/v1/coder/chat/stream")
+def coder_chat_stream(req: CoderChatRequest):
+    """SSE 流式生成：meta → token… → done（前端展示生成过程）"""
+    def event_stream():
+        msgs = [{"role": m.get("role", "user"), "content": m.get("content", "")} for m in req.history]
+        msgs.append({"role": "user", "content": req.user_prompt})
+        for ev in coder.chat_stream(msgs, req.sources, current_html=req.current_html):
+            data = json.dumps(ev["data"], ensure_ascii=False)
+            yield f"event: {ev['event']}\ndata: {data}\n\n"
+    return StreamingResponse(event_stream(), media_type="text/event-stream")
+
+
+class CoderExportRequest(BaseModel):
+    html: str
+    sources: list = []
+    fmt: str = "snapshot"   # snapshot=离线快照 .html；word=.doc 包装
+
+
+@app.post("/api/v1/coder/export")
+def coder_export(req: CoderExportRequest):
+    """导出：离线快照版 html（数据内联，双击即用）或 Word 兼容 .doc"""
+    if req.fmt == "word":
+        return coder.build_word(req.html, req.sources)
+    return coder.build_snapshot(req.html, req.sources)
+
+
+# ============================================================
+# 巡检风险只读统计（供编码专家页面/统计页；表 bvr_t_risk）
+# ============================================================
+
+from app.services import risk_stats  # noqa: E402
+
+
+@app.get("/api/v1/risk/stats")
+def risk_stats_overview():
+    """巡检风险聚合统计：总量/等级/路段/机构/城市/趋势"""
+    return risk_stats.stats()
+
+
+@app.get("/api/v1/risk/points")
+def risk_points(level: int | None = None, limit: int = 200):
+    """巡检风险明细抽样（只读）"""
+    return {"total_filtered": None, "points": risk_stats.points(level=level, limit=limit)}

@@ -54,5 +54,13 @@ NUM_CTX = 8192
 # ---------- 提示词模板 ----------
 PROMPT_FILE = BASE_DIR / "app" / "prompts" / "system_prompt.txt"
 
+# ---------- 编码专家（代码编辑模型，增量功能，默认关闭） ----------
+# 走 DeepSeek 官方 OpenAI 兼容 API；未配置 CODER_API_KEY 时编码专家模式不可用
+CODER_ENABLED = os.environ.get("CODER_ENABLED", "0") == "1"
+CODER_API_BASE = os.environ.get("CODER_API_BASE", "https://api.deepseek.com")
+CODER_API_KEY = os.environ.get("CODER_API_KEY", "")
+CODER_MODEL = os.environ.get("CODER_MODEL", "deepseek-v4-flash")
+CODER_MAX_TOKENS = int(os.environ.get("CODER_MAX_TOKENS", "8000"))
+
 # ---------- 种子数据 ----------
 SEED_DATA_FILE = BASE_DIR.parent / "通用知识库种子数据.md"

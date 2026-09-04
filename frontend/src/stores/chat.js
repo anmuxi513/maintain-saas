@@ -71,6 +71,7 @@ export const useChatStore = defineStore('chat', {
     lastEvidence: null,    // 最近一次回答的证据强度 {score, band, basis, same_n}
     abortController: null, // 停止生成
     mode: 'fast',          // 回答模式：fast=养护专家速答（秒回）；full=全量专家详细
+    provider: 'local',     // 回答模型：local=本地 qwen3（默认）；deepseek=DeepSeek 云端
   }),
 
   getters: {
@@ -109,6 +110,12 @@ export const useChatStore = defineStore('chat', {
       this.lastEvidence = null
       // 恢复该会话记忆的回答模式（旧会话无记录则按全量，保持原行为）
       if (s) this.mode = s.mode || 'full'
+    },
+
+    // 切换回答模型（本地/DeepSeek；生成中禁止切换）
+    setProvider(p) {
+      if (this.streaming || (p !== 'local' && p !== 'deepseek')) return
+      this.provider = p
     },
 
     // 切换回答模式（记录到当前会话；生成中禁止切换）
@@ -177,7 +184,7 @@ export const useChatStore = defineStore('chat', {
         const resp = await fetch(`${API_BASE}/v1/ask/stream`, {
           method: 'POST',
           headers: { 'Content-Type': 'application/json' },
-          body: JSON.stringify({ query: msg, tenant_id: tenantId, mode: this.mode }),
+          body: JSON.stringify({ query: msg, tenant_id: tenantId, mode: this.mode, llm_provider: this.provider }),
           signal: abort.signal,
         })
         if (!resp.ok) {

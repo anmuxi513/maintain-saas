@@ -30,6 +30,11 @@ const router = createRouter({
       name: 'price-list',
       component: () => import('../views/PriceListView.vue'),
     },
+    {
+      path: '/coder',
+      name: 'coder',
+      component: () => import('../views/CoderView.vue'),
+    },
     { path: '/:pathMatch(.*)*', redirect: '/chat' },
   ],
 })

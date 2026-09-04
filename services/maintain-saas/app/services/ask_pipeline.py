@@ -238,7 +238,118 @@ def _fmt_unit(u: str) -> str:
     return u
 
 
-def call_llm(prompt: str, max_tokens: int | None = None) -> dict:
+def _chat_deepseek(prompt: str, max_tokens: int | None = None) -> dict:
+    """DeepSeek 直出（OpenAI 兼容，thinking 关闭，同编码专家已验证链路）"""
+    if not config.CODER_API_KEY:
+        raise RuntimeError("未配置 DeepSeek Key（CODER_API_KEY）")
+    payload = {
+        "model": config.CODER_MODEL,
+        "messages": [{"role": "system", "content": prompt}],
+        "temperature": 0.3,
+        "stream": False,
+        "thinking": {"type": "disabled"},
+    }
+    if max_tokens:
+        payload["max_tokens"] = max_tokens
+    req = urllib.request.Request(
+        config.CODER_API_BASE.rstrip("/") + "/chat/completions",
+        data=json.dumps(payload).encode("utf-8"),
+        headers={"Content-Type": "application/json",
+                 "Authorization": f"Bearer {config.CODER_API_KEY}"},
+    )
+    t0 = time.time()
+    with urllib.request.urlopen(req, timeout=600) as resp:
+        data = json.loads(resp.read().decode("utf-8"))
+    elapsed = time.time() - t0
+    content = data["choices"][0]["message"]["content"]
+    return {"content": content, "eval_count": 0,
+            "latency_s": round(elapsed, 2), "model": data.get("model", config.CODER_MODEL)}
+
+
+def _stream_llm(prompt: str, num_predict: int | None = None, provider: str = "local", stats: dict | None = None):
+    """统一 LLM 流式：yield 文本 token。
+    provider=local → Ollama /api/chat 流；provider=deepseek → DeepSeek SSE（delta.content）
+    stats(dict) 会填充 eval_count/latency_s/model。
+    """
+    st = stats if stats is not None else {}
+    if provider == "deepseek":
+        if not config.CODER_API_KEY:
+            raise RuntimeError("未配置 DeepSeek Key（CODER_API_KEY）")
+        payload = {
+            "model": config.CODER_MODEL,
+            "messages": [{"role": "system", "content": prompt}],
+            "temperature": 0.3,
+            "stream": True,
+            "thinking": {"type": "disabled"},
+        }
+        if num_predict:
+            payload["max_tokens"] = num_predict
+        req = urllib.request.Request(
+            config.CODER_API_BASE.rstrip("/") + "/chat/completions",
+            data=json.dumps(payload).encode("utf-8"),
+            headers={"Content-Type": "application/json",
+                     "Authorization": f"Bearer {config.CODER_API_KEY}"},
+        )
+        gen_start = time.time()
+        with urllib.request.urlopen(req, timeout=600) as resp:
+            for raw in resp:
+                line = raw.decode("utf-8", "ignore").strip()
+                if not line.startswith("data:"):
+                    continue
+                data = line[5:].strip()
+                if data == "[DONE]":
+                    break
+                try:
+                    obj = json.loads(data)
+                except Exception:
+                    continue
+                delta = ((obj.get("choices") or [{}])[0].get("delta") or {}).get("content", "")
+                if delta:
+                    yield delta
+        st["latency_s"] = round(time.time() - gen_start, 2)
+        st["model"] = config.CODER_MODEL
+        st["eval_count"] = 0
+        return
+    # ---- 本地 Ollama 流 ----
+    payload = {
+        "model": config.LLM_MODEL,
+        "messages": [{"role": "system", "content": prompt}],
+        "think": False,
+        "stream": True,
+        "keep_alive": "30m",
+        "options": {
+            "temperature": config.TEMPERATURE,
+            "top_p": config.TOP_P,
+            "num_ctx": config.NUM_CTX,
+        },
+    }
+    if num_predict:
+        payload["options"]["num_predict"] = num_predict
+    req = urllib.request.Request(
+        config.OLLAMA_HOST + "/api/chat",
+        data=json.dumps(payload).encode("utf-8"),
+        headers={"Content-Type": "application/json"},
+    )
+    gen_start = time.time()
+    final_obj = None
+    with urllib.request.urlopen(req, timeout=900) as resp:
+        for raw_line in resp:
+            line = raw_line.decode("utf-8", errors="ignore").strip()
+            if not line:
+                continue
+            obj = json.loads(line)
+            final_obj = obj
+            delta = obj.get("message", {}).get("content", "")
+            if delta:
+                yield delta
+    st["latency_s"] = round(time.time() - gen_start, 2)
+    st["eval_count"] = (final_obj or {}).get("eval_count", 0)
+    st["model"] = config.LLM_MODEL
+
+
+def call_llm(prompt: str, max_tokens: int | None = None, provider: str = "local") -> dict:
+    if provider == "deepseek":
+        return _chat_deepseek(prompt, max_tokens)
     payload = {
         "model": config.LLM_MODEL,
         "messages": [{"role": "system", "content": prompt}],
@@ -266,6 +377,7 @@ def call_llm(prompt: str, max_tokens: int | None = None) -> dict:
         "content": data["message"]["content"],
         "eval_count": data.get("eval_count", 0),
         "latency_s": round(elapsed, 2),
+        "model": config.LLM_MODEL,
     }
 
 
@@ -305,9 +417,10 @@ def _assemble_refuse(query: str) -> str:
     )
 
 
-def ask(query: str, tenant_id: int | str, mode: str = "full") -> dict:
+def ask(query: str, tenant_id: int | str, mode: str = "full", provider: str = "local") -> dict:
     """核心编排入口。mode: full=全量详细（LLM 组织方案）；fast=养护专家速答
-    （优先程序化取处置方式+金额，秒回；抽不出处置方式时降级 LLM 限幅短答）"""
+    （优先程序化取处置方式+金额，秒回；抽不出处置方式时降级 LLM 限幅短答）
+    provider: local=本地 qwen3（默认，原行为）；deepseek=DeepSeek 云端回答（仅替换 LLM 生成环节）"""
     # 集合名由服务端映射（tenant_id/code → collection），客户端不可指定
     from app import db
     tenant = db.get_tenant(tenant_id)
@@ -337,6 +450,7 @@ def ask(query: str, tenant_id: int | str, mode: str = "full") -> dict:
             "price_standard": price_context,
             "price_amount": price_amount["amount_text"],
             "mode": "fast", "evidence": dec["ev"],
+            "provider": provider,
         }
         # zero：已录入资料无任何相关命中 → 拒答引导（不调 LLM）
         if dec["ev"]["band"] == "zero":
@@ -345,10 +459,9 @@ def ask(query: str, tenant_id: int | str, mode: str = "full") -> dict:
                     "level": "refuse", "upgraded": True}
         # weak / high：依据不足不硬答；复杂问题直接详细 → L3 全量
         if dec["ev"]["band"] == "weak" or dec["cplx"] == "high":
-            note = ("已录入资料对当前问题的支撑有限，以下方案基于通用规范与常识整理，"
-                    "建议以现场踏勘与专业复核为准。") if dec["ev"]["band"] == "weak" else ""
+            note = ""  # 速答不注入"依据提示"前缀（用户要求移除）
             prompt = build_prompt(query, general, tenant_hits, full_hits, price_context)
-            llm_result = call_llm(prompt)
+            llm_result = call_llm(prompt, provider=provider)
             answer = _assemble_answer(llm_result["content"], price_amount["amount_text"], note=note)
             return {**base, "answer": answer,
                     "llm_latency_s": llm_result["latency_s"], "eval_tokens": llm_result["eval_count"],
@@ -364,7 +477,7 @@ def ask(query: str, tenant_id: int | str, mode: str = "full") -> dict:
                     "level": level, "upgraded": False}
         # mid（或 strong 但无现成工艺句）：L2 LLM 限幅短答
         fallback = _fast_fallback_prompt(query, general, tenant_hits, full_hits)
-        llm_result = call_llm(fallback, max_tokens=120)
+        llm_result = call_llm(fallback, max_tokens=120, provider=provider)
         ok, disposal = fast_quality.validate_llm_short(llm_result["content"])
         if ok:
             answer = _assemble_fast(disposal, price_amount["amount_text"])
@@ -374,16 +487,16 @@ def ask(query: str, tenant_id: int | str, mode: str = "full") -> dict:
                     "level": "fast_l2", "upgraded": True}
         # 短答不合规 → L3 全量兜底
         prompt = build_prompt(query, general, tenant_hits, full_hits, price_context)
-        llm_result = call_llm(prompt)
+        llm_result = call_llm(prompt, provider=provider)
         answer = _assemble_answer(llm_result["content"], price_amount["amount_text"])
         return {**base, "answer": answer,
                 "llm_latency_s": llm_result["latency_s"], "eval_tokens": llm_result["eval_count"],
-                "model": config.LLM_MODEL,
+                "model": llm_result.get("model", config.LLM_MODEL),
                 "level": "full", "upgraded": True}
 
     # ④ 全量模式：LLM 组织完整方案
     prompt = build_prompt(query, general, tenant_hits, full_hits, price_context)
-    llm_result = call_llm(prompt)
+    llm_result = call_llm(prompt, provider=provider)
 
     # ⑤ 统一三段式组装（造价由程序决定，LLM 只出方案）
     answer = _assemble_answer(llm_result["content"], price_amount["amount_text"])
@@ -400,9 +513,10 @@ def ask(query: str, tenant_id: int | str, mode: str = "full") -> dict:
         "answer": answer,
         "llm_latency_s": llm_result["latency_s"],
         "eval_tokens": llm_result["eval_count"],
-        "model": config.LLM_MODEL,
+        "model": llm_result.get("model", config.LLM_MODEL),
         "mode": "full",
         "level": "full", "upgraded": False,
+        "provider": provider,
     }
 
 
@@ -480,49 +594,25 @@ def _done_stream(answer: str, price_amount: str, price_standard: str, eval_token
 
 def _full_stream(query: str, general: list, tenant_hits: list, full_hits: list,
                  price_context: str, price_amount: dict, upgraded: bool = False,
-                 note: str = "", evidence=None):
-    """全量模式流式：完整 prompt → LLM 流式 → 三段式组装。速答 L3 复用此生成器。"""
+                 note: str = "", evidence=None, provider: str = "local"):
+    """全量模式流式：完整 prompt → LLM 流式 → 三段式组装。速答 L3 复用此生成器。
+    provider: local|deepseek（只影响 LLM 生成环节，档位/组装逻辑不变）"""
     prompt = build_prompt(query, general, tenant_hits, full_hits, price_context)
-    payload = {
-        "model": config.LLM_MODEL,
-        "messages": [{"role": "system", "content": prompt}],
-        "think": False,
-        "stream": True,
-        "keep_alive": "30m",  # 模型常驻，避免频繁重载
-        "options": {
-            "temperature": config.TEMPERATURE,
-            "top_p": config.TOP_P,
-            "num_ctx": config.NUM_CTX,
-        },
-    }
-    req = urllib.request.Request(
-        config.OLLAMA_HOST + "/api/chat",
-        data=json.dumps(payload).encode("utf-8"),
-        headers={"Content-Type": "application/json"},
-    )
-    gen_start = time.time()
     chunks = []
-    final_obj = None
-    with urllib.request.urlopen(req, timeout=900) as resp:
-        for raw_line in resp:
-            line = raw_line.decode("utf-8", errors="ignore").strip()
-            if not line:
-                continue
-            obj = json.loads(line)
-            final_obj = obj
-            delta = obj.get("message", {}).get("content", "")
-            if delta:
-                chunks.append(delta)
-                yield {"event": "token", "data": delta}
-    llm_latency = round(time.time() - gen_start, 2)
+    st: dict = {}
+    for delta in _stream_llm(prompt, num_predict=None, provider=provider, stats=st):
+        chunks.append(delta)
+        yield {"event": "token", "data": delta}
+    llm_latency = st.get("latency_s", 0.0)
+    model = st.get("model", config.LLM_MODEL)
     full_answer = _assemble_answer("".join(chunks), price_amount["amount_text"], note=note)
     yield _done_stream(full_answer, price_amount["amount_text"], price_context,
-                       (final_obj or {}).get("eval_count", 0), llm_latency,
-                       config.LLM_MODEL, "full", upgraded, evidence=evidence)
+                       st.get("eval_count", 0), llm_latency,
+                       model, "full", upgraded, evidence=evidence)
 
 
 def _fast_stream(query: str, general: list, tenant_hits: list, full_hits: list,
-                 price_context: str, price_amount: dict):
+                 price_context: str, price_amount: dict, provider: str = "local"):
     """速答流式（证据强度驱动）：
     zero → 拒答引导；weak/high → L3 全量（注明依据不足）；
     strong+程序化 → L0/L1 秒回；其余 → L2 短答，不合格 → L3。
@@ -540,10 +630,9 @@ def _fast_stream(query: str, general: list, tenant_hits: list, full_hits: list,
 
     # weak / high：依据不足不硬答 / 复杂问题直接详细 → L3 全量
     if ev["band"] == "weak" or dec["cplx"] == "high":
-        note = ("已录入资料对当前问题的支撑有限，以下方案基于通用规范与常识整理，"
-                "建议以现场踏勘与专业复核为准。") if ev["band"] == "weak" else ""
+        note = ""  # 速答不注入"依据提示"前缀（用户要求移除）
         yield from _full_stream(query, general, tenant_hits, full_hits, price_context, price_amount,
-                                upgraded=True, note=note, evidence=ev)
+                                upgraded=True, note=note, evidence=ev, provider=provider)
         return
 
     # strong + 程序化可用：L0/L1 秒回
@@ -556,52 +645,29 @@ def _fast_stream(query: str, general: list, tenant_hits: list, full_hits: list,
                            level, False, evidence=ev)
         return
 
-    # ---- L2：LLM 限幅短答（处置一句+要点）----
+    # ---- L2：LLM 限幅短答（处置一句+要点；provider 生效）----
     fallback = _fast_fallback_prompt(query, general, tenant_hits, full_hits)
-    payload = {
-        "model": config.LLM_MODEL,
-        "messages": [{"role": "system", "content": fallback}],
-        "think": False,
-        "stream": True,
-        "keep_alive": "30m",
-        "options": {
-            "temperature": config.TEMPERATURE,
-            "top_p": config.TOP_P,
-            "num_ctx": config.NUM_CTX,
-            "num_predict": 120,
-        },
-    }
-    req = urllib.request.Request(
-        config.OLLAMA_HOST + "/api/chat",
-        data=json.dumps(payload).encode("utf-8"),
-        headers={"Content-Type": "application/json"},
-    )
-    gen_start = time.time()
     chunks = []
-    with urllib.request.urlopen(req, timeout=300) as resp:
-        for raw_line in resp:
-            line = raw_line.decode("utf-8", errors="ignore").strip()
-            if not line:
-                continue
-            obj = json.loads(line)
-            delta = obj.get("message", {}).get("content", "")
-            if delta:
-                chunks.append(delta)
-                yield {"event": "token", "data": delta}
-    llm_latency = round(time.time() - gen_start, 2)
+    st: dict = {}
+    for delta in _stream_llm(fallback, num_predict=120, provider=provider, stats=st):
+        chunks.append(delta)
+        yield {"event": "token", "data": delta}
+    llm_latency = st.get("latency_s", 0.0)
+    model = st.get("model", config.LLM_MODEL)
     ok, disposal = fast_quality.validate_llm_short("".join(chunks))
     if ok:
         answer = _assemble_fast(disposal, amount_text)
         yield {"event": "token", "data": answer}
         yield _done_stream(answer, amount_text, price_context, 0, llm_latency,
-                           config.LLM_MODEL, "fast_l2", True, evidence=ev)
+                           model, "fast_l2", True, evidence=ev)
         return
 
     # ---- L3：短答不合规 → 自动转全量详细 ----
-    yield from _full_stream(query, general, tenant_hits, full_hits, price_context, price_amount, upgraded=True)
+    yield from _full_stream(query, general, tenant_hits, full_hits, price_context, price_amount,
+                            upgraded=True, provider=provider)
 
 
-def ask_stream(query: str, tenant_id: int | str, mode: str = "full"):
+def ask_stream(query: str, tenant_id: int | str, mode: str = "full", provider: str = "local"):
     """SSE 流式编排：yield 事件 dict（search / token / done）
     mode=fast：程序化处置方式+金额直接返回（秒回）；抽不出处置方式 → LLM 限幅短答（流式）
     mode=full：现状完整方案（流式）"""
@@ -627,8 +693,9 @@ def ask_stream(query: str, tenant_id: int | str, mode: str = "full"):
             "full_hits": full_hits,
             "price_standard": price_context,
             "search_latency_s": search_latency,
-            "model": config.LLM_MODEL,
+            "model": config.CODER_MODEL if provider == "deepseek" else config.LLM_MODEL,
             "mode": mode,
+            "provider": provider,
         },
     }
 
@@ -636,14 +703,15 @@ def ask_stream(query: str, tenant_id: int | str, mode: str = "full"):
 
     # ---- 速答模式：L0→L3 自动梯级（L0/L1 确定性结果 5 分钟缓存，秒回）----
     if mode == "fast":
-        cache_key = (tenant_collection, query)
+        cache_key = (tenant_collection, query, provider)
         hit = _FAST_CACHE.get(cache_key)
         if hit and hit["expire"] > time.time():
             for ev in hit["events"]:
                 yield ev
             return
         events = []
-        for ev in _fast_stream(query, general, tenant_hits, full_hits, price_context, price_amount):
+        for ev in _fast_stream(query, general, tenant_hits, full_hits, price_context, price_amount,
+                               provider=provider):
             events.append(ev)
             yield ev
         done = next((e["data"] for e in events if e["event"] == "done"), {})
@@ -651,8 +719,9 @@ def ask_stream(query: str, tenant_id: int | str, mode: str = "full"):
             _FAST_CACHE[cache_key] = {"expire": time.time() + 300, "events": events}
         return
 
-    # ③ 全量模式：流式调用 Ollama
-    yield from _full_stream(query, general, tenant_hits, full_hits, price_context, price_amount, upgraded=False)
+    # ③ 全量模式：流式调用 LLM（provider 生效）
+    yield from _full_stream(query, general, tenant_hits, full_hits, price_context, price_amount,
+                            upgraded=False, provider=provider)
 
 
 # ============================================================

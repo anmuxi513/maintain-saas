@@ -175,7 +175,7 @@ onBeforeUnmount(() => {
     <!-- 会话面板 -->
     <aside class="session-panel" aria-label="会话列表">
       <button class="btn new-btn" :disabled="chat.streaming" @click="chat.newSession()">
-        <svg width="14" height="14" viewBox="0 0 24 24" fill="none" aria-hidden="true">
+        <svg width="17" height="17" viewBox="0 0 24 24" fill="none" aria-hidden="true">
           <path d="M12 5v14M5 12h14" stroke="currentColor" stroke-width="2.4" stroke-linecap="round" />
         </svg>
         新建对话
@@ -425,48 +425,9 @@ onBeforeUnmount(() => {
         </transition>
       </div>
 
-      <!-- 输入区 -->
+      <!-- 输入区（模式/模型切换集成到发送按钮左侧，参考截图式紧凑布局） -->
       <div class="input-area">
-        <!-- 回答模式切换：养护专家(速答) / 全量专家(详细) -->
-        <div class="mode-bar">
-          <div class="mode-switch" role="tablist" aria-label="回答模式">
-            <button
-              class="mode-opt"
-              :class="{ active: chat.mode === 'fast' }"
-              :disabled="chat.streaming"
-              role="tab"
-              :aria-selected="chat.mode === 'fast'"
-              @click="chat.setMode('fast')"
-            >
-              <svg width="13" height="13" viewBox="0 0 24 24" fill="none" aria-hidden="true">
-                <path d="M13 2L4 14h6l-1 8 9-12h-6l1-8z" stroke="currentColor" stroke-width="2" stroke-linejoin="round" />
-              </svg>
-              养护专家 · 速答
-            </button>
-            <button
-              class="mode-opt"
-              :class="{ active: chat.mode === 'full' }"
-              :disabled="chat.streaming"
-              role="tab"
-              :aria-selected="chat.mode === 'full'"
-              @click="chat.setMode('full')"
-            >
-              <svg width="13" height="13" viewBox="0 0 24 24" fill="none" aria-hidden="true">
-                <rect x="4" y="4" width="16" height="16" rx="3" stroke="currentColor" stroke-width="2" />
-                <path d="M9 8v8M12 8v8M15 8v8" stroke="currentColor" stroke-width="2" stroke-linecap="round" />
-              </svg>
-              全量专家 · 详细
-            </button>
-          </div>
-          <span class="mode-tip muted">{{ chat.mode === 'fast'
-            ? '命中租户案例/知识秒回处置方案+金额；未命中自动模型短答'
-            : '完整诊断 + 工艺工序 + 造价（生成较慢，约半分钟）' }}</span>
-        </div>
-        <div class="input-box">
-          <span class="model-chip mono" title="本地大模型 qwen3.5:4b">
-            <span class="model-chip-dot" aria-hidden="true"></span>
-            qwen3.5
-          </span>
+        <div class="composer">
           <textarea
             ref="inputBox"
             v-model="input"
@@ -475,20 +436,38 @@ onBeforeUnmount(() => {
             :placeholder="chat.streaming ? 'AI 正在回复…（可继续输入，Enter 将在生成结束后发送）' : '给 AI 发送消息…（Enter 发送，Shift+Enter 换行）'"
             @keydown="onKeydown"
           ></textarea>
-          <button
-            class="send-btn"
-            :class="{ 'stop-btn': chat.streaming }"
-            :disabled="chat.streaming ? false : !input.trim()"
-            :aria-label="chat.streaming ? '停止生成' : '发送'"
-            @click="chat.streaming ? chat.stop() : send()"
-          >
-            <svg v-if="!chat.streaming" width="16" height="16" viewBox="0 0 24 24" fill="none" aria-hidden="true">
-              <path d="M4 12l16-7-7 16-2-7-7-2z" stroke="currentColor" stroke-width="1.8" stroke-linejoin="round" fill="currentColor" />
-            </svg>
-            <svg v-else width="13" height="13" viewBox="0 0 24 24" fill="none" aria-hidden="true">
-              <rect x="6" y="6" width="12" height="12" rx="2" fill="currentColor" />
-            </svg>
-          </button>
+          <div class="composer-bar">
+            <div class="bar-left">
+              <div class="cm-sw" role="tablist" aria-label="回答方式">
+                <button class="cm-opt" :class="{ on: chat.mode === 'fast' }" :disabled="chat.streaming" @click="chat.setMode('fast')" title="速答：案例命中秒回方案+金额；未命中自动升级">⚡ 速答</button>
+                <button class="cm-opt" :class="{ on: chat.mode === 'full' }" :disabled="chat.streaming" @click="chat.setMode('full')" title="全量：完整诊断+工艺+造价（较慢）">📋 全量</button>
+              </div>
+              <div class="cm-sw" role="tablist" aria-label="回答模型">
+                <button class="cm-opt" :class="{ on: chat.provider === 'local' }" :disabled="chat.streaming" @click="chat.setProvider('local')" title="本地 qwen3:1.7b（免费不出网）">本地</button>
+                <button class="cm-opt" :class="{ on: chat.provider === 'deepseek' }" :disabled="chat.streaming" @click="chat.setProvider('deepseek')" title="DeepSeek v4-flash（云端，质量高速度快，内容会上云）">DeepSeek</button>
+              </div>
+            </div>
+            <div class="bar-right">
+              <span class="model-chip mono" :title="chat.provider === 'deepseek' ? 'DeepSeek v4-flash（云端）' : '本地大模型 qwen3:1.7b'">
+                <span class="model-chip-dot" aria-hidden="true"></span>
+                {{ chat.provider === 'deepseek' ? 'DeepSeek' : '本地模型' }}
+              </span>
+              <button
+                class="send-btn"
+                :class="{ 'stop-btn': chat.streaming }"
+                :disabled="chat.streaming ? false : !input.trim()"
+                :aria-label="chat.streaming ? '停止生成' : '发送'"
+                @click="chat.streaming ? chat.stop() : send()"
+              >
+                <svg v-if="!chat.streaming" width="16" height="16" viewBox="0 0 24 24" fill="none" aria-hidden="true">
+                  <path d="M4 12l16-7-7 16-2-7-7-2z" stroke="currentColor" stroke-width="1.8" stroke-linejoin="round" fill="currentColor" />
+                </svg>
+                <svg v-else width="13" height="13" viewBox="0 0 24 24" fill="none" aria-hidden="true">
+                  <rect x="6" y="6" width="12" height="12" rx="2" fill="currentColor" />
+                </svg>
+              </button>
+            </div>
+          </div>
         </div>
         <p class="input-hint muted">本地 RAG · 通用规范 + 本租户台账 · 造价仅供参考，以现场踏勘为准</p>
       </div>
@@ -524,20 +503,26 @@ onBeforeUnmount(() => {
 }
 .session-panel::-webkit-scrollbar-track { background: transparent; }
 
-/* 新建对话按钮：hover 高光扫过（sheen），无位移无旋转 */
+/* 新建对话按钮：大气主按钮，hover 高光扫过（sheen），无位移无旋转 */
 .new-btn {
   position: relative;
   overflow: hidden;
   width: 100%;
-  padding: 12px 14px;
-  font-size: 14px;
-  font-weight: 600;
-  border-radius: 11px;
+  min-height: 48px;
+  padding: 12px 18px;
+  font-size: 15px;
+  font-weight: 700;
+  letter-spacing: 0.02em;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  gap: 9px;
+  border-radius: 13px;
   background: linear-gradient(135deg, var(--color-primary) 0%, #2b5fe0 55%, #2563eb 100%);
   color: #fff;
   box-shadow:
-    0 3px 12px rgba(30, 64, 175, 0.3),
-    inset 0 1px 0 rgba(255, 255, 255, 0.18);
+    0 4px 16px rgba(30, 64, 175, 0.32),
+    inset 0 1px 0 rgba(255, 255, 255, 0.2);
   transition: box-shadow var(--transition-base);
 }
 /* 高光带：hover 时从左向右扫过 */
@@ -933,74 +918,77 @@ onBeforeUnmount(() => {
   transform: translateX(2px);    /* 箭头右移，指向感 */
 }
 
-/* ---- 输入区 ---- */
+/* ---- 输入区（集成式 composer：输入框 + 底部 切换/发送 一行） ---- */
 .input-area {
   flex-shrink: 0;
   padding: 14px 32px 20px;
   background: linear-gradient(transparent, var(--color-background) 35%);
 }
-
-/* ---- 回答模式切换条 ---- */
-.mode-bar {
-  display: flex;
-  align-items: center;
-  justify-content: center;
-  gap: 14px;
-  max-width: 860px;
-  margin: 0 auto 10px;
-  flex-wrap: wrap;
-}
-.mode-switch {
-  display: inline-flex;
-  gap: 4px;
-  padding: 4px;
-  background: var(--color-muted);
-  border-radius: 12px;
-  border: 1px solid var(--color-border);
-}
-.mode-opt {
-  display: inline-flex;
-  align-items: center;
-  gap: 6px;
-  padding: 6px 14px;
-  border: none;
-  border-radius: 9px;
-  background: transparent;
-  color: var(--color-muted-foreground);
-  font-size: 12.5px;
-  font-weight: 600;
-  cursor: pointer;
-  transition: all var(--transition-fast);
-}
-.mode-opt:hover:not(:disabled) { color: var(--color-primary); }
-.mode-opt.active {
-  background: var(--color-card);
-  color: var(--color-primary);
-  box-shadow: var(--shadow-sm);
-}
-.mode-opt:disabled { opacity: 0.55; cursor: not-allowed; }
-.mode-tip {
-  font-size: 12px;
-  line-height: 1.4;
-  max-width: 420px;
-}
-.input-box {
-  display: flex;
-  align-items: flex-end;
-  gap: 10px;
+.composer {
   max-width: 860px;
   margin: 0 auto;
-  background: var(--color-card);
-  border: 1px solid var(--color-border);
-  border-radius: 16px;
-  padding: 10px 12px;
-  box-shadow: 0 4px 18px rgba(30, 64, 175, 0.09);
-  transition: border-color var(--transition-base), box-shadow var(--transition-base);
+  border: 1px solid #F1F4F9;
+  border-radius: 20px;
+  padding: 14px 16px 10px;
+  background: #FFFFFF;
+  box-shadow: 0 2px 10px rgba(30, 64, 175, 0.04);
+  transition: box-shadow 0.2s ease;
 }
-.input-box:focus-within {
-  border-color: var(--color-secondary);
-  box-shadow: 0 0 0 4px rgba(37, 99, 235, 0.12), 0 4px 18px rgba(30, 64, 175, 0.1);
+/* 聚焦：无边框变化、无光环，仅极轻微阴影（贴近主流 AI 聊天，去除"选中框"感） */
+.composer:focus-within {
+  border-color: #F1F4F9;
+  box-shadow: 0 2px 14px rgba(30, 64, 175, 0.06);
 }
+.composer .chat-input {
+  width: 100%;
+  border: none;
+  outline: none;
+  background: transparent;
+  resize: none;
+  font-size: 15px;
+  line-height: 1.7;
+  padding: 4px 2px;
+  max-height: 260px;
+  color: #0F172A;
+  caret-color: var(--color-primary);
+}
+.composer .chat-input::placeholder { color: #94A3B8; }
+/* 底部工具行：左=模式/模型切换，右=模型标签+发送；温和分隔 */
+.composer-bar {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 10px;
+  margin-top: 12px;
+  padding-top: 8px;
+  border-top: 1px solid #F1F5F9;
+}
+.bar-left { display: flex; align-items: center; gap: 6px; flex-wrap: wrap; }
+.bar-right { display: flex; align-items: center; gap: 10px; }
+.cm-sw {
+  display: inline-flex;
+  gap: 2px;
+  padding: 2px;
+  background: #F1F5F9;
+  border-radius: 999px;
+  border: none;
+}
+.cm-opt {
+  border: none;
+  border-radius: 999px;
+  background: transparent;
+  color: #64748B;
+  font-size: 12px;
+  font-weight: 600;
+  padding: 4px 12px;
+  cursor: pointer;
+  transition: all 0.15s ease;
+}
+.cm-opt:hover:not(:disabled) { color: var(--color-primary); }
+.cm-opt.on { background: #FFFFFF; color: var(--color-primary); box-shadow: 0 1px 3px rgba(30, 64, 175, 0.14); }
+.cm-opt:disabled { opacity: 0.5; cursor: not-allowed; }
+
+/* 模型徽标（轻量，无边框） */
 .model-chip {
   display: inline-flex;
   align-items: center;
@@ -1009,12 +997,11 @@ onBeforeUnmount(() => {
   font-size: 11px;
   font-weight: 600;
   letter-spacing: 0.03em;
-  color: var(--color-primary);
-  background: var(--color-muted);
-  border: 1px solid var(--color-border);
-  padding: 5px 10px;
+  color: #475569;
+  background: #F1F5F9;
+  border: none;
+  padding: 5px 12px;
   border-radius: 999px;
-  margin-bottom: 6px;
 }
 .model-chip-dot {
   width: 6px;
@@ -1022,52 +1009,29 @@ onBeforeUnmount(() => {
   border-radius: 50%;
   background: #16a34a;
 }
-.chat-input {
-  flex: 1;
-  border: none;
-  background: transparent;
-  resize: none;
-  padding: 8px 8px;
-  font-size: 15px;
-  line-height: 1.5;
-  box-shadow: none;
-  overflow-y: auto;
-  min-height: 24px;
-  max-height: 160px;
-  transition: height 0.18s ease;   /* 高度自适应带过渡 */
-}
-.chat-input:focus { box-shadow: none; }
+
+/* 发送按钮（圆形） */
 .send-btn {
-  width: 40px;
-  height: 40px;
+  width: 38px;
+  height: 38px;
   flex-shrink: 0;
   display: flex;
   align-items: center;
   justify-content: center;
   border: none;
-  border-radius: 12px;
+  border-radius: 50%;
   background: linear-gradient(135deg, var(--color-primary), #2563eb);
-  color: var(--color-on-primary);
+  color: #fff;
   cursor: pointer;
-  transition: box-shadow var(--transition-fast), background var(--transition-fast);
-  box-shadow: 0 3px 10px rgba(30, 64, 175, 0.28);
+  transition: all 0.15s ease;
+  box-shadow: 0 3px 10px rgba(37, 99, 235, 0.25);
 }
-.send-btn svg {
-  transition: transform var(--transition-fast);
-}
-.send-btn:hover:not(:disabled) svg { transform: translateY(-1px); }   /* 图标微上浮 */
-.send-btn:hover:not(:disabled) {
-  box-shadow: 0 5px 14px rgba(30, 64, 175, 0.36);
-}
-.send-btn:active:not(:disabled) { box-shadow: 0 2px 6px rgba(30, 64, 175, 0.3); }
-.send-btn:disabled { opacity: 0.4; cursor: not-allowed; box-shadow: none; }
-.stop-btn {
-  background: var(--color-destructive);
-  box-shadow: 0 3px 10px rgba(220, 38, 38, 0.28);
-}
-.stop-btn:hover:not(:disabled) {
-  background: #b91c1c;
-  transform: none;
+.send-btn:hover:not(:disabled) { filter: brightness(1.06); transform: translateY(-1px); }
+.send-btn:disabled { opacity: 0.45; cursor: not-allowed; box-shadow: none; }
+.send-btn.stop-btn { background: var(--color-destructive); box-shadow: 0 3px 10px rgba(220, 38, 38, 0.25); }
+.input-hint { text-align: center; font-size: 12px; margin: 8px 0 0; }
+@media (max-width: 700px) {
+  .bar-left { flex-direction: column; align-items: flex-start; }
 }
 .input-hint {
   max-width: 860px;
