@@ -22,12 +22,15 @@ from app.services import retrieval
 app = FastAPI(title="养护管理 SaaS API", version="0.1.0")
 
 # 允许跨域，供其它前端项目调用（生产建议：把 "*" 换成具体前端源，如 http://localhost:5174）
+# allow_private_network=True：外部前端（HTTPS/公网页面）访问本内网 IP 时 Chrome/Edge 会做
+# Private Network Access 预检，必须放行，否则浏览器弹"是否允许访问本地网络"提示/直接拦截
 app.add_middleware(
     CORSMiddleware,
     allow_origins=["*"],
     allow_methods=["*"],
     allow_headers=["*"],
     allow_credentials=False,  # 纯 API 不带 Cookie 凭证；False 才能用通配符 *，最不易触发 CORS 冲突
+    allow_private_network=True,
 )
 
 # 启动时初始化元数据库
