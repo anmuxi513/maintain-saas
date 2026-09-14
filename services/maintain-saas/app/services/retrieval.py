@@ -50,6 +50,20 @@ def upsert_documents(client, collection_name: str, documents: list, payloads: li
     return total
 
 
+def _query_points_retry(client, retries: int = 2, **kwargs):
+    """Qdrant 查询带重试：并发/负载高时偶发读超时，重试可避免问答直接 500（长期稳定性）"""
+    import time as _t
+    last = None
+    for i in range(retries + 1):
+        try:
+            return client.query_points(**kwargs).points
+        except Exception as e:      # qdrant_client 的 ResponseHandlingException / 网络超时
+            last = e
+            if i < retries:
+                _t.sleep(0.4 * (i + 1))
+    raise last
+
+
 def search(client, collection_name: str, query: str, top_k: int = 3, score_threshold: float = 0.5):
     """检索相似文档，返回 [{text, score, payload}]（score_threshold=None 表示不过滤）"""
     query_vector = embed.embed_texts(query)[0]
@@ -57,7 +71,7 @@ def search(client, collection_name: str, query: str, top_k: int = 3, score_thres
                   with_payload=True, with_vectors=False)
     if score_threshold is not None:
         kwargs["score_threshold"] = score_threshold
-    results = client.query_points(**kwargs).points
+    results = _query_points_retry(client, **kwargs)
     return [
         {"text": p.payload.get("text", ""), "score": p.score, "payload": p.payload}
         for p in results

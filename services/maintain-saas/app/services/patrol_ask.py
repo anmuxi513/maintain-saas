@@ -127,10 +127,15 @@ def collect_case_records(tenant_code: str, only_maintained: bool = True,
 
 
 def upsert_cases(tenant_code: str, dedup: bool = True, with_rule_cases: bool = True,
-                 limit: int | None = None) -> dict:
-    """生成并写入租户案例库（幂等：point_id 由稳定键派生）"""
+                 limit: int | None = None, only_maintained: bool = True) -> dict:
+    """生成并写入租户案例库（幂等：point_id 由稳定键派生）
+
+    only_maintained=True：只用 BVR 中"日常养护"（dispose_type=1）的真实处置记录建案；
+    only_maintained=False：该租户没有处置字段时（如 blcd 全为空），用全部路面病害记录建案
+    （案例方案为系统按病种推荐，单价来自细目清单，payload 打 source 标记）。
+    """
     from app.services import retrieval
-    recs = collect_case_records(tenant_code, dedup=dedup)
+    recs = collect_case_records(tenant_code, only_maintained=only_maintained, dedup=dedup)
     if limit:
         recs = recs[:limit]
     docs, pays, seen = [], [], set()

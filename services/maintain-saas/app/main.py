@@ -593,6 +593,7 @@ class PatrolCaseRebuildRequest(BaseModel):
     dedup: bool = True
     with_rule_cases: bool = True
     limit: int | None = None
+    only_maintained: bool = True   # False：该租户无处置字段时，用全部路面病害记录建案
 
 
 class PatrolPriceListRequest(BaseModel):
@@ -618,7 +619,8 @@ def patrol_cases_rebuild(req: PatrolCaseRebuildRequest):
     from app.services import patrol_ask
     try:
         return patrol_ask.upsert_cases(req.tenant_code, dedup=req.dedup,
-                                       with_rule_cases=req.with_rule_cases, limit=req.limit)
+                                       with_rule_cases=req.with_rule_cases, limit=req.limit,
+                                       only_maintained=req.only_maintained)
     except Exception as e:
         raise HTTPException(status_code=500, detail=f"建库失败：{type(e).__name__}: {e}")
 
