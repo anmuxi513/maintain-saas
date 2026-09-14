@@ -35,6 +35,22 @@ const router = createRouter({
       name: 'coder',
       component: () => import('../views/CoderView.vue'),
     },
+    // ---- 巡查数据模块（BVR 巡查数据）----
+    {
+      path: '/patrol',
+      name: 'patrol',
+      component: () => import('../views/PatrolView.vue'),
+    },
+    {
+      path: '/patrol/map',
+      name: 'patrol-map',
+      component: () => import('../views/PatrolMapView.vue'),
+    },
+    {
+      path: '/patrol/ask',
+      name: 'patrol-ask',
+      component: () => import('../views/PatrolAskView.vue'),
+    },
     { path: '/:pathMatch(.*)*', redirect: '/chat' },
   ],
 })

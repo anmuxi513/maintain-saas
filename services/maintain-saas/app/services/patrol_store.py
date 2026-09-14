@@ -873,8 +873,11 @@ def risk_points(tenant_code: str, road: str = "", level: int | None = None, risk
             where.append(f"p.risk_type = {ph}")
             args.append(risk_type)
         if dispose:
-            where.append(f"coalesce(p.dispose_type,'') = {ph}")
-            args.append(dispose)
+            if dispose in ("none", "__none__", "null"):
+                where.append("p.dispose_type IS NULL")   # 支持筛选"未标注"（占 hneg 记录量 86%）
+            else:
+                where.append(f"coalesce(p.dispose_type,'') = {ph}")
+                args.append(dispose)
         if keyword:
             where.append(f"(p.road_name LIKE {ph} OR p.stake LIKE {ph})")
             args.extend([f"%{keyword}%", f"%{keyword}%"])
