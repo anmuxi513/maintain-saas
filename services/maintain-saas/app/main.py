@@ -44,6 +44,13 @@ try:
 except Exception as _e:  # pragma: no cover
     _PRICE_SEED = {"seeded": False, "error": str(_e)}
 
+# 巡查（BVR）数据层建表 + 字典种子化（幂等；失败不影响启动）
+try:
+    from app.services import patrol_store as _patrol
+    _PATROL_SEED = _patrol.ensure_schema()
+except Exception as _e:  # pragma: no cover
+    _PATROL_SEED = {"error": str(_e)}
+
 # 导入任务暂存（开发期内存态；生产切 Celery/DB）
 _import_tasks: dict = {}
 
@@ -517,6 +524,58 @@ def bvr_tables(limit: int = 100, only_with_data: bool = True):
         return {"tables": bvr.tables(limit=limit, only_with_data=only_with_data)}
     except Exception as e:
         raise HTTPException(status_code=502, detail=f"查询失败：{type(e).__name__}: {e}")
+
+
+@app.get("/api/v1/bvr/type-map")
+def bvr_type_map(only_confirmed: bool = False):
+    """BVR 风险类型 → 病种/细目 映射字典（B 方案：带置信度，可人工确认；改表即生效）"""
+    from app.services import patrol_store
+    return {"items": patrol_store.list_type_map(only_confirmed=only_confirmed)}
+
+
+@app.get("/api/v1/bvr/dict")
+def bvr_dict(dict_type: str = "dispose_type"):
+    """BVR 字典（如 dispose_type：0 日常保洁 / 1 日常养护 / 3 暂不处置 / 4 无需处置）"""
+    from app.services import patrol_store
+    return {"dict_type": dict_type, "items": patrol_store.get_dict(dict_type)}
+
+
+@app.get("/api/v1/patrol/overview")
+def patrol_overview(tenant_code: str):
+    """巡查数据看板概览（严格按租户隔离）"""
+    from app.services import patrol_store
+    return patrol_store.overview(tenant_code)
+
+
+@app.get("/api/v1/patrol/risk-points")
+def patrol_risk_points(tenant_code: str, road: str = "", level: int | None = None,
+                       risk_type: str = "", dispose: str = "", keyword: str = "",
+                       limit: int = 200, offset: int = 0):
+    """巡查病害明细（列表与地图共用）"""
+    from app.services import patrol_store
+    return patrol_store.risk_points(tenant_code, road=road, level=level, risk_type=risk_type,
+                                    dispose=dispose, keyword=keyword, limit=limit, offset=offset)
+
+
+@app.get("/api/v1/patrol/daily")
+def patrol_daily(tenant_code: str, days: int = 60):
+    """风险趋势（按日）"""
+    from app.services import patrol_store
+    return {"tenant_code": tenant_code, "items": patrol_store.daily_trend(tenant_code, days=days)}
+
+
+@app.get("/api/v1/patrol/tasks")
+def patrol_tasks(tenant_code: str, limit: int = 200):
+    """巡查任务"""
+    from app.services import patrol_store
+    return {"tenant_code": tenant_code, "items": patrol_store.tasks(tenant_code, limit=limit)}
+
+
+@app.get("/api/v1/patrol/pothole")
+def patrol_pothole(tenant_code: str):
+    """坑槽日报汇总（含待修面积与按本租户/公共单价的预估金额）"""
+    from app.services import patrol_store
+    return {"tenant_code": tenant_code, "items": patrol_store.pothole_daily(tenant_code)}
 
 
 @app.get("/admin")

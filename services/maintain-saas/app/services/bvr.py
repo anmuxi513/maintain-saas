@@ -34,7 +34,8 @@ def get_conn():
 
 
 def query(sql: str, params: tuple | None = None, limit: int = 200) -> list[dict]:
-    """执行只读查询：仅允许 SELECT/WITH，禁止任何写操作关键字。"""
+    """执行只读查询：仅允许 SELECT/WITH，禁止任何写操作关键字。
+    limit 为返回上限（默认 200，交互查询用；批量同步可显式传大值，上限 200000）。"""
     if not _ALLOWED.match(sql or ""):
         raise ValueError("只允许 SELECT/WITH 查询")
     if _FORBIDDEN.search(sql or ""):
@@ -45,7 +46,7 @@ def query(sql: str, params: tuple | None = None, limit: int = 200) -> list[dict]
         cur = conn.cursor(cursor_factory=psycopg2.extras.RealDictCursor)
         cur.execute(sql, params or ())
         rows = cur.fetchall()
-        return [dict(r) for r in rows[:max(1, min(limit, 2000))]]
+        return [dict(r) for r in rows[:max(1, min(limit, 200000))]]
     finally:
         conn.close()
 
