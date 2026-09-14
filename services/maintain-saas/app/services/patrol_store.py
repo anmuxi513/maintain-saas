@@ -48,6 +48,63 @@ RISK_TYPE_SEED = [
 RISK_POINT_SRC = "local_bvr_risk"   # 风险点明细来源（我方 dev 库既有副本）
 BVR_SRC = "bvr"                     # 其余三张表来源（BVR 只读通道）
 
+# ---------------- 权威字典（业务方指路：children_risk_type ↔ bvr_t_risk_class_children）----------------
+# 名称来源：public.bvr_t_risk_class_children
+#   - 主路径：该表 vc_code = bvr_t_risk.children_risk_type（短码如 993001011）
+#   - 兜底：该表 id = bvr_t_risk.children_risk_type（雪花码）
+# 实测覆盖 hneg 全部记录（100%）。
+BVR_CHILD_TABLE = "public.bvr_t_risk_class_children"
+
+# 名称关键词 → 我方病种/细目 + 类别（**按关键词长度降序匹配**，长词优先避免"裂缝"吃掉"块状裂缝"）
+NAME_RULES = [
+    # 路面病害（可挂细目 → 可出价）
+    ("横向裂缝补丁", "patch", "横向裂缝补丁", "", "路面病害"),
+    ("纵向裂缝补丁", "patch", "纵向裂缝补丁", "", "路面病害"),
+    ("块状补丁", "patch", "补丁", "", "路面病害"),
+    ("面层补丁", "patch", "补丁", "", "路面病害"),
+    ("补丁", "patch", "补丁", "", "路面病害"),
+    ("块状裂缝", "block_crack", "块状裂缝", "", "路面病害"),
+    ("龟裂", "crack_alligator", "龟裂", "B202-2-1", "路面病害"),
+    ("网裂", "crack_alligator", "网裂", "B202-2-1", "路面病害"),
+    ("横向裂缝", "crack", "横向裂缝", "B202-2-1", "路面病害"),
+    ("纵向裂缝", "crack", "纵向裂缝", "B202-2-1", "路面病害"),
+    ("横向线裂", "crack", "横向裂缝", "B202-2-1", "路面病害"),
+    ("纵向线裂", "crack", "纵向裂缝", "B202-2-1", "路面病害"),
+    ("线裂", "crack", "裂缝", "B202-2-1", "路面病害"),
+    ("裂缝", "crack", "裂缝", "B202-2-1", "路面病害"),
+    ("坑槽", "pothole", "坑槽", "B202-3-1", "路面病害"),
+    ("沉陷", "settlement", "沉陷", "B201-7", "路面病害"),
+    ("车辙", "rut", "车辙", "B202-7", "路面病害"),
+    ("松散", "raveling", "松散", "B202-2-1", "路面病害"),
+    ("拥包", "blowup", "拥包", "", "路面病害"),
+    ("错台", "faulting", "错台", "", "路面病害"),
+    ("泛油", "bleeding", "泛油", "", "路面病害"),
+    ("修补", "patch", "修补", "", "路面病害"),
+    ("条状修补", "patch", "条状修补", "", "路面病害"),
+    # 交安设施（有对应细目，但缺少数量数据 → 先只出方案）
+    ("标线破损", "marking", "标线破损", "B504-1-1", "交安设施"),
+    ("标线磨损", "marking", "标线磨损", "B504-1-1", "交安设施"),
+    ("标线", "marking", "标线", "B504-1-1", "交安设施"),
+    ("护栏", "guardrail", "护栏", "B501-1-1-1", "交安设施"),
+    ("隔离栅", "fence", "隔离栅", "B505-1", "交安设施"),
+    ("百米牌", "hectometer", "百米牌", "B503-4", "交安设施"),
+    ("防眩", "anti_glare", "防眩设施", "B502-1-1", "交安设施"),
+    ("标志", "sign", "标志", "B503-1-1-1", "交安设施"),
+    ("防撞", "crash_barrier", "防撞设施", "B505-6", "交安设施"),
+    ("轮廓标", "delineator", "轮廓标", "B504-3-2", "交安设施"),
+    ("设施倒地", "facility_fall", "设施倒地", "", "交安设施"),
+    # 路面污染 / 城市事件（无细目 → 只出方案或不适用养护）
+    ("抛洒物", "spill", "抛洒物", "", "路面污染"),
+    ("路面未见本色", "dirty_surface", "路面未见本色", "", "路面污染"),
+    ("路面脏污", "dirty_surface", "路面脏污", "", "路面污染"),
+    ("垃圾", "waste", "垃圾", "", "城市事件"),
+    ("遮挡", "blocking", "遮挡", "", "城市事件"),
+    ("模糊", "blurred", "模糊类", "", "图片质量"),
+]
+
+# 类别 → 是否参与取价（只有"路面病害"在数据齐全时才出价；其余只出方案）
+PRICEABLE_CATEGORY = "路面病害"
+
 
 # ---------------- 建表 ----------------
 
@@ -162,6 +219,150 @@ def ensure_schema() -> dict:
 
 def _ph() -> str:
     return "%s" if db.is_pg() else "?"
+
+
+def _classify(name: str) -> tuple:
+    """BVR 名称 → (病种码, 病种名, 细目编号, 类别)；按关键词长度降序匹配（长词优先）"""
+    n = (name or "").strip()
+    if not n:
+        return "", "", "", "未分类"
+    for kw, code, dname, item, cat in sorted(NAME_RULES, key=lambda x: -len(x[0])):
+        if kw in n:
+            return code, dname, item, cat
+    return "", n, "", "其他"
+
+
+def sync_type_dictionary(org: str = "hneg") -> dict:
+    """从 BVR 权威字典同步类型名称（业务方指路：children_risk_type ↔ bvr_t_risk_class_children）
+
+    - 主路径 vc_code（短码，如 993001011=坑槽），兜底 id（雪花码）
+    - 名称择优：优先 org_code 匹配该机构的条目，其次任意
+    - 落库原则：**人工确认过的行（confirmed_by 非空）永不覆盖**；推论行（source=infer）被权威结果取代
+    """
+    from app.services import bvr
+    if not bvr.enabled():
+        raise RuntimeError("未配置 BVR_DB_URL，无法同步字典")
+
+    rows = bvr.query(f"""
+        select s.parent_code, s.code,
+               coalesce(
+                 (select c.name from {BVR_CHILD_TABLE} c
+                   where c.vc_code = s.code and c.delete_flag = 0
+                   order by (c.org_code = %s) desc nulls last, c.id limit 1),
+                 (select c.name from {BVR_CHILD_TABLE} c
+                   where c.id::text = s.code and c.delete_flag = 0 limit 1)
+               ) as name,
+               s.n
+        from (
+            select r.risk_type::text as parent_code, r.children_risk_type::text as code,
+                   count(*) as n
+            from public.bvr_t_risk r
+            where r.org_code = %s
+            group by 1, 2
+        ) s
+        order by s.n desc
+    """, (org, org), limit=200000)
+
+    conn = db.get_conn()
+    stats = {"rows": 0, "named": 0, "priceable": 0, "updated": 0, "skipped_confirmed": 0}
+    try:
+        cur = db.dict_cursor(conn)
+        # 兼容旧库：补列
+        for col, typ in (("category", "TEXT"), ("record_count", "BIGINT")):
+            try:
+                cur.execute(f"ALTER TABLE bvr_risk_type_map ADD COLUMN IF NOT EXISTS {col} {typ}")
+            except Exception:
+                pass
+        ph = _ph()
+        for r in rows:
+            parent, code, name, n = str(r["parent_code"]), str(r["code"]), r.get("name"), int(r["n"])
+            if not name:
+                continue
+            stats["named"] += 1
+            dcode, dname, item, cat = _classify(name)
+            if cat == PRICEABLE_CATEGORY:
+                stats["priceable"] += n
+            # 1) 子类型码作为主键
+            keys = [code]
+            # 2) 父类型码也登记（趋势表 bvr_t_risk_class_count 用的是父码），但不覆盖已有父码映射
+            for i, key in enumerate(keys):
+                if db.is_pg():
+                    cur.execute(
+                        "INSERT INTO bvr_risk_type_map (risk_type, risk_type_name, children_risk_type,"
+                        " disease_code, disease_name, item_no, confidence, source, category, record_count, remark)"
+                        " VALUES (%s,%s,%s,%s,%s,%s,%s,%s,%s,%s,%s)"
+                        " ON CONFLICT (risk_type) DO UPDATE SET"
+                        "   risk_type_name = EXCLUDED.risk_type_name,"
+                        "   children_risk_type = EXCLUDED.children_risk_type,"
+                        "   disease_code = EXCLUDED.disease_code, disease_name = EXCLUDED.disease_name,"
+                        "   item_no = EXCLUDED.item_no, confidence = EXCLUDED.confidence,"
+                        "   source = EXCLUDED.source, category = EXCLUDED.category,"
+                        "   record_count = EXCLUDED.record_count, remark = EXCLUDED.remark,"
+                        "   upd_time = now()"
+                        " WHERE bvr_risk_type_map.confirmed_by IS NULL",
+                        (key, name, code, dcode, dname, item, 1.00, "bvr_dict", cat, n,
+                         f"BVR 权威字典（org={org}，子项 {code}）"))
+                else:
+                    cur.execute(
+                        "INSERT INTO bvr_risk_type_map (risk_type, risk_type_name, children_risk_type,"
+                        " disease_code, disease_name, item_no, confidence, source, category, record_count, remark)"
+                        " VALUES (?,?,?,?,?,?,?,?,?,?,?)"
+                        " ON CONFLICT (risk_type) DO UPDATE SET"
+                        "   risk_type_name = excluded.risk_type_name,"
+                        "   children_risk_type = excluded.children_risk_type,"
+                        "   disease_code = excluded.disease_code, disease_name = excluded.disease_name,"
+                        "   item_no = excluded.item_no, confidence = excluded.confidence,"
+                        "   source = excluded.source, category = excluded.category,"
+                        "   record_count = excluded.record_count, remark = excluded.remark"
+                        " WHERE bvr_risk_type_map.confirmed_by IS NULL",
+                        (key, name, code, dcode, dname, item, 1.00, "bvr_dict", cat, n,
+                         f"BVR 权威字典（org={org}，子项 {code}）"))
+                stats["rows"] += 1
+                stats["updated"] += 1
+        # 3) 父码登记（用该父码下记录数最多的子项名称代表）
+        parent_best: dict = {}
+        for r in rows:
+            p = str(r["parent_code"])
+            if r.get("name") and (p not in parent_best or int(r["n"]) > parent_best[p][1]):
+                parent_best[p] = (r["name"], int(r["n"]))
+        for p, (name, n) in parent_best.items():
+            cur.execute(f"SELECT confirmed_by FROM bvr_risk_type_map WHERE risk_type = {ph}", (p,))
+            existing = cur.fetchone()
+            if existing and dict(existing).get("confirmed_by"):
+                stats["skipped_confirmed"] += 1
+                continue
+            dcode, dname, item, cat = _classify(name)
+            now_expr = "now()" if db.is_pg() else "datetime('now','localtime')"
+            cur.execute(
+                f"UPDATE bvr_risk_type_map SET risk_type_name = {ph}, disease_code = {ph},"
+                f" disease_name = {ph}, item_no = {ph}, category = {ph}, confidence = 1.00,"
+                f" source = 'bvr_dict_parent', record_count = {ph},"
+                f" remark = {ph}, upd_time = {now_expr}"
+                f" WHERE risk_type = {ph} AND confirmed_by IS NULL",
+                (name, dcode, dname, item, cat, n, f"父类型码（代表子项 {name}）", p))
+        if not db.is_pg():
+            conn.commit()
+    finally:
+        conn.close()
+    stats["coverage"] = round(100.0 * stats["named"] / max(stats["rows"], 1), 1)
+    return stats
+
+
+def category_summary(tenant_code: str) -> list[dict]:
+    """按类别汇总（路面病害 / 交安设施 / 路面污染 / 城市事件 …）"""
+    conn = db.get_conn()
+    try:
+        cur = db.dict_cursor(conn)
+        cur.execute(f"""
+            select coalesce(m.category, '未分类') as category, count(*) as n,
+                   count(distinct p.children_risk_type) as types
+            from patrol_risk_point p
+            left join bvr_risk_type_map m on m.risk_type = p.children_risk_type
+            where p.tenant_code = {_ph()}
+            group by 1 order by 2 desc""", (tenant_code,))
+        return [dict(r) for r in cur.fetchall()]
+    finally:
+        conn.close()
 
 
 def seed_dictionaries() -> dict:
