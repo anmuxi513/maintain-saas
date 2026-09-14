@@ -171,10 +171,20 @@ ROADTYPE_RE = re.compile(r"(沥青|水泥|混凝土|砼)")
 
 
 class PriceService:
-    def __init__(self):
-        self.items = []       # 平铺所有带价细目
+    """细目清单取价服务。
+    - 默认（items=None）：从 data/price_list.json 加载（公共清单的种子数据 / 兜底数据源）
+    - items=[{item_no,item_name,unit,price,chapter_no,chapter_name}]：从数据库行构建（租户/公共清单）
+    """
+
+    def __init__(self, items=None, source: str = "json"):
+        self.items = []       # 平铺所有带价细目（可计价）
         self.by_no = {}
-        self._load()
+        self.all_by_no = {}   # 全部细目（含未定价），供浏览/校验
+        self.source = source  # json | db
+        if items is None:
+            self._load()
+        else:
+            self._load_rows(items)
 
     def _load(self):
         if not PRICE_FILE.exists():
@@ -182,6 +192,25 @@ class PriceService:
         data = json.loads(PRICE_FILE.read_text(encoding="utf-8"))
         for ch in data.get("chapters", []):
             self._flatten(ch.get("items", []), ch)
+
+    def _load_rows(self, rows: list):
+        """从数据库行构建（price_items 表）：unit 保留原样（含括号单位），chapter 展示与 JSON 同构"""
+        for r in rows:
+            raw_price = r.get("price")
+            price_val = float(raw_price) if raw_price is not None else None
+            rec = {
+                "no": str(r.get("item_no", "")),
+                "name": str(r.get("item_name", "")),
+                "unit": str(r.get("unit") or ""),
+                "price": price_val,
+                "chapter": f"{r.get('chapter_no') or ''} {r.get('chapter_name') or ''}".strip(),
+            }
+            if not rec["no"]:
+                continue
+            self.all_by_no[rec["no"]] = rec
+            if price_val:  # 与 JSON 版一致：0 价/未定价不参与取价
+                self.items.append(rec)
+                self.by_no[rec["no"]] = rec
 
     def _flatten(self, items, ch):
         for it in items:
@@ -192,6 +221,12 @@ class PriceService:
                 }
                 self.items.append(rec)
                 self.by_no[it["no"]] = rec
+                self.all_by_no[it["no"]] = rec
+            elif it.get("no"):
+                self.all_by_no[it["no"]] = {
+                    "no": it["no"], "name": it.get("name", ""), "unit": it.get("unit", ""),
+                    "price": it.get("price"), "chapter": f"{ch.get('no','')} {ch.get('name','')}",
+                }
             self._flatten(it.get("children", []), ch)
 
     # ---- 基础查询 ----

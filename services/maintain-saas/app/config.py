@@ -62,5 +62,25 @@ CODER_API_KEY = os.environ.get("CODER_API_KEY", "")
 CODER_MODEL = os.environ.get("CODER_MODEL", "deepseek-v4-flash")
 CODER_MAX_TOKENS = int(os.environ.get("CODER_MAX_TOKENS", "8000"))
 
+# ---------- 细目清单（价格数据源）----------
+# auto（默认）：公共清单读 PG（可维护），PG 无数据时回退 data/price_list.json
+# json：强制公共清单读文件（与改造前完全一致，出问题时可一键回退）
+PRICE_SOURCE = os.environ.get("PRICE_SOURCE", "auto")
+# 运行期清单缓存 TTL（秒）：写操作会主动失效，无需重启
+PRICE_CACHE_TTL = float(os.environ.get("PRICE_CACHE_TTL", "300"))
+# 租户清单未命中时是否允许回退公共清单取价（False=命中不到就按"待现场踏勘"处理）
+PRICE_FALLBACK_PUBLIC = os.environ.get("PRICE_FALLBACK_PUBLIC", "1") == "1"
+
+# ---------- 外部 BVR 业务库（巡查系统，只读接入）----------
+# 连接串只从环境变量读取，不写入代码/配置；未配置时相关功能自动降级为"未接入"
+# 例：BVR_DB_URL=postgresql://用户名:密码@host:5432/bvr
+BVR_DB_URL = os.environ.get("BVR_DB_URL", "")
+BVR_CONNECT_TIMEOUT = int(os.environ.get("BVR_CONNECT_TIMEOUT", "10"))
+# 写连接（默认回退到 BVR_DB_URL）；只允许写 bvr_ai schema
+BVR_WRITE_DB_URL = os.environ.get("BVR_WRITE_DB_URL", "")
+# 初始化 SQL（建 bvr_ai schema 与 3 张表）
+BVR_INIT_SQL = os.environ.get(
+    "BVR_INIT_SQL", str(BASE_DIR.parent.parent / "deploy" / "bvr" / "001_init_price_schema.sql"))
+
 # ---------- 种子数据 ----------
 SEED_DATA_FILE = BASE_DIR.parent / "通用知识库种子数据.md"

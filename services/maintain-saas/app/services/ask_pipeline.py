@@ -10,6 +10,7 @@ from . import disease_map
 from . import embed
 from . import evidence
 from . import fast_quality
+from . import price_store
 from . import retrieval
 
 
@@ -60,13 +61,15 @@ def build_prompt(query: str, context_general: list, context_tenant: list, contex
     return prompt.replace("{{context_price}}", price_text)
 
 
-def _resolve_price_context(query: str) -> str:
-    """用细目清单匹配 query，返回价格上下文文本（供提示词引用）"""
-    from . import price
-    r = price.price_service.estimate(query)
+def _resolve_price_context(query: str, tenant_code: str | None = None) -> str:
+    """用细目清单匹配 query，返回价格上下文文本（供提示词引用）
+    tenant_code 非空时：优先该租户的合同细目清单，未命中回退公共清单（文案标注来源）"""
+    r = price_store.estimate(query, tenant_code=tenant_code)
     if r.get("matched"):
+        src = "本租户合同清单" if r.get("source") == "tenant" else "合同台账细目清单"
+        tail = "（本租户清单未含该细目，取公共清单标准价）" if r.get("fallback") else ""
         return (f"细目清单标准价：{r['detail']}，合计约 {r['total']} 元"
-                f"（来源：{r['chapter']}，合同台账细目清单）")
+                f"（来源：{r['chapter']}，{src}）{tail}")
     if r.get("candidate"):
         return f"细目清单提示：{r['reason']}"
     return ""
@@ -187,12 +190,14 @@ def _detect_disease_level(query: str) -> tuple:
     return disease, level
 
 
-def _resolve_price_amount(query: str, tenant_hits: list | None = None) -> dict:
+def _resolve_price_amount(query: str, tenant_hits: list | None = None,
+                          tenant_code: str | None = None) -> dict:
     """程序化金额计算（唯一权威，不交 LLM）：
     1) select_case 同案包（同病+等级+路面最优案例）的面积单价 × 面积 —— 与方案同源
-    2) 无租户案例 → 细目清单标准价
+    2) 租户合同细目清单（未命中回退公共清单）标准价兜底
     3) 均无法确定性计价 → 返回空（提示待现场踏勘，绝不编价）
-    返回: {"amount_text", "price_info", "matched"}
+    返回: {"amount_text", "price_info", "matched", "source"}
+    source: tenant_case=本租户历史案例 / tenant=本租户合同清单 / public=公共清单 / ""=无
     """
     from . import price
 
@@ -212,17 +217,19 @@ def _resolve_price_amount(query: str, tenant_hits: list | None = None) -> dict:
                     f"{('·' + case['level']) if case['level'] else ''} "
                     f"{case['unit_price']}元/m²）"
                 )
-                return {"amount_text": txt, "price_info": case, "matched": True}
+                return {"amount_text": txt, "price_info": case, "matched": True,
+                        "source": "tenant_case"}
 
-    # 2. 细目清单标准价兜底
-    r = price.price_service.estimate(query)
+    # 2. 细目清单标准价兜底（租户清单优先，可回退公共清单）
+    r = price_store.estimate(query, tenant_code=tenant_code)
     if r.get("matched"):
         txt = (
             f"约 {r['total']} 元（单价{r['unit_price']}元/{_fmt_unit(r['unit'])}"
             f" × {r['quantity']}{_fmt_unit(r['unit'])}）"
         )
-        return {"amount_text": txt, "price_info": r, "matched": True}
-    return {"amount_text": "", "price_info": r, "matched": False}
+        return {"amount_text": txt, "price_info": r, "matched": True,
+                "source": r.get("source", "public")}
+    return {"amount_text": "", "price_info": r, "matched": False, "source": ""}
 
 
 def _fmt_unit(u: str) -> str:
@@ -425,6 +432,7 @@ def ask(query: str, tenant_id: int | str, mode: str = "full", provider: str = "l
     from app import db
     tenant = db.get_tenant(tenant_id)
     tenant_collection = tenant["collection"] if tenant else f"collection_tenant_{tenant_id}"
+    tenant_code = tenant["code"] if tenant else str(tenant_id)
     client = retrieval.get_client()
     retrieval.ensure_collection(client, tenant_collection)
 
@@ -436,9 +444,9 @@ def ask(query: str, tenant_id: int | str, mode: str = "full", provider: str = "l
         general, tenant_hits, full_hits = retrieval.triple_search(client, tenant_collection, query)
     search_latency = round(time.time() - t0, 2)
 
-    # ② 程序化造价（唯一权威：租户历史面积单价优先 → 细目标准价兜底）
-    price_context = _resolve_price_context(query)
-    price_amount = _resolve_price_amount(query, tenant_hits)
+    # ② 程序化造价（唯一权威：租户历史面积单价优先 → 租户合同细目清单 → 公共清单兜底）
+    price_context = _resolve_price_context(query, tenant_code)
+    price_amount = _resolve_price_amount(query, tenant_hits, tenant_code)
 
     # ③ 速答模式：证据强度驱动的档位（zero 拒答 / weak·high→L3 / strong+程序化→L0/L1 / 其余 L2）
     if mode == "fast":
@@ -449,6 +457,7 @@ def ask(query: str, tenant_id: int | str, mode: str = "full", provider: str = "l
             "general_hits": general, "tenant_hits": tenant_hits, "full_hits": full_hits,
             "price_standard": price_context,
             "price_amount": price_amount["amount_text"],
+            "price_source": price_amount.get("source", ""),
             "mode": "fast", "evidence": dec["ev"],
             "provider": provider,
         }
@@ -510,6 +519,7 @@ def ask(query: str, tenant_id: int | str, mode: str = "full", provider: str = "l
         "full_hits": full_hits,  # JTG5310 全文兜底命中（可能为空）
         "price_standard": price_context,  # 细目清单标准价（可能为空）
         "price_amount": price_amount["amount_text"],  # 程序化金额（可能为空）
+        "price_source": price_amount.get("source", ""),  # tenant_case / tenant / public / 空
         "answer": answer,
         "llm_latency_s": llm_result["latency_s"],
         "eval_tokens": llm_result["eval_count"],
@@ -571,9 +581,16 @@ def resolve_tenant_collection(tenant_id: int | str) -> str:
     return tenant["collection"] if tenant else f"collection_tenant_{tenant_id}"
 
 
+def resolve_tenant_code(tenant_id: int | str) -> str:
+    """服务端解析租户 code（细目清单按 code 归属；查不到则用入参兜底）"""
+    from app import db
+    tenant = db.get_tenant(tenant_id)
+    return tenant["code"] if tenant else str(tenant_id)
+
+
 def _done_stream(answer: str, price_amount: str, price_standard: str, eval_tokens: int,
                  llm_latency: float, model: str, level: str, upgraded: bool,
-                 evidence=None) -> dict:
+                 evidence=None, price_source: str = "") -> dict:
     """统一 done 事件（mode 派生自 level，兼容旧前端字段）"""
     return {
         "event": "done",
@@ -581,6 +598,7 @@ def _done_stream(answer: str, price_amount: str, price_standard: str, eval_token
             "answer": answer,
             "price_amount": price_amount,
             "price_standard": price_standard,
+            "price_source": price_source,
             "eval_tokens": eval_tokens,
             "llm_latency_s": llm_latency,
             "model": model,
@@ -608,7 +626,8 @@ def _full_stream(query: str, general: list, tenant_hits: list, full_hits: list,
     full_answer = _assemble_answer("".join(chunks), price_amount["amount_text"], note=note)
     yield _done_stream(full_answer, price_amount["amount_text"], price_context,
                        st.get("eval_count", 0), llm_latency,
-                       model, "full", upgraded, evidence=evidence)
+                       model, "full", upgraded, evidence=evidence,
+                       price_source=price_amount.get("source", ""))
 
 
 def _fast_stream(query: str, general: list, tenant_hits: list, full_hits: list,
@@ -625,7 +644,8 @@ def _fast_stream(query: str, general: list, tenant_hits: list, full_hits: list,
     if ev["band"] == "zero":
         answer = _assemble_refuse(query)
         yield {"event": "token", "data": answer}
-        yield _done_stream(answer, amount_text, price_context, 0, 0.0, "system", "refuse", True, evidence=ev)
+        yield _done_stream(answer, amount_text, price_context, 0, 0.0, "system", "refuse", True,
+                           evidence=ev, price_source=price_amount.get("source", ""))
         return
 
     # weak / high：依据不足不硬答 / 复杂问题直接详细 → L3 全量
@@ -642,7 +662,7 @@ def _fast_stream(query: str, general: list, tenant_hits: list, full_hits: list,
         yield {"event": "token", "data": answer}
         yield _done_stream(answer, amount_text, price_context, 0, 0.0,
                            "programmatic" if level == "fast_l0" else config.LLM_MODEL,
-                           level, False, evidence=ev)
+                           level, False, evidence=ev, price_source=price_amount.get("source", ""))
         return
 
     # ---- L2：LLM 限幅短答（处置一句+要点；provider 生效）----
@@ -659,7 +679,8 @@ def _fast_stream(query: str, general: list, tenant_hits: list, full_hits: list,
         answer = _assemble_fast(disposal, amount_text)
         yield {"event": "token", "data": answer}
         yield _done_stream(answer, amount_text, price_context, 0, llm_latency,
-                           model, "fast_l2", True, evidence=ev)
+                           model, "fast_l2", True, evidence=ev,
+                           price_source=price_amount.get("source", ""))
         return
 
     # ---- L3：短答不合规 → 自动转全量详细 ----
@@ -672,6 +693,7 @@ def ask_stream(query: str, tenant_id: int | str, mode: str = "full", provider: s
     mode=fast：程序化处置方式+金额直接返回（秒回）；抽不出处置方式 → LLM 限幅短答（流式）
     mode=full：现状完整方案（流式）"""
     tenant_collection = resolve_tenant_collection(tenant_id)
+    tenant_code = resolve_tenant_code(tenant_id)
     client = retrieval.get_client()
     retrieval.ensure_collection(client, tenant_collection)
 
@@ -683,8 +705,9 @@ def ask_stream(query: str, tenant_id: int | str, mode: str = "full", provider: s
         general, tenant_hits, full_hits = retrieval.triple_search(client, tenant_collection, query)
     search_latency = round(time.time() - t0, 2)
 
-    # ② 细目清单标准价上下文
-    price_context = _resolve_price_context(query)
+    # ② 细目清单标准价上下文（租户清单优先，未命中回退公共清单）
+    price_context = _resolve_price_context(query, tenant_code)
+    price_amount = _resolve_price_amount(query, tenant_hits, tenant_code)
     yield {
         "event": "search",
         "data": {
@@ -692,6 +715,7 @@ def ask_stream(query: str, tenant_id: int | str, mode: str = "full", provider: s
             "tenant_hits": tenant_hits,
             "full_hits": full_hits,
             "price_standard": price_context,
+            "price_source": price_amount.get("source", ""),
             "search_latency_s": search_latency,
             "model": config.CODER_MODEL if provider == "deepseek" else config.LLM_MODEL,
             "mode": mode,
@@ -699,7 +723,6 @@ def ask_stream(query: str, tenant_id: int | str, mode: str = "full", provider: s
         },
     }
 
-    price_amount = _resolve_price_amount(query, tenant_hits)
 
     # ---- 速答模式：L0→L3 自动梯级（L0/L1 确定性结果 5 分钟缓存，秒回）----
     if mode == "fast":

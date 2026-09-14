@@ -4,6 +4,7 @@ import json
 import sys
 import time
 import uuid
+from io import BytesIO
 from pathlib import Path
 
 sys.path.insert(0, str(Path(__file__).resolve().parent.parent))
@@ -17,6 +18,7 @@ from app import db
 from app.services import ask_pipeline
 from app.services import import_excel
 from app.services import planning
+from app.services import price_store
 from app.services import retrieval
 
 app = FastAPI(title="养护管理 SaaS API", version="0.1.0")
@@ -35,6 +37,12 @@ app.add_middleware(
 
 # 启动时初始化元数据库
 db.init_db()
+
+# 公共细目清单种子化（幂等：缺失才灌入，不覆盖人工维护的数据；失败不影响启动）
+try:
+    _PRICE_SEED = price_store.ensure_seed()
+except Exception as _e:  # pragma: no cover
+    _PRICE_SEED = {"seeded": False, "error": str(_e)}
 
 # 导入任务暂存（开发期内存态；生产切 Celery/DB）
 _import_tasks: dict = {}
@@ -56,6 +64,7 @@ class AskResponse(BaseModel):
     full_hits: list = []
     price_standard: str = ""
     price_amount: str = ""
+    price_source: str = ""  # tenant_case=本租户历史案例 / tenant=本租户合同清单 / public=公共清单
     answer: str
     llm_latency_s: float
     eval_tokens: int
@@ -131,7 +140,7 @@ def update_tenant(tenant_id: int, req: UpdateTenantRequest):
 
 @app.delete("/api/v1/auth/tenants/{tenant_id}")
 def delete_tenant(tenant_id: int):
-    """删除租户：删元数据 + 删其 Qdrant 向量集合"""
+    """删除租户：删元数据 + 删其 Qdrant 向量集合 + 删其细目清单"""
     removed = db.delete_tenant(tenant_id)
     if not removed:
         raise HTTPException(status_code=404, detail="租户不存在")
@@ -139,6 +148,13 @@ def delete_tenant(tenant_id: int):
     try:
         client = retrieval.get_client()
         client.delete_collection(removed["collection"])
+    except Exception:
+        pass
+    # 清理该租户的细目清单（避免遗留孤儿清单）
+    try:
+        lst = price_store.get_list_by_code(removed["code"])
+        if lst:
+            price_store.delete_list(lst["id"])
     except Exception:
         pass
     return {"deleted": removed, "status": "deleted"}
@@ -248,24 +264,15 @@ def planning_projects(needs: list[dict], plan_years: int = 3, year_start: int = 
 
 
 @app.get("/api/v1/knowledge/price-items")
-def price_items(keyword: str = "", chapter: str = ""):
-    """细目清单查询：按关键词/章节筛选（供前端"细目清单"页浏览）
-    返回所有细目（含层级），可按名称关键词或章节号过滤
+def price_items(keyword: str = "", chapter: str = "", tenant_id: str | None = None,
+                list_id: int | None = None):
+    """细目清单查询（兼容旧接口 + 支持租户维度）：
+    - 无参：返回公共清单（与改造前一致）
+    - tenant_id：返回该租户的合同清单；该租户未配置清单时自动回退公共清单
+    - list_id：直接按清单 id 查询
     """
-    from app.services import price
-    ps = price.price_service
-    # 用 JSON 原始数据（含层级）而非平铺
-    data = json.loads(Path(price.PRICE_FILE).read_text(encoding="utf-8"))
-    chapters = []
-    for ch in data.get("chapters", []):
-        if chapter and chapter not in ch.get("no", "") and chapter not in ch.get("name", ""):
-            continue
-        ch_out = {**ch, "items": _filter_price_items(ch.get("items", []), keyword)}
-        # 过滤后若没有匹配项，保留章节但标空（或整章跳过）
-        if keyword and not _count_price_items(ch_out["items"]):
-            continue
-        chapters.append(ch_out)
-    return {"chapters": chapters, "stats": data.get("stats", {})}
+    return price_store.tree_for(tenant_code=tenant_id, list_id=list_id,
+                                keyword=keyword, chapter=chapter)
 
 
 def _filter_price_items(items, keyword):
@@ -286,6 +293,230 @@ def _count_price_items(items):
     for it in items:
         n += _count_price_items(it.get("children", []))
     return n
+
+
+# ============================================================
+# 细目清单管理（价格库）：公共清单 + 各租户清单，增删改查 / Excel 导入导出
+# ============================================================
+
+class PriceListCreateRequest(BaseModel):
+    tenant_code: str | None = None
+    tenant_id: int | str | None = None
+    name: str = ""
+    copy_from: str | None = None   # "public"=从公共清单复制初值；或源清单 id
+
+
+class PriceItemCreateRequest(BaseModel):
+    list_id: int
+    item_no: str
+    item_name: str
+    unit: str = ""
+    price: float | None = None
+    chapter_no: str = ""
+    chapter_name: str = ""
+    chapter_code: str = ""
+    parent_no: str = ""
+    sort_order: int | None = None
+
+
+class PriceItemUpdateRequest(BaseModel):
+    item_no: str | None = None
+    item_name: str | None = None
+    unit: str | None = None
+    price: float | None = None
+    chapter_no: str | None = None
+    chapter_name: str | None = None
+    chapter_code: str | None = None
+    parent_no: str | None = None
+    sort_order: int | None = None
+    status: int | None = None
+
+
+def _resolve_tenant_code(tenant_code: str | None, tenant_id) -> str:
+    code = tenant_code
+    if not code and tenant_id is not None:
+        t = db.get_tenant(tenant_id)
+        code = t["code"] if t else str(tenant_id)
+    if not code:
+        raise HTTPException(status_code=400, detail="缺少 tenant_code / tenant_id")
+    return code
+
+
+@app.get("/api/v1/price-lists")
+def price_lists():
+    """全部细目清单（公共 + 各租户）及条数统计"""
+    return {"lists": price_store.list_lists(), "public_code": price_store.PUBLIC_CODE}
+
+
+@app.post("/api/v1/price-lists")
+def price_list_create(req: PriceListCreateRequest):
+    """为租户新建清单（copy_from='public' 时可从公共清单复制一份作为初值）"""
+    code = _resolve_tenant_code(req.tenant_code, req.tenant_id)
+    t = db.get_tenant(code)
+    try:
+        return price_store.create_list(code, name=req.name, tenant_id=(t["id"] if t else None),
+                                       copy_from=req.copy_from)
+    except ValueError as e:
+        raise HTTPException(status_code=400, detail=str(e))
+
+
+@app.delete("/api/v1/price-lists/{list_id}")
+def price_list_delete(list_id: int):
+    """删除租户清单（公共清单不可删）"""
+    try:
+        return price_store.delete_list(list_id)
+    except ValueError as e:
+        raise HTTPException(status_code=400, detail=str(e))
+
+
+@app.get("/api/v1/price-lists/{list_id}/items")
+def price_list_items(list_id: int, keyword: str = "", chapter: str = ""):
+    """按清单 id 查看细目（树形 + 统计）"""
+    data = price_store.tree_for(list_id=list_id, keyword=keyword, chapter=chapter)
+    if not data.get("list"):
+        raise HTTPException(status_code=404, detail="清单不存在")
+    return data
+
+
+@app.get("/api/v1/price-items/source")
+def price_items_source(tenant_id: str):
+    """某租户实际生效的取价清单（用于前端提示：本租户清单 / 回退公共清单）"""
+    tenant_code = _resolve_tenant_code(None, tenant_id)
+    lst = price_store.get_list_by_code(tenant_code)
+    pub = price_store.get_list_by_code(price_store.PUBLIC_CODE)
+    return {
+        "tenant_code": tenant_code,
+        "has_tenant_list": bool(lst),
+        "list": price_store._list_brief(lst) if lst else None,
+        "public": price_store._list_brief(pub) if pub else None,
+        "fallback_public": not bool(lst),
+    }
+
+
+@app.post("/api/v1/price-items")
+def price_item_create(req: PriceItemCreateRequest):
+    """新增细目"""
+    try:
+        return price_store.create_item(req.list_id, req.model_dump())
+    except ValueError as e:
+        raise HTTPException(status_code=400, detail=str(e))
+
+
+@app.put("/api/v1/price-items/{item_id}")
+def price_item_update(item_id: int, req: PriceItemUpdateRequest):
+    """修改细目（局部更新：只传需要改的字段）"""
+    try:
+        return price_store.update_item(item_id, req.model_dump(exclude_unset=True))
+    except ValueError as e:
+        raise HTTPException(status_code=400, detail=str(e))
+
+
+@app.delete("/api/v1/price-items/{item_id}")
+def price_item_delete(item_id: int):
+    """删除细目（连带其子级）"""
+    try:
+        return price_store.delete_item(item_id)
+    except ValueError as e:
+        raise HTTPException(status_code=400, detail=str(e))
+
+
+@app.get("/api/v1/price-items/template")
+def price_items_template():
+    """下载细目清单导入模板（xlsx）"""
+    data = price_store.template_bytes()
+    return StreamingResponse(
+        BytesIO(data),
+        media_type="application/vnd.openxmlformats-officedocument.spreadsheetml.sheet",
+        headers={"Content-Disposition": "attachment; filename=price_items_template.xlsx"},
+    )
+
+
+@app.get("/api/v1/price-items/export")
+def price_items_export(list_id: int):
+    """导出清单数据（xlsx，与模板同列）"""
+    try:
+        data, fname = price_store.export_xlsx(list_id)
+    except Exception as e:
+        raise HTTPException(status_code=400, detail=f"导出失败：{e}")
+    return StreamingResponse(
+        BytesIO(data),
+        media_type="application/vnd.openxmlformats-officedocument.spreadsheetml.sheet",
+        headers={"Content-Disposition": f"attachment; filename=price_items_{list_id}.xlsx"},
+    )
+
+
+@app.post("/api/v1/price-items/import/preview")
+async def price_items_import_preview(list_id: int, mode: str = "merge", file: UploadFile = File(...)):
+    """导入预览（不写库）：返回会新增/覆盖/无价各多少条、哪些单价会变化、哪些行有问题"""
+    if not file.filename or not file.filename.lower().endswith((".xlsx", ".xlsm")):
+        raise HTTPException(status_code=400, detail="仅支持 .xlsx 文件（请用下载的模板填写）")
+    raw = await file.read()
+    result = price_store.preview_import(raw, list_id, mode=mode)
+    if result.get("errors") and not result.get("total"):
+        raise HTTPException(status_code=400, detail="；".join(result["errors"][:3]))
+    return result
+
+
+class BatchPriceRequest(BaseModel):
+    ids: list[int]
+    op: str = "set"          # set=统一价 / percent=按比例±% / delta=按金额±元
+    value: float = 0.0
+
+
+class BatchDeleteRequest(BaseModel):
+    ids: list[int]
+
+
+@app.post("/api/v1/price-items/batch-update")
+def price_items_batch_update(req: BatchPriceRequest):
+    """批量改价（勾选多行后统一价 / 按比例调整 / 加减金额）"""
+    try:
+        return price_store.batch_update_prices(req.ids, op=req.op, value=req.value)
+    except ValueError as e:
+        raise HTTPException(status_code=400, detail=str(e))
+
+
+@app.post("/api/v1/price-items/batch-delete")
+def price_items_batch_delete(req: BatchDeleteRequest):
+    """批量删除细目（各自连带子级）"""
+    return price_store.batch_delete_items(req.ids)
+
+
+@app.post("/api/v1/price-items/import")
+async def price_items_import(list_id: int, mode: str = "merge", file: UploadFile = File(...)):
+    """Excel 导入细目（mode=merge 按编号幂等覆盖；mode=replace 先清空再写入）"""
+    if not file.filename or not file.filename.lower().endswith((".xlsx", ".xlsm")):
+        raise HTTPException(status_code=400, detail="仅支持 .xlsx 文件（请用下载的模板填写）")
+    raw = await file.read()
+    result = price_store.import_excel(raw, list_id, mode=mode, source_file=file.filename)
+    if result.get("errors") and result.get("success_rows") == 0:
+        raise HTTPException(status_code=400, detail="；".join(result["errors"][:3]))
+    return result
+
+
+@app.post("/api/v1/price-items/seed-public")
+def price_items_seed_public(force: bool = False):
+    """把 data/price_list.json 同步为公共清单（force=true 覆盖重建）"""
+    return price_store.seed_public_from_json(force=force)
+
+
+@app.get("/api/v1/bvr/ping")
+def bvr_ping():
+    """外部 BVR 业务库连接自检（只读）。未配置 BVR_DB_URL 时返回 connected=false"""
+    from app.services import bvr
+    return bvr.ping()
+
+
+@app.get("/api/v1/bvr/tables")
+def bvr_tables(limit: int = 100, only_with_data: bool = True):
+    """外部 BVR 库表清单（只读，供对接选表）"""
+    from app.services import bvr
+    if not bvr.enabled():
+        raise HTTPException(status_code=400, detail="未配置 BVR_DB_URL（外部 BVR 库未接入）")
+    try:
+        return {"tables": bvr.tables(limit=limit, only_with_data=only_with_data)}
+    except Exception as e:
+        raise HTTPException(status_code=502, detail=f"查询失败：{type(e).__name__}: {e}")
 
 
 @app.get("/admin")

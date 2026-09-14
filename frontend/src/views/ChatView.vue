@@ -118,6 +118,16 @@ const evidenceBasis = computed(() => {
   return ev.basis[0].length > 46 ? ev.basis[0].slice(0, 46) + '…' : ev.basis[0]
 })
 
+// 取价来源（细目清单）：本租户合同清单 / 公共清单标准价
+const priceSourceLabel = computed(() => {
+  const s = chat.lastHits?.price_source
+  if (s === 'tenant_case') return '本租户历史案例价'
+  if (s === 'tenant') return '本租户合同清单'
+  if (s === 'public') return '公共清单标准价'
+  return '细目标准价'
+})
+const priceFromTenant = computed(() => chat.lastHits?.price_source === 'tenant')
+
 async function send(text) {
   const msg = (text ?? input.value).trim()
   if (!msg || chat.streaming) return
@@ -371,7 +381,7 @@ onBeforeUnmount(() => {
                 <circle cx="12" cy="12" r="10" stroke="currentColor" stroke-width="1.8" />
                 <path d="M12 6v12M9 9c0-1.1 1.3-2 3-2s3 .9 3 2-1.3 2-3 2-3 .9-3 2 1.3 2 3 2 3-.9 3-2" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" />
               </svg>
-              <span class="price-label">细目标准价</span>
+              <span class="price-label" :class="{ 'price-label-tenant': priceFromTenant }">{{ priceSourceLabel }}</span>
               <span class="price-text">{{ chat.lastHits.price_standard }}</span>
             </div>
             <div class="hits-body">
@@ -1166,6 +1176,8 @@ onBeforeUnmount(() => {
   font-size: 11px;
   letter-spacing: 0.05em;
 }
+/* 取价来源为本租户合同清单时用主色强调（区别于公共标准价） */
+.price-label-tenant { color: var(--color-primary); }
 .price-text { color: var(--color-foreground); line-height: 1.5; }
 .hits-panel summary::before {
   content: '';

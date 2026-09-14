@@ -45,6 +45,16 @@ def _cur(conn):
     return conn.cursor(cursor_factory=psycopg2.extras.RealDictCursor)
 
 
+def is_pg() -> bool:
+    """当前是否 PostgreSQL 后端（供其它数据层模块判断占位符/语法）"""
+    return _IS_PG
+
+
+def dict_cursor(conn):
+    """统一游标：PG 返回 dict 行；SQLite 直接用 Row 游标"""
+    return _cur(conn) if _IS_PG else conn.cursor()
+
+
 # ---------- 建表 ----------
 
 def init_db():
@@ -73,8 +83,92 @@ def init_db():
                     created_at TEXT DEFAULT (datetime('now', 'localtime'))
                 )
             """)
+        _init_price_tables(conn)
     finally:
         conn.close()
+
+
+def _init_price_tables(conn):
+    """细目清单表（公共清单 + 各租户清单）：头表 price_lists / 行表 price_items
+    - price_lists.tenant_code：租户 code；公共清单固定为 '__public__'（避免 NULL 唯一约束歧义）
+    - price_items：一行 = 一个细目（含层级父级 parent_no），(list_id, item_no) 唯一，支持幂等导入
+    """
+    if _IS_PG:
+        cur = conn.cursor()
+        cur.execute("""
+            CREATE TABLE IF NOT EXISTS price_lists (
+                id BIGSERIAL PRIMARY KEY,
+                tenant_code TEXT UNIQUE NOT NULL,
+                tenant_id BIGINT,
+                name TEXT NOT NULL,
+                source_file TEXT DEFAULT '',
+                version TEXT DEFAULT 'v1',
+                is_public INTEGER DEFAULT 0,
+                status INTEGER DEFAULT 1,
+                created_at TIMESTAMPTZ DEFAULT now(),
+                updated_at TIMESTAMPTZ DEFAULT now()
+            )
+        """)
+        cur.execute("""
+            CREATE TABLE IF NOT EXISTS price_items (
+                id BIGSERIAL PRIMARY KEY,
+                list_id BIGINT NOT NULL REFERENCES price_lists(id) ON DELETE CASCADE,
+                item_no TEXT NOT NULL,
+                item_name TEXT NOT NULL,
+                unit TEXT DEFAULT '',
+                unit_std TEXT DEFAULT '',
+                price NUMERIC(12,2),
+                chapter_no TEXT DEFAULT '',
+                chapter_name TEXT DEFAULT '',
+                chapter_code TEXT DEFAULT '',
+                parent_no TEXT DEFAULT '',
+                sort_order INTEGER DEFAULT 0,
+                status INTEGER DEFAULT 1,
+                created_at TIMESTAMPTZ DEFAULT now(),
+                updated_at TIMESTAMPTZ DEFAULT now(),
+                UNIQUE (list_id, item_no)
+            )
+        """)
+        cur.execute("CREATE INDEX IF NOT EXISTS ix_price_items_list ON price_items (list_id)")
+        cur.execute("CREATE INDEX IF NOT EXISTS ix_price_items_name ON price_items (item_name)")
+        return
+    # SQLite
+    conn.execute("""
+        CREATE TABLE IF NOT EXISTS price_lists (
+            id INTEGER PRIMARY KEY AUTOINCREMENT,
+            tenant_code TEXT UNIQUE NOT NULL,
+            tenant_id INTEGER,
+            name TEXT NOT NULL,
+            source_file TEXT DEFAULT '',
+            version TEXT DEFAULT 'v1',
+            is_public INTEGER DEFAULT 0,
+            status INTEGER DEFAULT 1,
+            created_at TEXT DEFAULT (datetime('now', 'localtime')),
+            updated_at TEXT DEFAULT (datetime('now', 'localtime'))
+        )
+    """)
+    conn.execute("""
+        CREATE TABLE IF NOT EXISTS price_items (
+            id INTEGER PRIMARY KEY AUTOINCREMENT,
+            list_id INTEGER NOT NULL,
+            item_no TEXT NOT NULL,
+            item_name TEXT NOT NULL,
+            unit TEXT DEFAULT '',
+            unit_std TEXT DEFAULT '',
+            price REAL,
+            chapter_no TEXT DEFAULT '',
+            chapter_name TEXT DEFAULT '',
+            chapter_code TEXT DEFAULT '',
+            parent_no TEXT DEFAULT '',
+            sort_order INTEGER DEFAULT 0,
+            status INTEGER DEFAULT 1,
+            created_at TEXT DEFAULT (datetime('now', 'localtime')),
+            updated_at TEXT DEFAULT (datetime('now', 'localtime')),
+            UNIQUE (list_id, item_no)
+        )
+    """)
+    conn.execute("CREATE INDEX IF NOT EXISTS ix_price_items_list ON price_items (list_id)")
+    conn.commit()
 
 
 # ---------- 操作 ----------
