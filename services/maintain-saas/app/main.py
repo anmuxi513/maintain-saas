@@ -578,6 +578,83 @@ def patrol_pothole(tenant_code: str):
     return {"tenant_code": tenant_code, "items": patrol_store.pothole_daily(tenant_code)}
 
 
+class PatrolAskRequest(BaseModel):
+    tenant_code: str
+    risk_id: str
+    qty: float | None = None
+    unit: str = ""
+    road_type: str = "沥青"
+    mode: str = "fast"
+    provider: str = "local"
+
+
+class PatrolCaseRebuildRequest(BaseModel):
+    tenant_code: str
+    dedup: bool = True
+    with_rule_cases: bool = True
+    limit: int | None = None
+
+
+class PatrolPriceListRequest(BaseModel):
+    tenant_code: str
+    name: str = ""
+    copy_from_public: bool = True
+
+
+@app.post("/api/v1/bvr/ask")
+def bvr_ask(req: PatrolAskRequest):
+    """巡查病害一键问诊：取病害 → 拼提问 → 调问答内核 → 回显映射 + 留痕（合规：默认本地模型）"""
+    from app.services import patrol_ask
+    try:
+        return patrol_ask.ask_risk(req.tenant_code, req.risk_id, qty=req.qty, unit=req.unit,
+                                   road_type=req.road_type, mode=req.mode, provider=req.provider)
+    except Exception as e:
+        raise HTTPException(status_code=500, detail=f"问诊失败：{type(e).__name__}: {e}")
+
+
+@app.post("/api/v1/patrol/cases/rebuild")
+def patrol_cases_rebuild(req: PatrolCaseRebuildRequest):
+    """重建租户案例库（巡查记录 → 案例 → 向量化入库；幂等）"""
+    from app.services import patrol_ask
+    try:
+        return patrol_ask.upsert_cases(req.tenant_code, dedup=req.dedup,
+                                       with_rule_cases=req.with_rule_cases, limit=req.limit)
+    except Exception as e:
+        raise HTTPException(status_code=500, detail=f"建库失败：{type(e).__name__}: {e}")
+
+
+@app.delete("/api/v1/patrol/cases")
+def patrol_cases_purge(tenant_code: str):
+    """清空本模块写入的租户案例（按 source 过滤，仅动该租户集合）"""
+    from app.services import patrol_ask
+    return patrol_ask.purge_cases(tenant_code)
+
+
+@app.post("/api/v1/patrol/price-list")
+def patrol_price_list(req: PatrolPriceListRequest):
+    """为租户建细目清单（默认从公共清单复制），使金额来源标注为本租户合同清单"""
+    from app.services import patrol_ask
+    try:
+        return patrol_ask.create_price_list(req.tenant_code, name=req.name,
+                                            copy_from_public=req.copy_from_public)
+    except Exception as e:
+        raise HTTPException(status_code=400, detail=str(e))
+
+
+@app.get("/api/v1/patrol/type-map/coverage")
+def patrol_type_coverage(tenant_code: str):
+    """类型映射覆盖率（按来源：AI 项 / vc_code / 未映射）"""
+    from app.services import patrol_store
+    return patrol_store.type_map_coverage(tenant_code)
+
+
+@app.get("/api/v1/patrol/categories")
+def patrol_categories(tenant_code: str):
+    """病害类别汇总（路面病害 / 交安设施 / 路面污染 …）"""
+    from app.services import patrol_store
+    return {"tenant_code": tenant_code, "items": patrol_store.category_summary(tenant_code)}
+
+
 @app.get("/admin")
 def admin_page():
     """数据浏览页（租户 + 向量集合内容）"""
