@@ -105,6 +105,46 @@ NAME_RULES = [
 # 类别 → 是否参与取价（只有"路面病害"在数据齐全时才出价；其余只出方案）
 PRICEABLE_CATEGORY = "路面病害"
 
+# ---------------- 业务方提供的"AI 项"三级分类 SQL（权威） ----------------
+# level3Id = bvr_t_risk.children_risk_type；riskTypeId = linkId 优先（关联资产时指向 dadmin 短码）
+# 该视图只含"已启用为 AI 项"的条目（hneg 覆盖约 70%），其余由 vc_code 兜底补齐
+AI_MAPPING_SQL = """
+SELECT
+    orgCode, level1Id, level1Name, level2Id, level2Name, riskType AS level3Id,
+    CASE WHEN linkId IS NOT NULL THEN linkId ELSE riskType END AS riskTypeId,
+    CASE WHEN linkId IS NOT NULL THEN 1 ELSE 0 END AS linkFlag,
+    CASE WHEN linkId IS NOT NULL THEN linkName ELSE riskTypeName END AS riskTypeName,
+    accociationDay, accociationMile
+FROM (
+    SELECT
+        b.org_code AS orgCode,
+        b.accociation_day AS accociationDay,
+        b.accociation_mile AS accociationMile,
+        b.ID AS riskType,
+        CASE WHEN b.two_name IS NOT NULL THEN b.two_name ELSE b.NAME END AS riskTypeName,
+        CASE WHEN f.parent_id IS NOT NULL THEN f.parent_id ELSE d.ID END AS level2Id,
+        CASE WHEN d.two_name IS NOT NULL THEN d.two_name ELSE d.NAME END AS level2Name,
+        e.a_id AS level1Id,
+        e.NAME AS level1Name,
+        b.link_id AS linkId,
+        CASE WHEN f.two_name IS NOT NULL THEN f.two_name ELSE f.NAME END AS linkName
+    FROM bvr_t_risk_class_children b
+    INNER JOIN bvr_t_risk_class_badmin C ON b.parent_id = C.ID
+    INNER JOIN bvr_t_risk_class_badmin d ON C.parent_id = d.ID
+    LEFT JOIN bvr_t_risk_class_badmin e ON d.parent_id = e.ID
+    LEFT JOIN (
+        SELECT d1.ID, d1.NAME, d1.two_name,
+               CASE WHEN b1.two_name IS NOT NULL THEN b1.two_name ELSE b1.NAME END AS level2Name,
+               d1.parent_id
+        FROM bvr_t_risk_class_dadmin d1
+        LEFT JOIN bvr_t_risk_class_badmin b1 ON d1.parent_id = b1.ID
+    ) f ON b.link_id = f.ID
+    WHERE b.is_open = 1 AND b.delete_flag = 0
+      AND C.delete_flag = 0 AND C.is_open = 1 AND C.is_open_a = 1
+) T
+WHERE orgCode = %s
+"""
+
 
 # ---------------- 建表 ----------------
 
@@ -299,7 +339,9 @@ def sync_type_dictionary(org: str = "hneg") -> dict:
                         "   source = EXCLUDED.source, category = EXCLUDED.category,"
                         "   record_count = EXCLUDED.record_count, remark = EXCLUDED.remark,"
                         "   upd_time = now()"
-                        " WHERE bvr_risk_type_map.confirmed_by IS NULL",
+                        # 兜底同步不得覆盖：人工确认行、AI 项（权威）行
+                        " WHERE bvr_risk_type_map.confirmed_by IS NULL"
+                        "   AND coalesce(bvr_risk_type_map.source, '') <> 'bvr_ai_item'",
                         (key, name, code, dcode, dname, item, 1.00, "bvr_dict", cat, n,
                          f"BVR 权威字典（org={org}，子项 {code}）"))
                 else:
@@ -314,7 +356,8 @@ def sync_type_dictionary(org: str = "hneg") -> dict:
                         "   item_no = excluded.item_no, confidence = excluded.confidence,"
                         "   source = excluded.source, category = excluded.category,"
                         "   record_count = excluded.record_count, remark = excluded.remark"
-                        " WHERE bvr_risk_type_map.confirmed_by IS NULL",
+                        " WHERE bvr_risk_type_map.confirmed_by IS NULL"
+                        "   AND coalesce(bvr_risk_type_map.source, '') <> 'bvr_ai_item'",
                         (key, name, code, dcode, dname, item, 1.00, "bvr_dict", cat, n,
                          f"BVR 权威字典（org={org}，子项 {code}）"))
                 stats["rows"] += 1
@@ -346,6 +389,114 @@ def sync_type_dictionary(org: str = "hneg") -> dict:
         conn.close()
     stats["coverage"] = round(100.0 * stats["named"] / max(stats["rows"], 1), 1)
     return stats
+
+
+def sync_ai_mapping(org: str = "hneg") -> dict:
+    """同步业务方"AI 项"三级分类（权威）：一级/二级/三级名称 + 关联天数/里程 + linkFlag
+
+    写入优先级：人工确认(confirmed_by) > bvr_ai_item(本函数) > bvr_dict(vc_code 兜底)
+    """
+    from app.services import bvr
+    if not bvr.enabled():
+        raise RuntimeError("未配置 BVR_DB_URL，无法同步 AI 项映射")
+    rows = bvr.query(AI_MAPPING_SQL, (org,), limit=200000)
+    conn = db.get_conn()
+    stats = {"rows": len(rows), "written": 0, "named": 0}
+    try:
+        cur = db.dict_cursor(conn)
+        for col, typ in (("level1_name", "TEXT"), ("level2_name", "TEXT"), ("level3_name", "TEXT"),
+                         ("link_flag", "SMALLINT"), ("risk_type_id", "TEXT"),
+                         ("accociation_day", "INTEGER"), ("accociation_mile", "DOUBLE PRECISION")):
+            try:
+                cur.execute(f"ALTER TABLE bvr_risk_type_map ADD COLUMN IF NOT EXISTS {col} {typ}")
+            except Exception:
+                pass
+        ph = _ph()
+        for r in rows:
+            name = (r.get("risktypename") or r.get("riskTypeName") or "").strip()
+            if not name:
+                continue
+            stats["named"] += 1
+            dcode, dname, item, cat = _classify(name)
+            l3 = str(r.get("level3id") or r.get("level3Id") or "")
+            rid = str(r.get("risktypeid") or r.get("riskTypeId") or l3)
+            l1 = (r.get("level1name") or r.get("level1Name") or "") or ""
+            l2 = (r.get("level2name") or r.get("level2Name") or "") or ""
+            link = int(r.get("linkflag") or r.get("linkFlag") or 0)
+            aday = r.get("accociationday") or r.get("accociationDay")
+            amile = r.get("accociationmile") or r.get("accociationMile")
+            # 同时以 level3Id 与 riskTypeId 两个键登记，保证按 children_risk_type 查得到
+            for key in {l3, rid}:
+                if not key:
+                    continue
+                if db.is_pg():
+                    cur.execute(
+                        "INSERT INTO bvr_risk_type_map (risk_type, risk_type_name, children_risk_type,"
+                        " disease_code, disease_name, item_no, confidence, source, category,"
+                        " level1_name, level2_name, level3_name, link_flag, risk_type_id,"
+                        " accociation_day, accociation_mile, remark)"
+                        " VALUES (%s,%s,%s,%s,%s,%s,%s,%s,%s,%s,%s,%s,%s,%s,%s,%s,%s)"
+                        " ON CONFLICT (risk_type) DO UPDATE SET"
+                        "   risk_type_name = EXCLUDED.risk_type_name,"
+                        "   disease_code = EXCLUDED.disease_code, disease_name = EXCLUDED.disease_name,"
+                        "   item_no = EXCLUDED.item_no, confidence = EXCLUDED.confidence,"
+                        "   source = EXCLUDED.source, category = EXCLUDED.category,"
+                        "   level1_name = EXCLUDED.level1_name, level2_name = EXCLUDED.level2_name,"
+                        "   level3_name = EXCLUDED.level3_name, link_flag = EXCLUDED.link_flag,"
+                        "   risk_type_id = EXCLUDED.risk_type_id,"
+                        "   accociation_day = EXCLUDED.accociation_day,"
+                        "   accociation_mile = EXCLUDED.accociation_mile, remark = EXCLUDED.remark,"
+                        "   upd_time = now()"
+                        " WHERE bvr_risk_type_map.confirmed_by IS NULL",
+                        (key, name, l3, dcode, dname, item, 1.00, "bvr_ai_item", cat,
+                         l1, l2, name, link, rid, aday, amile, f"BVR AI 项（org={org}，L3={l3}）"))
+                else:
+                    cur.execute(
+                        "INSERT INTO bvr_risk_type_map (risk_type, risk_type_name, children_risk_type,"
+                        " disease_code, disease_name, item_no, confidence, source, category,"
+                        " level1_name, level2_name, level3_name, link_flag, risk_type_id,"
+                        " accociation_day, accociation_mile, remark)"
+                        " VALUES (?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?)"
+                        " ON CONFLICT (risk_type) DO UPDATE SET"
+                        "   risk_type_name = excluded.risk_type_name,"
+                        "   disease_code = excluded.disease_code, disease_name = excluded.disease_name,"
+                        "   item_no = excluded.item_no, confidence = excluded.confidence,"
+                        "   source = excluded.source, category = excluded.category,"
+                        "   level1_name = excluded.level1_name, level2_name = excluded.level2_name,"
+                        "   level3_name = excluded.level3_name, link_flag = excluded.link_flag,"
+                        "   risk_type_id = excluded.risk_type_id,"
+                        "   accociation_day = excluded.accociation_day,"
+                        "   accociation_mile = excluded.accociation_mile, remark = excluded.remark"
+                        " WHERE bvr_risk_type_map.confirmed_by IS NULL",
+                        (key, name, l3, dcode, dname, item, 1.00, "bvr_ai_item", cat,
+                         l1, l2, name, link, rid, aday, amile, f"BVR AI 项（org={org}，L3={l3}）"))
+                stats["written"] += 1
+        if not db.is_pg():
+            conn.commit()
+    finally:
+        conn.close()
+    return stats
+
+
+def type_map_coverage(tenant_code: str) -> dict:
+    """按来源统计"风险点记录"的映射覆盖率（权威 AI 项 / vc_code 兜底 / 未映射）"""
+    conn = db.get_conn()
+    try:
+        cur = db.dict_cursor(conn)
+        cur.execute(f"""
+            select coalesce(m.source, '未映射') as src, count(*) as n,
+                   count(distinct p.children_risk_type) as types
+            from patrol_risk_point p
+            left join bvr_risk_type_map m on m.risk_type = p.children_risk_type
+            where p.tenant_code = {_ph()}
+            group by 1 order by 2 desc""", (tenant_code,))
+        rows = [dict(r) for r in cur.fetchall()]
+        total = sum(r["n"] for r in rows)
+        named = sum(r["n"] for r in rows if r["src"] != "未映射")
+        return {"total": total, "named": named,
+                "coverage": round(100.0 * named / max(total, 1), 1), "by_source": rows}
+    finally:
+        conn.close()
 
 
 def category_summary(tenant_code: str) -> list[dict]:
