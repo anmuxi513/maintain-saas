@@ -372,6 +372,13 @@ onBeforeUnmount(() => {
               {{ evidenceBasis }}
             </span>
           </div>
+          <!-- 云端模型不可用 → 后端已自动降级到本地模型（透明告知，回答仍可用） -->
+          <div v-if="chat.lastFallback" class="provider-fallback" role="status">
+            <svg width="14" height="14" viewBox="0 0 24 24" fill="none" aria-hidden="true">
+              <path d="M12 9v4m0 4h.01M10.3 3.9 2.4 18a2 2 0 0 0 1.7 3h15.8a2 2 0 0 0 1.7-3L13.7 3.9a2 2 0 0 0-3.4 0Z" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" />
+            </svg>
+            <span>本次已自动改用本地模型：{{ chat.lastNote || '云端模型不可用' }}</span>
+          </div>
           <!-- 检索命中提示（可选展开） -->
           <details v-if="chat.lastHits" class="hits-panel">
             <summary>已检索：通用库 {{ chat.lastHits.general_hits?.length || 0 }} 条 · 规范全文 {{ chat.lastHits.full_hits?.length || 0 }} 条 · 租户库 {{ chat.lastHits.tenant_hits?.length || 0 }} 条 · 检索耗时 {{ chat.lastHits.search_latency_s }}s</summary>
@@ -1134,6 +1141,21 @@ onBeforeUnmount(() => {
   overflow: hidden;
   text-overflow: ellipsis;
 }
+/* 云端不可用 → 自动降级本地模型提示（琥珀色警示条） */
+.provider-fallback {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  margin: 4px 0 8px;
+  padding: 7px 11px;
+  border: 1px solid #FDE68A;
+  background: #FFFBEB;
+  border-radius: 8px;
+  color: #92400E;
+  font-size: 12px;
+  line-height: 1.5;
+}
+.provider-fallback svg { flex: 0 0 auto; color: #B45309; }
 
 /* ---- 检索命中面板 ---- */
 .hits-panel {

@@ -1,6 +1,7 @@
 # -*- coding: utf-8 -*-
 """提问编排：双库检索 → 组装提示词 → Ollama 生成 → 结构化输出"""
 import json
+import logging
 import re
 import time
 import urllib.request
@@ -12,6 +13,8 @@ from . import evidence
 from . import fast_quality
 from . import price_store
 from . import retrieval
+
+log = logging.getLogger("app.ask")
 
 
 def load_system_prompt():
@@ -245,10 +248,34 @@ def _fmt_unit(u: str) -> str:
     return u
 
 
+def _llm_meta(res: dict, provider: str) -> dict:
+    """返回体里的"实际用了哪个模型"元信息（供前端提示已自动切回本地）"""
+    used = res.get("provider", provider)
+    fb = bool(res.get("fallback"))
+    note = ""
+    if fb:
+        note = f"DeepSeek 不可用，已自动改用本地模型（{res.get('fallback_reason', '')}）"
+    return {"provider": used, "fallback": fb, "provider_note": note}
+
+
+def deepseek_ready() -> bool:
+    """DeepSeek 是否已配置（只看 Key；调用失败由 _stream_llm/call_llm 回退兜底）"""
+    return bool((config.CODER_API_KEY or "").strip())
+
+
+FALLBACK_NO_KEY = "未配置 DeepSeek Key（CODER_API_KEY）"
+FALLBACK_INTERRUPT = "\n\n> 提示：云端模型连接中断，以上为已生成内容；如需完整回答请重试或改用本地模型。"
+
+
+def _fallback_reason(exc: BaseException) -> str:
+    """把异常压成一行可读原因（用于回退提示，不暴露堆栈）"""
+    return f"{type(exc).__name__}: {exc}".replace("\n", " ")[:200]
+
+
 def _chat_deepseek(prompt: str, max_tokens: int | None = None) -> dict:
     """DeepSeek 直出（OpenAI 兼容，thinking 关闭，同编码专家已验证链路）"""
     if not config.CODER_API_KEY:
-        raise RuntimeError("未配置 DeepSeek Key（CODER_API_KEY）")
+        raise RuntimeError(FALLBACK_NO_KEY)
     payload = {
         "model": config.CODER_MODEL,
         "messages": [{"role": "system", "content": prompt}],
@@ -273,51 +300,50 @@ def _chat_deepseek(prompt: str, max_tokens: int | None = None) -> dict:
             "latency_s": round(elapsed, 2), "model": data.get("model", config.CODER_MODEL)}
 
 
-def _stream_llm(prompt: str, num_predict: int | None = None, provider: str = "local", stats: dict | None = None):
-    """统一 LLM 流式：yield 文本 token。
-    provider=local → Ollama /api/chat 流；provider=deepseek → DeepSeek SSE（delta.content）
-    stats(dict) 会填充 eval_count/latency_s/model。
-    """
-    st = stats if stats is not None else {}
-    if provider == "deepseek":
-        if not config.CODER_API_KEY:
-            raise RuntimeError("未配置 DeepSeek Key（CODER_API_KEY）")
-        payload = {
-            "model": config.CODER_MODEL,
-            "messages": [{"role": "system", "content": prompt}],
-            "temperature": 0.3,
-            "stream": True,
-            "thinking": {"type": "disabled"},
-        }
-        if num_predict:
-            payload["max_tokens"] = num_predict
-        req = urllib.request.Request(
-            config.CODER_API_BASE.rstrip("/") + "/chat/completions",
-            data=json.dumps(payload).encode("utf-8"),
-            headers={"Content-Type": "application/json",
-                     "Authorization": f"Bearer {config.CODER_API_KEY}"},
-        )
-        gen_start = time.time()
-        with urllib.request.urlopen(req, timeout=600) as resp:
-            for raw in resp:
-                line = raw.decode("utf-8", "ignore").strip()
-                if not line.startswith("data:"):
-                    continue
-                data = line[5:].strip()
-                if data == "[DONE]":
-                    break
-                try:
-                    obj = json.loads(data)
-                except Exception:
-                    continue
-                delta = ((obj.get("choices") or [{}])[0].get("delta") or {}).get("content", "")
-                if delta:
-                    yield delta
-        st["latency_s"] = round(time.time() - gen_start, 2)
-        st["model"] = config.CODER_MODEL
-        st["eval_count"] = 0
-        return
-    # ---- 本地 Ollama 流 ----
+def _stream_deepseek(prompt: str, num_predict: int | None = None, st: dict | None = None):
+    """DeepSeek SSE 流（失败直接抛，由 _stream_llm 决定回退本地）"""
+    _st = st if st is not None else {}
+    if not config.CODER_API_KEY:
+        raise RuntimeError(FALLBACK_NO_KEY)
+    payload = {
+        "model": config.CODER_MODEL,
+        "messages": [{"role": "system", "content": prompt}],
+        "temperature": 0.3,
+        "stream": True,
+        "thinking": {"type": "disabled"},
+    }
+    if num_predict:
+        payload["max_tokens"] = num_predict
+    req = urllib.request.Request(
+        config.CODER_API_BASE.rstrip("/") + "/chat/completions",
+        data=json.dumps(payload).encode("utf-8"),
+        headers={"Content-Type": "application/json",
+                 "Authorization": f"Bearer {config.CODER_API_KEY}"},
+    )
+    gen_start = time.time()
+    with urllib.request.urlopen(req, timeout=600) as resp:
+        for raw in resp:
+            line = raw.decode("utf-8", "ignore").strip()
+            if not line.startswith("data:"):
+                continue
+            data = line[5:].strip()
+            if data == "[DONE]":
+                break
+            try:
+                obj = json.loads(data)
+            except Exception:
+                continue
+            delta = ((obj.get("choices") or [{}])[0].get("delta") or {}).get("content", "")
+            if delta:
+                yield delta
+    _st["latency_s"] = round(time.time() - gen_start, 2)
+    _st["model"] = config.CODER_MODEL
+    _st["eval_count"] = 0
+
+
+def _stream_local(prompt: str, num_predict: int | None = None, st: dict | None = None):
+    """本地 Ollama /api/chat 流"""
+    _st = st if st is not None else {}
     payload = {
         "model": config.LLM_MODEL,
         "messages": [{"role": "system", "content": prompt}],
@@ -349,14 +375,61 @@ def _stream_llm(prompt: str, num_predict: int | None = None, provider: str = "lo
             delta = obj.get("message", {}).get("content", "")
             if delta:
                 yield delta
-    st["latency_s"] = round(time.time() - gen_start, 2)
-    st["eval_count"] = (final_obj or {}).get("eval_count", 0)
-    st["model"] = config.LLM_MODEL
+    _st["latency_s"] = round(time.time() - gen_start, 2)
+    _st["eval_count"] = (final_obj or {}).get("eval_count", 0)
+    _st["model"] = config.LLM_MODEL
 
 
-def call_llm(prompt: str, max_tokens: int | None = None, provider: str = "local") -> dict:
-    if provider == "deepseek":
-        return _chat_deepseek(prompt, max_tokens)
+def _stream_llm(prompt: str, num_predict: int | None = None, provider: str = "local", stats: dict | None = None):
+    """统一 LLM 流式：yield 文本 token，并把实际使用的 provider 写回 stats。
+    provider=local → Ollama /api/chat 流；provider=deepseek → DeepSeek SSE。
+    **优雅降级**：DeepSeek 未配置 Key / 连接失败 / 报错时自动改用本地模型（transparent），
+    只有在该备选也不可用时才抛错；已出字的连接中断不做重放（避免重复答案）。
+    stats 填充：eval_count/latency_s/model/provider/fallback/fallback_reason。
+    """
+    st = stats if stats is not None else {}
+    if provider != "deepseek":
+        st["provider"] = "local"
+        st["fallback"] = False
+        yield from _stream_local(prompt, num_predict, st)
+        return
+
+    if not deepseek_ready():
+        st["provider"] = "local"
+        st["fallback"] = True
+        st["fallback_reason"] = FALLBACK_NO_KEY
+        log.warning("[LLM] DeepSeek 不可用（%s），自动回退本地模型 %s", FALLBACK_NO_KEY, config.LLM_MODEL)
+        yield from _stream_local(prompt, num_predict, st)
+        return
+
+    started = False
+    try:
+        for delta in _stream_deepseek(prompt, num_predict, st):
+            started = True
+            yield delta
+        st["provider"] = "deepseek"
+        st["fallback"] = False
+        return
+    except Exception as exc:  # noqa: BLE001 —— 任何云端异常都不让接口失败
+        reason = _fallback_reason(exc)
+        if started:
+            # 已经吐字：不重放，追加提示后正常结束（保持 SSE 结构完整）
+            st["provider"] = "deepseek"
+            st["fallback"] = False
+            st["interrupted"] = True
+            st["fallback_reason"] = reason
+            log.warning("[LLM] DeepSeek 连接中断（%s），保留已生成内容", reason)
+            yield FALLBACK_INTERRUPT
+            return
+        log.warning("[LLM] DeepSeek 调用失败（%s），自动回退本地模型 %s", reason, config.LLM_MODEL)
+    st["provider"] = "local"
+    st["fallback"] = True
+    st["fallback_reason"] = f"DeepSeek 调用失败（{reason}）"
+    yield from _stream_local(prompt, num_predict, st)
+
+
+def _chat_local(prompt: str, max_tokens: int | None = None) -> dict:
+    """本地 Ollama 非流式直出"""
     payload = {
         "model": config.LLM_MODEL,
         "messages": [{"role": "system", "content": prompt}],
@@ -386,6 +459,34 @@ def call_llm(prompt: str, max_tokens: int | None = None, provider: str = "local"
         "latency_s": round(elapsed, 2),
         "model": config.LLM_MODEL,
     }
+
+
+def call_llm(prompt: str, max_tokens: int | None = None, provider: str = "local") -> dict:
+    """非流式 LLM 直出，返回值额外带 provider/fallback/fallback_reason。
+    **优雅降级**：provider=deepseek 但未配置 Key 或调用失败 → 自动改用本地模型，
+    接口仍然正常返回（不再抛 400/500）；只有本地模型也不可用时异常才会上抛。
+    """
+    if provider == "deepseek":
+        if not deepseek_ready():
+            log.warning("[LLM] DeepSeek 不可用（%s），自动回退本地模型 %s", FALLBACK_NO_KEY, config.LLM_MODEL)
+            res = _chat_local(prompt, max_tokens)
+            res.update({"provider": "local", "fallback": True,
+                        "fallback_reason": FALLBACK_NO_KEY})
+            return res
+        try:
+            res = _chat_deepseek(prompt, max_tokens)
+            res.update({"provider": "deepseek", "fallback": False})
+            return res
+        except Exception as exc:  # noqa: BLE001
+            reason = _fallback_reason(exc)
+            log.warning("[LLM] DeepSeek 调用失败（%s），自动回退本地模型 %s", reason, config.LLM_MODEL)
+            res = _chat_local(prompt, max_tokens)
+            res.update({"provider": "local", "fallback": True,
+                        "fallback_reason": f"DeepSeek 调用失败（{reason}）"})
+            return res
+    res = _chat_local(prompt, max_tokens)
+    res.update({"provider": "local", "fallback": False})
+    return res
 
 
 def _fast_decision(query: str, general: list, tenant_hits: list, full_hits: list) -> dict:
@@ -472,9 +573,9 @@ def ask(query: str, tenant_id: int | str, mode: str = "full", provider: str = "l
             prompt = build_prompt(query, general, tenant_hits, full_hits, price_context)
             llm_result = call_llm(prompt, provider=provider)
             answer = _assemble_answer(llm_result["content"], price_amount["amount_text"], note=note)
-            return {**base, "answer": answer,
+            return {**base, **_llm_meta(llm_result, provider), "answer": answer,
                     "llm_latency_s": llm_result["latency_s"], "eval_tokens": llm_result["eval_count"],
-                    "model": config.LLM_MODEL,
+                    "model": llm_result.get("model", config.LLM_MODEL),
                     "level": "full", "upgraded": True}
         # strong + 程序化可用：L0/L1 秒回（方案与金额同源）
         if dec["prog_ok"]:
@@ -490,15 +591,15 @@ def ask(query: str, tenant_id: int | str, mode: str = "full", provider: str = "l
         ok, disposal = fast_quality.validate_llm_short(llm_result["content"])
         if ok:
             answer = _assemble_fast(disposal, price_amount["amount_text"])
-            return {**base, "answer": answer,
+            return {**base, **_llm_meta(llm_result, provider), "answer": answer,
                     "llm_latency_s": llm_result["latency_s"], "eval_tokens": llm_result["eval_count"],
-                    "model": config.LLM_MODEL,
+                    "model": llm_result.get("model", config.LLM_MODEL),
                     "level": "fast_l2", "upgraded": True}
         # 短答不合规 → L3 全量兜底
         prompt = build_prompt(query, general, tenant_hits, full_hits, price_context)
         llm_result = call_llm(prompt, provider=provider)
         answer = _assemble_answer(llm_result["content"], price_amount["amount_text"])
-        return {**base, "answer": answer,
+        return {**base, **_llm_meta(llm_result, provider), "answer": answer,
                 "llm_latency_s": llm_result["latency_s"], "eval_tokens": llm_result["eval_count"],
                 "model": llm_result.get("model", config.LLM_MODEL),
                 "level": "full", "upgraded": True}
@@ -526,7 +627,7 @@ def ask(query: str, tenant_id: int | str, mode: str = "full", provider: str = "l
         "model": llm_result.get("model", config.LLM_MODEL),
         "mode": "full",
         "level": "full", "upgraded": False,
-        "provider": provider,
+        **_llm_meta(llm_result, provider),
     }
 
 
@@ -590,8 +691,10 @@ def resolve_tenant_code(tenant_id: int | str) -> str:
 
 def _done_stream(answer: str, price_amount: str, price_standard: str, eval_tokens: int,
                  llm_latency: float, model: str, level: str, upgraded: bool,
-                 evidence=None, price_source: str = "") -> dict:
-    """统一 done 事件（mode 派生自 level，兼容旧前端字段）"""
+                 evidence=None, price_source: str = "",
+                 provider: str = "local", fallback: bool = False, provider_note: str = "") -> dict:
+    """统一 done 事件（mode 派生自 level，兼容旧前端字段）
+    provider/fallback/provider_note：实际使用的模型与自动降级说明（DeepSeek 不可用时为 local）"""
     return {
         "event": "done",
         "data": {
@@ -606,8 +709,27 @@ def _done_stream(answer: str, price_amount: str, price_standard: str, eval_token
             "level": level,
             "upgraded": upgraded,
             "evidence": evidence,
+            "provider": provider,
+            "fallback": fallback,
+            "provider_note": provider_note,
         },
     }
+
+
+def _st_meta(st: dict, level: str, model: str) -> dict:
+    """把流式 stats 里的 provider/回退状态翻译成 done 事件字段"""
+    used = st.get("provider", "local")
+    fb = bool(st.get("fallback"))
+    if st.get("interrupted"):
+        note = f"云端模型连接中断，已保留部分内容（{st.get('fallback_reason', '')}）"
+    elif fb:
+        note = f"DeepSeek 不可用，已自动改用本地模型（{st.get('fallback_reason', '')}）"
+    else:
+        note = ""
+    if level in ("fast_l0", "fast_l1", "refuse"):
+        # 程序化/规则结果不经过 LLM，provider 只作说明用
+        used, fb = (model, False)
+    return {"provider": used, "fallback": fb, "provider_note": note}
 
 
 def _full_stream(query: str, general: list, tenant_hits: list, full_hits: list,
@@ -627,7 +749,8 @@ def _full_stream(query: str, general: list, tenant_hits: list, full_hits: list,
     yield _done_stream(full_answer, price_amount["amount_text"], price_context,
                        st.get("eval_count", 0), llm_latency,
                        model, "full", upgraded, evidence=evidence,
-                       price_source=price_amount.get("source", ""))
+                       price_source=price_amount.get("source", ""),
+                       **_st_meta(st, "full", model))
 
 
 def _fast_stream(query: str, general: list, tenant_hits: list, full_hits: list,
@@ -645,7 +768,8 @@ def _fast_stream(query: str, general: list, tenant_hits: list, full_hits: list,
         answer = _assemble_refuse(query)
         yield {"event": "token", "data": answer}
         yield _done_stream(answer, amount_text, price_context, 0, 0.0, "system", "refuse", True,
-                           evidence=ev, price_source=price_amount.get("source", ""))
+                           evidence=ev, price_source=price_amount.get("source", ""),
+                           **_st_meta({}, "refuse", "system"))
         return
 
     # weak / high：依据不足不硬答 / 复杂问题直接详细 → L3 全量
@@ -659,10 +783,12 @@ def _fast_stream(query: str, general: list, tenant_hits: list, full_hits: list,
     if dec["prog_ok"]:
         level = "fast_l0" if dec["via"] == "tenant" else "fast_l1"
         answer = _assemble_fast(dec["disposal"], amount_text)
+        lvl_model = "programmatic" if level == "fast_l0" else config.LLM_MODEL
         yield {"event": "token", "data": answer}
         yield _done_stream(answer, amount_text, price_context, 0, 0.0,
-                           "programmatic" if level == "fast_l0" else config.LLM_MODEL,
-                           level, False, evidence=ev, price_source=price_amount.get("source", ""))
+                           lvl_model, level, False, evidence=ev,
+                           price_source=price_amount.get("source", ""),
+                           **_st_meta({}, level, lvl_model))
         return
 
     # ---- L2：LLM 限幅短答（处置一句+要点；provider 生效）----
@@ -680,7 +806,8 @@ def _fast_stream(query: str, general: list, tenant_hits: list, full_hits: list,
         yield {"event": "token", "data": answer}
         yield _done_stream(answer, amount_text, price_context, 0, llm_latency,
                            model, "fast_l2", True, evidence=ev,
-                           price_source=price_amount.get("source", ""))
+                           price_source=price_amount.get("source", ""),
+                           **_st_meta(st, "fast_l2", model))
         return
 
     # ---- L3：短答不合规 → 自动转全量详细 ----
@@ -708,6 +835,9 @@ def ask_stream(query: str, tenant_id: int | str, mode: str = "full", provider: s
     # ② 细目清单标准价上下文（租户清单优先，未命中回退公共清单）
     price_context = _resolve_price_context(query, tenant_code)
     price_amount = _resolve_price_amount(query, tenant_hits, tenant_code)
+    # 实际生效的 provider：请求 deepseek 但没配 Key → 直接按本地模型走（不再报错断流）
+    eff = "deepseek" if (provider == "deepseek" and deepseek_ready()) else "local"
+    fb_note = "" if eff == provider else f"DeepSeek 不可用，已自动改用本地模型（{FALLBACK_NO_KEY}）"
     yield {
         "event": "search",
         "data": {
@@ -717,16 +847,19 @@ def ask_stream(query: str, tenant_id: int | str, mode: str = "full", provider: s
             "price_standard": price_context,
             "price_source": price_amount.get("source", ""),
             "search_latency_s": search_latency,
-            "model": config.CODER_MODEL if provider == "deepseek" else config.LLM_MODEL,
+            "model": config.CODER_MODEL if eff == "deepseek" else config.LLM_MODEL,
             "mode": mode,
-            "provider": provider,
+            "provider": eff,
+            "requested_provider": provider,
+            "fallback": eff != provider,
+            "provider_note": fb_note,
         },
     }
 
 
     # ---- 速答模式：L0→L3 自动梯级（L0/L1 确定性结果 5 分钟缓存，秒回）----
     if mode == "fast":
-        cache_key = (tenant_collection, query, provider)
+        cache_key = (tenant_collection, query, eff)
         hit = _FAST_CACHE.get(cache_key)
         if hit and hit["expire"] > time.time():
             for ev in hit["events"]:

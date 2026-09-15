@@ -12,28 +12,52 @@ CMD       bash /opt/start.sh          # 容器内脚本：PG → Qdrant → 后�
 外部依赖   宿主 Windows 上的 Ollama（11434）——生产问答强依赖
 ```
 
-## 二、★ 环境变量单一来源（规范核心）
+## 二、★ 环境变量单一来源 + 密钥外部注入（规范核心）
 
-**所有变量只写在容器内 `/opt/maintain/env.prod`**（`chmod 600`），由 `/opt/start.sh` 通过
+**普通变量只写在容器内 `/opt/maintain/env.prod`**，由 `/opt/start.sh` 通过
 `set -a; . /opt/maintain/env.prod; set +a` 加载。**启动脚本里不再内联任何变量**。
+
+**敏感变量（`CODER_API_KEY`）不在 env.prod 里**，改由 `/opt/maintain/secret.env`（`chmod 600`）或
+容器环境变量（`docker run -e`）注入；env.prod 只写 `CODER_API_KEY=${CODER_API_KEY:-}` 做占位沿用。
+加载顺序：**secret.env 先、env.prod 后**。
 
 | 文件（容器内） | 作用 |
 |---|---|
-| `/opt/maintain/env.prod` | ✅ 唯一变量来源（OLLAMA_HOST / LLM_MODEL / QDRANT_URL / DB_URL / CODER_*） |
-| `/opt/start.sh` | 启动编排 + **前置自检**（变量齐全性 + 宿主 Ollama 可达性），缺项打印 `[ENV][ERROR]` |
-| `/opt/restart-backend.sh` | 后端幂等重启（改 env.prod 后用它生效，**不必重启容器**） |
+| `/opt/maintain/env.prod` | ✅ 唯一普通变量来源（OLLAMA_HOST / LLM_MODEL / QDRANT_URL / DB_URL / CODER_ENABLED+API_BASE+MODEL），**不含明文密钥** |
+| `/opt/maintain/secret.env` | 🔑 密钥文件（`chmod 600`）：`CODER_API_KEY=sk-...`；**不进仓库** |
+| `/opt/start.sh` | 启动编排 + **前置自检**（必需变量齐全性 + 宿主 Ollama 可达性 + 密钥注入情况），缺项打印 `[ENV][ERROR]`/`[ENV][WARN]` |
+| `/opt/restart-backend.sh [--force]` | 后端幂等重启（改 env.prod/secret.env 后用它生效，**不必重启容器**；`--force` 强制重载） |
 
-仓库内的副本（`deploy/prod/`）：`env.prod`（含真实值，**注意保密**）、`start.sh`、`restart-backend.sh`、
-`verify_prod.py`。**容器重建后**执行：
+仓库内的副本（`deploy/prod/`）：`env.prod`（占位写法，**无密钥**）、`secret.env.example`（密钥模板）、
+`start.sh`、`restart-backend.sh`、`verify_prod.py`、**`apply.ps1`（一键回灌）**。
+本机密文（不进仓库）：`local\secrets\prod_secret.env`。
+
+### 一条命令回灌（容器重建后 / 改配置后都走它）
+
+```powershell
+powershell -ExecutionPolicy Bypass -File deploy\prod\apply.ps1
+```
+
+它依次做：`前置检查 → 解析密钥(-Key/-KeyFile/$env:CODER_API_KEY/local\secrets\prod_secret.env)
+→ 备份容器内现有配置到 local\backup\prod_cfg_<时间戳> → 暂存(LF,UTF-8无BOM)
+→ docker cp 到 /opt 与 /opt/maintain → chmod(755/600) → restart-backend.sh --force
+→ 校验 injected=yes → 跑 verify_prod.py`。
+
+常用变体：`-ConfigOnly`（只回灌不重启）、`-SkipVerify`、`-Key 'sk-...'`、`-NoBackup`。
+
+<details>
+<summary>手动版（脚本不可用时）</summary>
 
 ```powershell
 docker cp deploy\prod\env.prod            maintain-ubuntu:/opt/maintain/env.prod
 docker cp deploy\prod\start.sh            maintain-ubuntu:/opt/start.sh
 docker cp deploy\prod\restart-backend.sh  maintain-ubuntu:/opt/restart-backend.sh
 docker exec maintain-ubuntu bash -c "sed -i 's/\r$//' /opt/start.sh /opt/restart-backend.sh /opt/maintain/env.prod; chmod +x /opt/start.sh /opt/restart-backend.sh; chmod 600 /opt/maintain/env.prod"
-docker restart maintain-ubuntu
+docker exec maintain-ubuntu bash -c "printf 'CODER_API_KEY=%s\n' 'sk-真实Key' > /opt/maintain/secret.env; chmod 600 /opt/maintain/secret.env"
+docker exec maintain-ubuntu bash /opt/restart-backend.sh --force
 python deploy\prod\verify_prod.py          # 体检
 ```
+</details>
 
 > ⚠️ `docker inspect .Config.Env` 只显示 PATH —— **不要据此判断变量丢失**；
 > 要看后端进程：`docker exec maintain-ubuntu sh -c "pid=$(pgrep -f '[u]vicorn app.main'|head -1); tr '\0' '\n' < /proc/$pid/environ | grep -E '^(OLLAMA|LLM|CODER|DB|QDRANT)'"`
@@ -46,20 +70,36 @@ python deploy\prod\verify_prod.py          # 体检
 `ask_pipeline._stream_llm()` 抛 `RuntimeError: 未配置 DeepSeek Key` → SSE 断流 →
 nginx 记 `upstream prematurely closed connection` → 浏览器只显示"网络错误"。
 
-**加固**（四层）：
+**加固**（五层，目标是"生产接口不会再用不了"）：
 1. 变量抽到 `env.prod`（单一来源），start.sh 只负责加载与校验 → 重建容器不会再漏项；
 2. `start.sh` 增加前置自检：变量缺失 / 宿主 Ollama 不可达时**在启动日志里明确报错**；
-3. 后端 `_ensure_provider_ready()`：DeepSeek 无 Key 时在**建立 SSE 之前**返回 400 明确文案（不再表现为网络错误）；
-4. 每 15 分钟健康巡检任务 `MaintainProdHealth`：Ollama 掉线自动拉起、后端不可用自动重启，并写 `local\backup\prod_health.log`。
+3. **优雅降级（不再报错）**：请求 DeepSeek 但**无 Key 或云端调用失败/超时**时，后端**自动改用本地模型**
+   继续作答，响应带 `provider`（实际用的模型）、`fallback`、`provider_note`（降级原因），
+   前端在回答上方显示"本次已自动改用本地模型"；只有**本地模型也挂了**才返回 503 / 一条可读的 SSE 兜底消息；
+4. 密钥外部注入（`secret.env`，600）+ 体检新增两项断言（密钥文件权限、env.prod 无明文密钥）；
+5. 每 15 分钟健康巡检任务 `MaintainProdHealth`：Ollama 掉线自动拉起、后端不可用自动重启，并写 `local\backup\prod_health.log`。
+
+### 降级行为速查
+
+| 场景 | 行为 |
+|---|---|
+| 请求 local | 本地模型作答（原行为） |
+| 请求 deepseek + Key 正常 | DeepSeek 作答，`provider=deepseek, fallback=false` |
+| 请求 deepseek + **无 Key** | **自动本地作答**，`provider=local, fallback=true, provider_note="未配置 DeepSeek Key..."` |
+| 请求 deepseek + **Key 失效/超时** | **自动本地作答**，`provider_note="DeepSeek 调用失败（原因）"` |
+| deepseek 流式中途断连 | 保留已生成内容并追加提示（不重放，避免重复答案） |
+| 本地 Ollama 也挂了 | 非流式返回 503 明确文案；SSE 返回可读错误事件（不再 network error） |
 
 ## 四、日常运维命令
 
 | 目的 | 命令 |
 |---|---|
-| **一键体检** | `python deploy\prod\verify_prod.py`（18 项：容器/端口/变量/Ollama/nginx/两种模型真实提问） |
+| **一键回灌（含密钥注入）** | `powershell -ExecutionPolicy Bypass -File deploy\prod\apply.ps1` |
+| **一键体检** | `python deploy\prod\verify_prod.py`（20 项：容器/端口/变量/密钥治理/Ollama/nginx/两种模型真实提问） |
 | 快速体检 | `python deploy\prod\verify_prod.py --quick`（跳过 LLM 调用） |
-| 改变量后生效 | `docker exec maintain-ubuntu bash /opt/restart-backend.sh` |
+| 改变量后生效 | `docker exec maintain-ubuntu bash /opt/restart-backend.sh --force` |
 | 看启动自检 | `docker logs maintain-ubuntu --tail 30`（含 `[ENV]` / `[OLLAMA]` 行） |
+| 看密钥是否注入进程 | `docker exec maintain-ubuntu bash /opt/restart-backend.sh --force`（输出含 `injected=yes/no`） |
 | 看后端日志 | `docker exec maintain-ubuntu tail -50 /tmp/backend.log` |
 | 看 nginx 错误 | `docker exec maintain-ubuntu tail -30 /var/log/nginx/error.log` |
 | 巡检日志 | `local\backup\prod_health.log` |
@@ -70,12 +110,16 @@ nginx 记 `upstream prematurely closed connection` → 浏览器只显示"网络
 
 | 症状 | 先看 | 典型原因 |
 |---|---|---|
-| 前端"网络错误" | `/tmp/backend.log` + nginx `error.log` | 后端抛异常导致 SSE 断流（如 Key 缺失、Ollama 不可达） |
+| 前端"网络错误" | `/tmp/backend.log` + nginx `error.log` | 后端抛异常导致 SSE 断流（如 Ollama 不可达）；**Key 缺失已不再导致此现象（自动降级）** |
+| 回答顶部提示"已自动改用本地模型" | `secret.env` 是否存在/权限，`injected=yes/no` | 密钥未注入或已失效（接口仍可用，质量降级） |
 | 问答很慢/超时 | 宿主 `netstat -ano \| findstr :11434` | 宿主 Ollama 未运行或模型在冷加载 |
 | 接口 404（新功能缺失） | `docker exec maintain-ubuntu ls -l /opt/maintain/maintain-saas/app/services/` | 生产还是旧代码，需部署 |
 | 变量疑似丢失 | 后端进程 `/proc/<pid>/environ` | 别用 `docker inspect .Config.Env` 判断 |
 
 ## 六、待办建议
 
-1. **密钥治理**：`env.prod` 里目前是明文 Key，建议改由部署时注入（脚本里写 `${CODER_API_KEY}`），并限制文件权限（已是 600）。
+1. ~~密钥治理~~ ✅ **已完成**（2026-09-15）：`CODER_API_KEY` 移出 `env.prod`，改由 `secret.env`（600）/ 容器环境变量注入，`apply.ps1` 一键回灌；仓库内只留 `secret.env.example` 模板。
+   - ⚠️ 历史提交 `c9eb9cd` 里曾包含过明文 Key（仅本地仓库，未 push）。若本仓库要外发/上远端，请**先吊销并更换该 Key**，或改写该提交历史。
+   - 建议后续择机做一次**密钥轮换**（DeepSeek 控制台新建 Key → 更新 `local\secrets\prod_secret.env` → `apply.ps1`）。
 2. **代码部署流程**：生产目前仍是旧代码（`/api/v1/price-lists`、`/api/v1/patrol/*` 未上线）；需要时走 `maintain-saas-deploy` 技能流程，并在部署后跑 `verify_prod.py`。
+3. **降级可视化**：前端"已自动改用本地模型"提示已接入（`ChatView.vue` + `stores/chat.js`），部署新代码后可见。

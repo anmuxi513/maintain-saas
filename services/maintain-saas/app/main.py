@@ -55,17 +55,28 @@ except Exception as _e:  # pragma: no cover
 _import_tasks: dict = {}
 
 
-def _ensure_provider_ready(provider: str):
-    """DeepSeek 模式前置校验：Key 未配置时**明确报错**，避免 SSE 断流让前端只看到"网络错误"。
+def _sse(ev: dict) -> str:
+    return f"event: {ev['event']}\ndata: {json.dumps(ev['data'], ensure_ascii=False)}\n\n"
 
-    2026-09-15 生产事故复盘：prod 容器 /opt/start.sh 漏注入 CODER_API_KEY →
-    后端 ask_pipeline._stream_llm 抛 RuntimeError → SSE 生成器中断 →
-    nginx 记 `upstream prematurely closed connection` → 浏览器显示 network error。
-    """
-    if provider == "deepseek" and not config.CODER_API_KEY:
-        raise HTTPException(
-            status_code=400,
-            detail="DeepSeek 模式未配置密钥（CODER_API_KEY），请改用「本地模型」，或在部署环境补上密钥")
+
+LLM_DOWN_MSG = ("当前模型服务暂不可用（本地模型与云端模型均未就绪），已录入资料检索正常。"
+                "请稍后重试，或联系管理员检查模型服务。")
+
+
+def _stream_error_events(exc: Exception) -> list[dict]:
+    """LLM 链路整体不可用时的兜底 SSE：给出可读提示而不是让前端看到 network error"""
+    import logging
+    logging.getLogger("app.ask").warning("ask/stream LLM 不可用：%s", exc)
+    return [
+        {"event": "token", "data": LLM_DOWN_MSG},
+        {"event": "done", "data": {
+            "answer": LLM_DOWN_MSG, "price_amount": "", "price_standard": "", "price_source": "",
+            "eval_tokens": 0, "llm_latency_s": 0.0, "model": "unavailable",
+            "mode": "full", "level": "refuse", "upgraded": True, "evidence": None,
+            "provider": "local", "fallback": True,
+            "provider_note": f"模型服务不可用：{type(exc).__name__}: {exc}".replace("\n", " ")[:200],
+        }},
+    ]
 
 
 class AskRequest(BaseModel):
@@ -93,7 +104,9 @@ class AskResponse(BaseModel):
     level: str = "full"  # fast_l0 / fast_l1 / fast_l2 / full / refuse（fast 自动升级后的实际档位）
     upgraded: bool = False  # fast 模式是否发生过自动升级
     evidence: dict = {}  # 证据强度 {score, band, basis, same_n, case}
-    provider: str = "local"  # local / deepseek
+    provider: str = "local"  # local / deepseek（**实际**使用的模型）
+    fallback: bool = False   # 是否发生了"请求 deepseek 但自动降级到本地"
+    provider_note: str = ""  # 降级说明（前端可直接提示用户）
 
 
 class RegisterRequest(BaseModel):
@@ -112,20 +125,27 @@ def health():
 
 @app.post("/api/v1/ask", response_model=AskResponse)
 def ask(req: AskRequest):
-    _ensure_provider_ready(req.llm_provider)
-    return ask_pipeline.ask(req.query, req.tenant_id, mode=req.mode, provider=req.llm_provider)
+    """提问（非流式）。provider 降级策略在 ask_pipeline 内统一实现：
+    请求 deepseek 但 Key 缺失/调用失败 → 自动改用本地模型，响应带 provider/fallback/provider_note。"""
+    try:
+        return ask_pipeline.ask(req.query, req.tenant_id, mode=req.mode, provider=req.llm_provider)
+    except Exception as exc:  # noqa: BLE001 —— 绝不把裸 500 抛给前端
+        raise HTTPException(status_code=503, detail=LLM_DOWN_MSG) from exc
 
 
 @app.post("/api/v1/ask/stream")
 def ask_stream(req: AskRequest):
-    """SSE 流式提问：先发 search 事件，再逐段发 token 事件，最后发 done 事件"""
-    _ensure_provider_ready(req.llm_provider)   # 在建立 SSE 之前校验，避免"流断在半路"
+    """SSE 流式提问：先发 search 事件，再逐段发 token 事件，最后发 done 事件。
+    生成器内部异常（例如本地 Ollama 也挂了）会转成**可读的 SSE 事件**再收尾，避免断流。"""
 
     def event_stream():
-        for ev in ask_pipeline.ask_stream(req.query, req.tenant_id, mode=req.mode,
-                                          provider=req.llm_provider):
-            data = json.dumps(ev["data"], ensure_ascii=False)
-            yield f"event: {ev['event']}\ndata: {data}\n\n"
+        try:
+            for ev in ask_pipeline.ask_stream(req.query, req.tenant_id, mode=req.mode,
+                                              provider=req.llm_provider):
+                yield _sse(ev)
+        except Exception as exc:  # noqa: BLE001
+            for ev in _stream_error_events(exc):
+                yield _sse(ev)
     return StreamingResponse(event_stream(), media_type="text/event-stream")
 
 

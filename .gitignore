@@ -49,3 +49,9 @@ Thumbs.db
 .idea/
 .vscode/
 *.log
+
+# ---------- 密钥（严禁入库；部署时外部注入，见 deploy/prod/secret.env.example） ----------
+secret.env
+**/secret.env
+*_secret.env
+deploy/prod/env.prod.local

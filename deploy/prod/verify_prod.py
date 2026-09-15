@@ -21,6 +21,14 @@ import sys
 import time
 import urllib.request
 
+# Windows 控制台默认 GBK：回答里含 ㎡/m² 等字符时 print 会抛 UnicodeEncodeError，
+# 导致"体检项被误判为 FAIL"。强制 UTF-8 + 容错替换。
+try:
+    sys.stdout.reconfigure(encoding="utf-8", errors="replace")
+    sys.stderr.reconfigure(encoding="utf-8", errors="replace")
+except Exception:
+    pass
+
 HOST = "127.0.0.1"
 LAN = "192.168.203.192"
 RESULT = []
@@ -106,6 +114,15 @@ def main():
         v = envs.get(k, "")
         shown = (v[:8] + "...") if (k == "CODER_API_KEY" and v) else (v or "(空)")
         check(bool(v), f"环境变量 {k} = {shown}", out[:200])
+
+    # ---- 密钥治理（2026-09-15）：密钥独立成文件 + 权限 600 + env.prod 不含明文 ----
+    rc, out = sh(["docker", "exec", "maintain-ubuntu", "sh", "-c",
+                  "ls -l /opt/maintain/secret.env /opt/maintain/env.prod 2>&1"], timeout=60)
+    check("secret.env" in out and "-rw-------" in out,
+          "密钥文件 /opt/maintain/secret.env 存在且权限 600", out)
+    rc, out2 = sh(["docker", "exec", "maintain-ubuntu", "sh", "-c",
+                   "grep -cE '^CODER_API_KEY=sk-' /opt/maintain/env.prod || true"], timeout=60)
+    check(out2.strip() == "0", "env.prod 不含明文密钥（部署时外部注入）", out2)
 
     print("=" * 88)
     print("③ 宿主 Ollama 与容器连通性")

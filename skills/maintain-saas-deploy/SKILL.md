@@ -84,20 +84,30 @@ docker cp "$root\frontend\dist\." maintain-ubuntu:/opt/maintain/frontend_dist/
 docker exec maintain-ubuntu bash -c "/opt/py312/bin/python3.12 -m pip install -r /opt/maintain/maintain-saas/requirements.txt 2>&1 | tail -3"
 ```
 
-### 3.5 重启容器内后端
+### 3.5 重启容器内后端（★ 必须走 /opt/restart-backend.sh）
 ```bash
-# 先杀旧进程
-docker exec -u root maintain-ubuntu bash -c "pkill -f 'uvicorn app.main' 2>/dev/null; sleep 2"
-# ★ 用 docker exec -d 后台启动（实测教训：`docker exec ... nohup ... &` 的 &
-#   在 exec 会话结束时会被回收，后端起不来；-d 脱离会话才可靠）
-docker exec -d -u root maintain-ubuntu bash -c "cd /opt/maintain/maintain-saas && env OLLAMA_HOST=http://host.docker.internal:11434 LLM_MODEL=qwen3:1.7b QDRANT_MODE=server QDRANT_URL=http://127.0.0.1:6333 DB_URL=postgresql://maintain:maintain123@127.0.0.1:5432/maintain /opt/py312/bin/python -m uvicorn app.main:app --host 0.0.0.0 --port 8000 >/tmp/backend.log 2>&1"
-sleep 8
-# 确认进程真的起来了（否则排查 /tmp/backend.log）
-docker exec maintain-ubuntu bash -c "ps aux | grep 'uvicorn app.main' | grep -v grep"
+# ★ 唯一正确姿势：脚本自己加载 /opt/maintain/secret.env + env.prod，幂等 + 强制重载
+docker exec maintain-ubuntu bash /opt/restart-backend.sh --force
+# 输出应包含：后端就绪 pid=... / [ENV] CODER_API_KEY injected=yes / 关键变量回显
 ```
-> nginx 无需重启（静态 dist 即时生效）；若 nginx 没起：`docker exec -u root maintain-ubuntu bash -c "nginx"`。
+> ⛔ **禁止**再手写 `docker exec -d ... env OLLAMA_HOST=... uvicorn ...` 这种内联变量启动方式：
+> 一旦漏了 `CODER_*`（2026-09-15 生产事故就是这么来的）DeepSeek 模式会崩、SSE 断流成"网络 error"。
+> 变量只在 `secret.env`（密钥）/ `env.prod`（其他）里，别的地方都不要写。
+>
+> 改完 `env.prod` / `secret.env` 后同样用 `--force`（不加 `--force` 时脚本发现后端健康会直接返回、**不重载配置**）。
 
-### 3.6 清理备份（确认稳定后）
+### 3.6 改了生产配置/脚本文件（回灌）
+`deploy\prod\` 下的 `env.prod`、`secret.env.example`、`start.sh`、`restart-backend.sh` 是仓库副本，
+**容器重建后会回到镜像里的旧版本**。一条命令回灌（含密钥注入 + 重启 + 体检）：
+
+```powershell
+powershell -ExecutionPolicy Bypass -File deploy\prod\apply.ps1
+```
+变体：`-ConfigOnly`（只回灌不重启）、`-SkipVerify`、`-Key 'sk-...'`、`-NoBackup`；
+密钥来源顺序：`-Key` → `-KeyFile` → `$env:CODER_API_KEY` → `local\secrets\prod_secret.env`。
+细节见 `deploy/prod/README.md` §二。
+
+### 3.7 清理备份（确认稳定后）
 ```bash
 docker exec maintain-ubuntu bash -c "rm -rf /opt/maintain/maintain-saas.bak"
 ```
@@ -125,30 +135,48 @@ curl http://127.0.0.1:6333/collections            # 集合数与部署前一致
 
 **验证要点**：数据库/向量数据在部署前后必须一致（部署只换代码不动数据）；金额能正常算出。
 
+**一键体检（推荐，20 项）**：`python deploy\prod\verify_prod.py`（`--quick` 跳过 LLM 调用）
+—— 覆盖容器/端口/后端进程变量/密钥治理/Ollama 连通/nginx/两种模型真实提问。
+
 ## 5. 回滚（部署出问题）
 
 ```bash
 # 恢复备份代码
 docker exec maintain-ubuntu bash -c "rm -rf /opt/maintain/maintain-saas && cp -r /opt/maintain/maintain-saas.bak /opt/maintain/maintain-saas"
-# 重启后端（同 3.5 命令）
+# 重启后端（唯一姿势）
+docker exec maintain-ubuntu bash /opt/restart-backend.sh --force
 # 验证恢复后 /health + 问答正常
+python deploy\prod\verify_prod.py
 ```
 
 ## 6. 常见坑
 
 | 坑 | 说明/解法 |
 |---|---|
+| ★ 用内联 env 启动后端 | **禁止**。漏 `CODER_*` → DeepSeek 崩 + SSE 断流（2026-09-15 事故）。一律 `docker exec maintain-ubuntu bash /opt/restart-backend.sh --force` |
+| 改了 env.prod / secret.env 不生效 | 不加 `--force` 时脚本发现后端健康会直接返回（不重载）。必须 `--force` |
+| 容器重建后配置又丢了 | 容器内 `/opt/*.sh`、`/opt/maintain/env.prod` 会被镜像旧版覆盖 → 跑 `apply.ps1` 回灌（含密钥注入） |
 | 覆盖了容器内 data/ | 容器 `/opt/maintain/maintain-saas/data/` 里有**容器自己的** maintain.db/qdrant_local（LocalMode 残留）——若你整体 docker cp 了本地 maintain-saas 会把本地 data 覆盖进去。**只覆盖 app/ scripts/ requirements.txt** |
-| 忘记重启后端 / 重启后进程没起来 | docker cp 后不重启 = 旧代码还在跑。重启**必须用 `docker exec -d`**（`nohup ... &` 在 exec 会话结束时被回收，后端起不来）；重启后 `ps aux | grep uvicorn` 确认进程在 |
+| 忘记重启后端 | docker cp 后不重启 = 旧代码还在跑。重启后确认进程：`docker exec maintain-ubuntu bash -c "ps aux \| grep '[u]vicorn app.main'"` |
 | 依赖没装 | 新增依赖后必须 pip install，否则 import 报错 |
 | 端口连错 | 生产验证用 8001（后端）、8090（前端）、6333（Qdrant）、5432（PG）；**不是**开发用的 8000/5174/6335/5433 |
 | LLM_MODEL | 生产固定 qwen3:1.7b（env 已含）；health 端点的 "qwen3.5:4b" 字样是硬编码展示，勿误解 |
 | docker cp 目录斜杠 | 拷目录内容用 `dist\.`（结尾带 `.`）或 `app` 整目录；注意 Windows PowerShell 路径 |
+| 密钥/明文 | `CODER_API_KEY` 只放 `local\secrets\prod_secret.env`（git 忽略）与容器 `/opt/maintain/secret.env`(600)，**任何脚本、文档、env.prod 里都不要出现明文** |
+
+## 6.5 生产"不会被用不了"的三道保险（2026-09-15 起）
+
+1. **优雅降级**：请求 DeepSeek 但无 Key / Key 失效 / 云端超时 → 后端**自动改用本地模型**作答，
+   响应带 `provider`/`fallback`/`provider_note`，前端显示"本次已自动改用本地模型"；
+   流式中途断连则保留已生成内容 + 提示。仅当**本地 Ollama 也挂**才返回 503 / 可读 SSE 兜底消息。
+2. **启动自检**：`/opt/start.sh` 打印 `[ENV]`（必需变量、密钥 injected）与 `[OLLAMA]`（宿主可达性）行。
+3. **巡检自愈**：任务 `MaintainProdHealth` 每 15 分钟检查 Ollama/后端，异常自动拉起并写 `local\backup\prod_health.log`。
 
 ## 7. 何时需要额外做 seed
 
 - **新部署、集合为空**（`curl :6333/collections` 为空）→ 需 seed：
   ```bash
-  docker exec maintain-ubuntu bash -c "cd /opt/maintain/maintain-saas && env QDRANT_MODE=server QDRANT_URL=http://127.0.0.1:6333 OLLAMA_HOST=http://host.docker.internal:11434 /opt/py312/bin/python scripts/seed_knowledge.py --replace && /opt/py312/bin/python scripts/seed_jtg5310_full.py"
+  docker exec maintain-ubuntu bash -c "set -a; . /opt/maintain/secret.env 2>/dev/null; . /opt/maintain/env.prod; set +a; cd /opt/maintain/maintain-saas && /opt/py312/bin/python scripts/seed_knowledge.py --replace && /opt/py312/bin/python scripts/seed_jtg5310_full.py"
   ```
+  （同样从 env 文件取变量，避免内联漏项）
 - **已有数据的常规升级**：不要 seed（会清空重建，覆盖用户上传的台账案例）！只在确认集合空/首次部署时 seed。
