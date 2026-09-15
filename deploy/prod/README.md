@@ -1,65 +1,81 @@
-# -*- coding: utf-8 -*-
-"""生产容器部署说明（maintain-ubuntu）
+# 生产环境部署与运维规范（maintain-ubuntu）
 
-## 一、容器是怎么跑起来的
+> 2026-09-15 规范化。目标：**同类问题不再复发**（尤其"变量丢失导致功能静默失效"）。
+
+## 一、架构与运行方式
 
 ```
-镜像: maintain/ubuntu-deploy:v4-start
-CMD : bash /opt/start.sh          # 容器内脚本，拉起 PG → Qdrant → 后端 → nginx
-重启策略: unless-stopped
-端口: 5432 / 6333 / 8001→8000 / 8090→80
+镜像      maintain/ubuntu-deploy:v4-start
+CMD       bash /opt/start.sh          # 容器内脚本：PG → Qdrant → 后端 → nginx
+重启策略   unless-stopped
+端口       5432(PG) 6333(Qdrant) 8001→8000(后端) 8090→80(nginx)
+外部依赖   宿主 Windows 上的 Ollama（11434）——生产问答强依赖
 ```
 
-**关键**：后端所需的环境变量（OLLAMA_HOST / LLM_MODEL / QDRANT_URL / DB_URL / CODER_*）
-**不是通过 `docker run -e` 传的**，而是**写死在 `/opt/start.sh` 里**（`env VAR=... python -m uvicorn ...`）。
-所以：
+## 二、★ 环境变量单一来源（规范核心）
 
-- 重建容器（docker run / docker compose up 新建）**不会丢**这些变量——因为它们在脚本文件里；
-- 但 **`docker inspect .Config.Env` 只会显示 PATH**，别据此判断"变量丢了"；
-- 判断变量是否生效，要看**后端进程的 /proc/<pid>/environ**。
+**所有变量只写在容器内 `/opt/maintain/env.prod`**（`chmod 600`），由 `/opt/start.sh` 通过
+`set -a; . /opt/maintain/env.prod; set +a` 加载。**启动脚本里不再内联任何变量**。
 
-## 二、2026-09-15 事故（已修复）
+| 文件（容器内） | 作用 |
+|---|---|
+| `/opt/maintain/env.prod` | ✅ 唯一变量来源（OLLAMA_HOST / LLM_MODEL / QDRANT_URL / DB_URL / CODER_*） |
+| `/opt/start.sh` | 启动编排 + **前置自检**（变量齐全性 + 宿主 Ollama 可达性），缺项打印 `[ENV][ERROR]` |
+| `/opt/restart-backend.sh` | 后端幂等重启（改 env.prod 后用它生效，**不必重启容器**） |
 
-**现象**：前端切到 DeepSeek 模式后，请求报 `请求失败：network error`。
+仓库内的副本（`deploy/prod/`）：`env.prod`（含真实值，**注意保密**）、`start.sh`、`restart-backend.sh`、
+`verify_prod.py`。**容器重建后**执行：
 
-**根因**：`/opt/start.sh` 里给后端注入环境变量时**漏了 `CODER_*` 这一组**，
-`config.CODER_API_KEY` 为空 → `ask_pipeline._stream_llm()` 抛
-`RuntimeError: 未配置 DeepSeek Key（CODER_API_KEY）` → SSE 生成器中断 →
-nginx 记录 `upstream prematurely closed connection while reading upstream` →
-浏览器只看到"网络错误"（真正的错误被 Nginx 吞掉了）。
-
-**修复**：在 `/opt/start.sh` 的后端启动块补上：
-
-```bash
-env OLLAMA_HOST=http://host.docker.internal:11434 \
-    LLM_MODEL=qwen3:1.7b \
-    QDRANT_MODE=server \
-    QDRANT_URL=http://127.0.0.1:6333 \
-    DB_URL=postgresql://maintain:maintain123@127.0.0.1:5432/maintain \
-    CODER_ENABLED=1 \
-    CODER_API_BASE=https://api.deepseek.com \
-    CODER_API_KEY=<部署时注入> \
-    CODER_MODEL=deepseek-v4-flash \
-    /opt/py312/bin/python -m uvicorn app.main:app --host 0.0.0.0 --port 8000 \
-    >/tmp/backend.log 2>&1 &
+```powershell
+docker cp deploy\prod\env.prod            maintain-ubuntu:/opt/maintain/env.prod
+docker cp deploy\prod\start.sh            maintain-ubuntu:/opt/start.sh
+docker cp deploy\prod\restart-backend.sh  maintain-ubuntu:/opt/restart-backend.sh
+docker exec maintain-ubuntu bash -c "sed -i 's/\r$//' /opt/start.sh /opt/restart-backend.sh /opt/maintain/env.prod; chmod +x /opt/start.sh /opt/restart-backend.sh; chmod 600 /opt/maintain/env.prod"
+docker restart maintain-ubuntu
+python deploy\prod\verify_prod.py          # 体检
 ```
 
-然后 `docker restart maintain-ubuntu` 使其生效（本文件即修补后的 start.sh 脱敏副本）。
+> ⚠️ `docker inspect .Config.Env` 只显示 PATH —— **不要据此判断变量丢失**；
+> 要看后端进程：`docker exec maintain-ubuntu sh -c "pid=$(pgrep -f '[u]vicorn app.main'|head -1); tr '\0' '\n' < /proc/$pid/environ | grep -E '^(OLLAMA|LLM|CODER|DB|QDRANT)'"`
 
-## 三、排查口诀（生产出问题时按序看）
+## 三、2026-09-15 事故（已修复并加固）
 
-| 症状 | 先看 | 判断 |
+**现象**：前端切 DeepSeek 模式 → 报 `请求失败：network error`。
+
+**根因**：`/opt/start.sh` 内联注入变量时**漏了 `CODER_*`** → `config.CODER_API_KEY` 为空 →
+`ask_pipeline._stream_llm()` 抛 `RuntimeError: 未配置 DeepSeek Key` → SSE 断流 →
+nginx 记 `upstream prematurely closed connection` → 浏览器只显示"网络错误"。
+
+**加固**（四层）：
+1. 变量抽到 `env.prod`（单一来源），start.sh 只负责加载与校验 → 重建容器不会再漏项；
+2. `start.sh` 增加前置自检：变量缺失 / 宿主 Ollama 不可达时**在启动日志里明确报错**；
+3. 后端 `_ensure_provider_ready()`：DeepSeek 无 Key 时在**建立 SSE 之前**返回 400 明确文案（不再表现为网络错误）；
+4. 每 15 分钟健康巡检任务 `MaintainProdHealth`：Ollama 掉线自动拉起、后端不可用自动重启，并写 `local\backup\prod_health.log`。
+
+## 四、日常运维命令
+
+| 目的 | 命令 |
+|---|---|
+| **一键体检** | `python deploy\prod\verify_prod.py`（18 项：容器/端口/变量/Ollama/nginx/两种模型真实提问） |
+| 快速体检 | `python deploy\prod\verify_prod.py --quick`（跳过 LLM 调用） |
+| 改变量后生效 | `docker exec maintain-ubuntu bash /opt/restart-backend.sh` |
+| 看启动自检 | `docker logs maintain-ubuntu --tail 30`（含 `[ENV]` / `[OLLAMA]` 行） |
+| 看后端日志 | `docker exec maintain-ubuntu tail -50 /tmp/backend.log` |
+| 看 nginx 错误 | `docker exec maintain-ubuntu tail -30 /var/log/nginx/error.log` |
+| 巡检日志 | `local\backup\prod_health.log` |
+| 手动触发巡检 | `schtasks /Run /TN "MaintainProdHealth"` |
+| 宿主 Ollama 自启/守护 | 登录自启快捷方式 + 任务 `OllamaServeWatch`（每 15 分钟，静默 VBS） |
+
+## 五、排查口诀
+
+| 症状 | 先看 | 典型原因 |
 |---|---|---|
-| 前端"网络错误" | `docker exec maintain-ubuntu tail -30 /tmp/backend.log` | 后端是否抛异常（如 Key 缺失、Ollama 连不上） |
-| 同上 | `docker exec maintain-ubuntu tail -20 /var/log/nginx/error.log` | 是否 `upstream prematurely closed connection`（后端崩）或 502/504 |
-| 问答超时 | `netstat -ano \| findstr :11434`（宿主机） | Ollama 是否在跑；不在就跑 `schtasks /Run /TN "OllamaServeWatch"` |
-| 容器内变量 | `tr '\0' '\n' < /proc/$(pgrep -f uvicorn)/environ` | 拿没拿到 OLLAMA_HOST / CODER_* 等 |
-| 容器重启 | `docker logs maintain-ubuntu --tail 20` | start.sh 是否每个服务都报"已启动" |
+| 前端"网络错误" | `/tmp/backend.log` + nginx `error.log` | 后端抛异常导致 SSE 断流（如 Key 缺失、Ollama 不可达） |
+| 问答很慢/超时 | 宿主 `netstat -ano \| findstr :11434` | 宿主 Ollama 未运行或模型在冷加载 |
+| 接口 404（新功能缺失） | `docker exec maintain-ubuntu ls -l /opt/maintain/maintain-saas/app/services/` | 生产还是旧代码，需部署 |
+| 变量疑似丢失 | 后端进程 `/proc/<pid>/environ` | 别用 `docker inspect .Config.Env` 判断 |
 
-## 四、建议（待办）
+## 六、待办建议
 
-1. **后端优雅降级**：`provider=deepseek` 且 Key 为空时，应返回明确的 400 文案
-   （"DeepSeek 未配置，请切换到本地模型"）而不是让 SSE 断流；
-   已在 `app/main.py` 加了守卫（见代码注释），下次部署随版本生效。
-2. **密钥来源**：当前 Key 明文写在容器脚本里；建议改为部署时从环境变量/密管注入。
-3. **容器重建后**：用本目录的 `start.sh` 覆盖 `/opt/start.sh`（`docker cp`），再重启容器。
+1. **密钥治理**：`env.prod` 里目前是明文 Key，建议改由部署时注入（脚本里写 `${CODER_API_KEY}`），并限制文件权限（已是 600）。
+2. **代码部署流程**：生产目前仍是旧代码（`/api/v1/price-lists`、`/api/v1/patrol/*` 未上线）；需要时走 `maintain-saas-deploy` 技能流程，并在部署后跑 `verify_prod.py`。
