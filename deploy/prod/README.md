@@ -150,26 +150,46 @@ nginx 记 `upstream prematurely closed connection` → 浏览器只显示"网络
 | ② 巡检升级 | `生产健康巡检.ps1` 新增：Docker 引擎没起 → 自动启动 Docker Desktop（等待≤3 分钟）；容器没起 → `docker start` 并等后端就绪；Ollama/后端逻辑不变 | 演练通过（日志见 `local\backup\prod_health.log`） |
 | ③ 登录后自愈 | 启动文件夹新增 `LoginSelfHeal.lnk` → `local\脚本\logon_selfheal.vbs`（等 45s 让桌面/Docker 稳定，再**静默**跑一次巡检） | 手动触发 → 日志新增 `OK docker=up container=up ollama=up backend=up`，无可见窗口 |
 
-### 还差一步（需要管理员权限 / UAC）
+### 还差一步（需要管理员权限 / UAC）—— ✅ 2026-09-15 已完成
 
 `AutoAdminLogon` 只能写 `HKLM`。账号无密码，所以**不会存储任何密码**（`DefaultPassword` 写空串），风险极低。
-脚本已备好：`local\脚本\enable_autologon.ps1`（只改 5 个 Winlogon 值，可逆）。
+脚本：`local\脚本\enable_autologon.ps1`（只改 5 个 Winlogon 值，可逆）。
 
-任选一种方式执行（会弹 UAC，点"是"）：
+**已执行并静态验收通过**（2026-09-15 15:48，独立读注册表复核，非脚本自报）：
+
+| 检查项 | 实测值 |
+|---|---|
+| `AutoAdminLogon` | `1` |
+| `DefaultUserName` / `DefaultDomainName` | `cc` / `DESKTOP-3AB0ED1`（本机名 = 本地账号） |
+| `DefaultPassword` | 空（长度 0，**未存密码**） |
+| `AutoLogonCount` | 不存在（若有值只自动登录 N 次） |
+| 账号 | `PrincipalSource=Local`、`PasswordRequired=False`、`Enabled=True` |
+| 恢复链 | HKCU Run 有 Docker Desktop；启动文件夹有 `OllamaServe.lnk` + `LoginSelfHeal.lnk`；容器 `restart=unless-stopped`；巡检/Ollama 两个任务 Ready |
+
+### 重启后的验收（一条命令，任何人都能跑）
+
+自动登录**只在开机时触发**，所以唯一真实验收就是重启一次。重启后（不管是谁触发的）执行：
 
 ```powershell
-# 方式一：以管理员身份运行 PowerShell，然后
-powershell -NoProfile -ExecutionPolicy Bypass -File "local\脚本\enable_autologon.ps1"
-
-# 方式二：验证（无需管理员）
-Get-ItemProperty 'HKLM:\SOFTWARE\Microsoft\Windows NT\CurrentVersion\Winlogon' |
-    Select-Object AutoAdminLogon,DefaultUserName,DefaultDomainName,AutoLogonCount
-# 期望：AutoAdminLogon=1、DefaultUserName=cc、DefaultDomainName=<计算机名>、无 AutoLogonCount
+powershell -NoProfile -ExecutionPolicy Bypass -File "local\脚本\tools\boot_acceptance.ps1"
 ```
 
-脚本会把结果写到 `local\backup\autologon_result.txt`。**改完后建议做一次真实重启验证**：
-重启后不碰键盘鼠标，观察 3~5 分钟内 `http://192.168.203.192:8090` 是否自动可用
-（容器/后端恢复可见 `docker inspect -f '{{.State.StartedAt}}' maintain-ubuntu`）。
+判定四项证据（`PASS/FAIL/SKIP`，退出码 0=无 FAIL）：
+
+1. **auto-logon**：开机 → 交互登录（TerminalServices 事件 ID 21）间隔 **< 3 分钟** → 无人值守登录成功；
+2. **container**：`maintain-ubuntu` Running 且 `StartedAt` 不早于开机时间 → 容器自动恢复；
+3. **services**：`8001/health` 正常 → 容器内 PG/Qdrant/后端/nginx 全部拉起；
+4. **watchdog**：本次开机后巡检日志出现 `OK docker=up container=up ollama=up backend=up`，且**没有** `ALERT boot-to-logon gap`（该 ALERT 由登录自愈在"开机→登录"间隔 >15 分钟时写入，正是老问题的指纹）。
+
+> 注意：脚本会读取 `local\backup\autologon_result.txt` 记录配置时间；**早于配置时间的那次开机**会判 `SKIP`（
+> 本次即如此：9/14 20:34 开机 → 9/15 08:45 才有人登录，730 分钟，属配置前的历史），需下次重启后才判定。
+
+**回滚**（若不想要自动登录）：
+```powershell
+# 以管理员身份执行
+reg add "HKLM\SOFTWARE\Microsoft\Windows NT\CurrentVersion\Winlogon" /v AutoAdminLogon /t REG_SZ /d 0 /f
+```
+
 
 > 若决定不做自动登录，则必须接受：**每次无人值守重启后，生产要等有人登录才会恢复**。
 > 缓解手段：Windows 设置里把"活动时间"设长/暂停自动更新（减少夜间自动重启），或把生产迁到常开的 Linux 主机。

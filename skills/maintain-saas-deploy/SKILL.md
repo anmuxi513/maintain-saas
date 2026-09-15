@@ -200,6 +200,14 @@ docker start maintain-ubuntu                                                   #
 
 - 若"无人登录"：`Winlogon\AutoAdminLogon` 必须为 1（账号无密码 → 不存密码）。
   脚本：`local\脚本\enable_autologon.ps1`（**需管理员**，会弹 UAC）。
+  **2026-09-15 已启用并通过静态验收**（`AutoAdminLogon=1`、`DefaultPassword` 空、`AutoLogonCount` 无、
+  账号 Local/PasswordRequired=False、Docker Desktop 与两个启动项/任务齐备）。
+- **重启后验收（一条命令，PW1 即可）**：
+  `powershell -NoProfile -ExecutionPolicy Bypass -File "local\<scripts dir>\tools\boot_acceptance.ps1"`
+  → 判四项证据：开机→登录间隔 <3 分钟 / 容器 StartedAt≥开机时间 / `8001/health` 正常 /
+  巡检日志本次开机后 `OK ...` 且无 `ALERT boot-to-logon gap`。**早于配置时间的那次开机判 SKIP**，
+  需下次重启后才判定（详见 `deploy/prod/README.md` §七）。
+- 回滚：管理员执行 `reg add "HKLM\...\Winlogon" /v AutoAdminLogon /t REG_SZ /d 0 /f`。
 - 未开启自动登录时，**任何无人值守重启都会让生产停到有人登录为止**（这是已知残余风险）。
 - 部署后/重启后验证：`python deploy\prod\verify_prod.py`（20 项）。
 
