@@ -88,7 +88,13 @@ nginx 记 `upstream prematurely closed connection` → 浏览器只显示"网络
 | 请求 deepseek + **无 Key** | **自动本地作答**，`provider=local, fallback=true, provider_note="未配置 DeepSeek Key..."` |
 | 请求 deepseek + **Key 失效/超时** | **自动本地作答**，`provider_note="DeepSeek 调用失败（原因）"` |
 | deepseek 流式中途断连 | 保留已生成内容并追加提示（不重放，避免重复答案） |
-| 本地 Ollama 也挂了 | 非流式返回 503 明确文案；SSE 返回可读错误事件（不再 network error） |
+| **宿主 Ollama 掉线（embedding 不可用）** | 检索**自动降级**为「结构化字段过滤 + 文本匹配」通道，全量/速答**照常作答**，响应带 `search_note="向量检索通道不可用…"`；不再整条问答失败 |
+| 本地 Ollama 也挂了（两条模型链都断） | 非流式返回 503 明确文案；SSE 返回可读 token+done 事件（不再 network error） |
+
+> 关于上一条：embedding（bge-m3）与本地 LLM 都跑在宿主 Ollama 上，是问答链路的硬依赖。
+> 2026-09-15 起 `retrieval.search()` 不再在 embedding 失败时抛异常：改为文本匹配扫描（打分 0.5~0.95），
+> 并由 `triple_search` 切到「结构化字段 + 文本兜底」通道；`vector_ready()/vector_note()` 暴露当前状态。
+> 实测（旁路实例、Ollama 指向死端口）：全量模式 `HTTP 200` + 答案 + `search_note`，SSE 事件完整。
 
 ## 四、日常运维命令
 
@@ -97,6 +103,8 @@ nginx 记 `upstream prematurely closed connection` → 浏览器只显示"网络
 | **一键回灌（含密钥注入）** | `powershell -ExecutionPolicy Bypass -File deploy\prod\apply.ps1` |
 | **一键体检** | `python deploy\prod\verify_prod.py`（20 项：容器/端口/变量/密钥治理/Ollama/nginx/两种模型真实提问） |
 | 快速体检 | `python deploy\prod\verify_prod.py --quick`（跳过 LLM 调用） |
+| **降级验收 · LLM** | 容器内 `python /tmp/llm_fallback_check.py`（17 项：无 Key/调用失败→本地模型） |
+| **降级验收 · 向量通道** | 容器内 `python /tmp/vector_fallback_check.py --collection collection_tenant_hneg`（14 项） |
 | 改变量后生效 | `docker exec maintain-ubuntu bash /opt/restart-backend.sh --force` |
 | 看启动自检 | `docker logs maintain-ubuntu --tail 30`（含 `[ENV]` / `[OLLAMA]` 行） |
 | 看密钥是否注入进程 | `docker exec maintain-ubuntu bash /opt/restart-backend.sh --force`（输出含 `injected=yes/no`） |

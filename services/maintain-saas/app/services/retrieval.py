@@ -1,5 +1,14 @@
 # -*- coding: utf-8 -*-
-"""Qdrant 向量检索（通用库 + 租户库，LocalMode / 服务器模式统一接口）"""
+"""Qdrant 向量检索（通用库 + 租户库，LocalMode / 服务器模式统一接口）
+
+★ 向量通道降级（2026-09-15）：embedding（bge-m3）跑在宿主 Ollama 上，是问答链路的硬依赖。
+   一旦 Ollama 不可用，原来 `search()` 会直接抛异常 → 全量模式整条问答不可用。
+   现在改为**自动降级**：embedding 取不到向量时，改用「结构化字段过滤 + 文本匹配」通道继续召回，
+   不再抛错；上层可通过 `vector_ready()` / `vector_note()` 得知当前是否处于降级状态并提示用户。
+"""
+import logging
+import re
+import time
 import uuid
 
 from qdrant_client import QdrantClient
@@ -8,6 +17,98 @@ from qdrant_client.models import Distance, FieldCondition, Filter, MatchAny, Poi
 from app import config
 from app.services import disease_map
 from app.services import embed
+
+log = logging.getLogger("app.retrieval")
+
+VECTOR_DOWN_NOTE = "向量检索通道不可用（本地 Ollama embedding 未就绪），本次已改用结构化字段 + 文本匹配召回，结果可能不全"
+
+# 最近一次 embedding 调用状态（进程级；供上层标注降级提示）
+_VECTOR_STATE = {"ok": True, "ts": 0.0, "err": ""}
+
+
+def vector_ready() -> bool:
+    """最近一次 embedding 是否成功（True=向量通道正常）"""
+    return bool(_VECTOR_STATE.get("ok"))
+
+
+def vector_status() -> dict:
+    return dict(_VECTOR_STATE)
+
+
+def vector_note() -> str:
+    """降级提示文案；向量通道正常时返回空串"""
+    return "" if vector_ready() else VECTOR_DOWN_NOTE
+
+
+def _embed_query(query: str) -> list | None:
+    """取查询向量；Ollama/embedding 不可用时返回 None（调用方走非向量通道），不抛异常"""
+    try:
+        vec = embed.embed_texts(query)[0]
+        _VECTOR_STATE.update({"ok": True, "ts": time.time(), "err": ""})
+        return vec
+    except Exception as e:  # noqa: BLE001 —— embedding 不可用不允许打断问答
+        _VECTOR_STATE.update({"ok": False, "ts": time.time(),
+                              "err": f"{type(e).__name__}: {e}"[:200]})
+        log.warning("[retrieval] embedding 不可用（%s）→ 降级为结构化/文本通道", e)
+        return None
+
+
+# ---------------- 无向量兜底：文本匹配扫描 ----------------
+
+_TEXT_SCAN_LIMIT = 2000      # 单集合最多扫描条数（滚动读取，避免全量扫大集合）
+_TEXT_CJK = re.compile(r"[\u4e00-\u9fff]{2,}")
+
+
+def _text_terms(query: str) -> set:
+    """从查询里抽匹配词：病种名/别名/代码 + 连续中文片段（≥2 字）"""
+    terms = set()
+    try:
+        for d in disease_map.resolve_query(query):
+            for k in ("code", "name", "word"):
+                v = (d.get(k) or "").strip()
+                if v:
+                    terms.add(v)
+    except Exception:
+        pass
+    for m in _TEXT_CJK.findall(query or ""):
+        if 2 <= len(m) <= 8:
+            terms.add(m)
+    # 中文整句也留一个"包含式"匹配机会（长句原样出现时命中）
+    q = (query or "").strip()
+    if 4 <= len(q) <= 40:
+        terms.add(q)
+    return terms
+
+
+def _text_scan(client, collection_name: str, query: str, top_k: int, score_threshold: float | None):
+    """无向量通道时的兜底召回：滚动读取（≤2000 条）后按词面重合度打分。
+    打分刻意落在 0.5~0.95：既能过常规阈值，又不会伪装成高置信语义命中。
+    """
+    terms = _text_terms(query)
+    if not terms:
+        return []
+    try:
+        points, _ = client.scroll(collection_name=collection_name, limit=_TEXT_SCAN_LIMIT,
+                                  with_payload=True, with_vectors=False)
+    except Exception as e:  # noqa: BLE001
+        log.warning("[retrieval] 文本兜底扫描失败 %s: %s", collection_name, e)
+        return []
+    scored = []
+    for p in points:
+        pl = p.payload or {}
+        text = str(pl.get("text", ""))
+        if not text:
+            continue
+        hit = sum(1 for t in terms if t and t in text)
+        if hit <= 0:
+            continue
+        score = min(0.95, 0.5 + 0.08 * hit)
+        if score_threshold is not None and score < score_threshold:
+            continue
+        scored.append({"text": text, "score": float(score),
+                       "payload": pl, "channel": "text_fallback"})
+    scored.sort(key=lambda x: x["score"], reverse=True)
+    return scored[:top_k]
 
 
 def get_client():
@@ -65,8 +166,11 @@ def _query_points_retry(client, retries: int = 2, **kwargs):
 
 
 def search(client, collection_name: str, query: str, top_k: int = 3, score_threshold: float = 0.5):
-    """检索相似文档，返回 [{text, score, payload}]（score_threshold=None 表示不过滤）"""
-    query_vector = embed.embed_texts(query)[0]
+    """检索相似文档，返回 [{text, score, payload}]（score_threshold=None 表示不过滤）
+    ★ embedding 不可用时自动降级为文本匹配扫描（不抛异常，保证问答链路不中断）"""
+    query_vector = _embed_query(query)
+    if query_vector is None:
+        return _text_scan(client, collection_name, query, top_k, score_threshold)
     kwargs = dict(collection_name=collection_name, query=query_vector, limit=top_k,
                   with_payload=True, with_vectors=False)
     if score_threshold is not None:
@@ -121,6 +225,11 @@ def triple_search(client, tenant_collection: str, query: str):
       - 其他           → JTG5310 + CJJ36
     """
     general = search(client, config.GENERAL_COLLECTION, query, config.TOP_K_GENERAL, config.SCORE_THRESHOLD)
+    if not vector_ready():
+        # ★ embedding 不可用：用「结构化字段 + 文本兜底」通道替代向量通道（速答同源），
+        #   保证全量模式在宿主 Ollama 掉线时依然能给出结果，而不是整条问答失败。
+        _, tenant, full = fast_search(client, tenant_collection, query)
+        return general, tenant, full
     tenant = search(client, tenant_collection, query, config.TOP_K_TENANT, config.SCORE_THRESHOLD)
     full = _full_hits(client, query) if _need_full_fallback(general, query) else []
     return general, tenant, full
@@ -166,17 +275,16 @@ def fast_search(client, tenant_collection: str, query: str):
         except Exception:
             pass
 
-    # ② 向量检索（放宽 top20、低阈值 0.25）
-    try:
-        qv = embed.embed_texts(query)[0]
-        hits = client.query_points(
-            collection_name=tenant_collection, query=qv, limit=20,
-            score_threshold=0.25, with_payload=True, with_vectors=False,
-        ).points
-        for p in hits:
-            _add(p, p.score)
-    except Exception:
-        pass
+    # ② 向量检索（放宽 top20、低阈值 0.25）；embedding 不可用时跳过，由 ①③ 通道兜底
+    qv = _embed_query(query)
+    if qv is not None:
+        try:
+            hits = _query_points_retry(client, collection_name=tenant_collection, query=qv, limit=20,
+                                       score_threshold=0.25, with_payload=True, with_vectors=False)
+            for p in hits:
+                _add(p, p.score)
+        except Exception:
+            pass
 
     # ③ 旧数据文本兜底：无结构化字段的点，按病种/别名命中补全（集合过大时跳过）
     if qnames or qwords:

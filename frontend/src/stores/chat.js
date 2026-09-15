@@ -70,7 +70,8 @@ export const useChatStore = defineStore('chat', {
     lastUpgraded: false,   // 速答是否自动升级过
     lastEvidence: null,    // 最近一次回答的证据强度 {score, band, basis, same_n}
     lastFallback: false,   // 最近一次回答是否发生"云端不可用→自动切本地"
-    lastNote: '',          // 降级说明（直接展示给用户）
+    lastNote: '',          // 模型降级说明（直接展示给用户）
+    lastSearchNote: '',    // 检索通道降级说明（向量通道不可用）
     abortController: null, // 停止生成
     mode: 'fast',          // 回答模式：fast=养护专家速答（秒回）；full=全量专家详细
     provider: 'local',     // 回答模型：local=本地 qwen3（默认）；deepseek=DeepSeek 云端
@@ -180,6 +181,7 @@ export const useChatStore = defineStore('chat', {
       this.lastEvidence = null
       this.lastFallback = false
       this.lastNote = ''
+      this.lastSearchNote = ''
 
       const abort = new AbortController()
       this.abortController = abort
@@ -205,6 +207,7 @@ export const useChatStore = defineStore('chat', {
               this.lastFallback = true
               this.lastNote = ev.data.provider_note || '已自动改用本地模型'
             }
+            this.lastSearchNote = (ev.data && ev.data.search_note) || ''
           } else if (ev.type === 'token') {
             last.content += ev.data
           } else if (ev.type === 'done') {
@@ -214,6 +217,7 @@ export const useChatStore = defineStore('chat', {
             this.lastEvidence = ev.data.evidence || null
             this.lastFallback = !!ev.data.fallback
             this.lastNote = ev.data.provider_note || ''
+            this.lastSearchNote = ev.data.search_note || ''
           }
         }
 

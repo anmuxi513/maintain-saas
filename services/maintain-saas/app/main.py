@@ -107,6 +107,7 @@ class AskResponse(BaseModel):
     provider: str = "local"  # local / deepseek（**实际**使用的模型）
     fallback: bool = False   # 是否发生了"请求 deepseek 但自动降级到本地"
     provider_note: str = ""  # 降级说明（前端可直接提示用户）
+    search_note: str = ""    # 检索通道降级说明（embedding 不可用→结构化+文本通道）
 
 
 class RegisterRequest(BaseModel):

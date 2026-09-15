@@ -379,6 +379,13 @@ onBeforeUnmount(() => {
             </svg>
             <span>本次已自动改用本地模型：{{ chat.lastNote || '云端模型不可用' }}</span>
           </div>
+          <!-- 向量检索通道不可用 → 已自动改用结构化字段 + 文本匹配召回 -->
+          <div v-if="chat.lastSearchNote" class="provider-fallback" role="status">
+            <svg width="14" height="14" viewBox="0 0 24 24" fill="none" aria-hidden="true">
+              <path d="M12 9v4m0 4h.01M10.3 3.9 2.4 18a2 2 0 0 0 1.7 3h15.8a2 2 0 0 0 1.7-3L13.7 3.9a2 2 0 0 0-3.4 0Z" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" />
+            </svg>
+            <span>{{ chat.lastSearchNote }}</span>
+          </div>
           <!-- 检索命中提示（可选展开） -->
           <details v-if="chat.lastHits" class="hits-panel">
             <summary>已检索：通用库 {{ chat.lastHits.general_hits?.length || 0 }} 条 · 规范全文 {{ chat.lastHits.full_hits?.length || 0 }} 条 · 租户库 {{ chat.lastHits.tenant_hits?.length || 0 }} 条 · 检索耗时 {{ chat.lastHits.search_latency_s }}s</summary>

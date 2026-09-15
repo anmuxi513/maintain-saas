@@ -561,6 +561,7 @@ def ask(query: str, tenant_id: int | str, mode: str = "full", provider: str = "l
             "price_source": price_amount.get("source", ""),
             "mode": "fast", "evidence": dec["ev"],
             "provider": provider,
+            "search_note": retrieval.vector_note(),
         }
         # zero：已录入资料无任何相关命中 → 拒答引导（不调 LLM）
         if dec["ev"]["band"] == "zero":
@@ -627,6 +628,7 @@ def ask(query: str, tenant_id: int | str, mode: str = "full", provider: str = "l
         "model": llm_result.get("model", config.LLM_MODEL),
         "mode": "full",
         "level": "full", "upgraded": False,
+        "search_note": retrieval.vector_note(),
         **_llm_meta(llm_result, provider),
     }
 
@@ -692,9 +694,13 @@ def resolve_tenant_code(tenant_id: int | str) -> str:
 def _done_stream(answer: str, price_amount: str, price_standard: str, eval_tokens: int,
                  llm_latency: float, model: str, level: str, upgraded: bool,
                  evidence=None, price_source: str = "",
-                 provider: str = "local", fallback: bool = False, provider_note: str = "") -> dict:
+                 provider: str = "local", fallback: bool = False, provider_note: str = "",
+                 search_note: str | None = None) -> dict:
     """统一 done 事件（mode 派生自 level，兼容旧前端字段）
-    provider/fallback/provider_note：实际使用的模型与自动降级说明（DeepSeek 不可用时为 local）"""
+    provider/fallback/provider_note：实际使用的模型与自动降级说明（DeepSeek 不可用时为 local）
+    search_note：检索通道降级说明（embedding 不可用时为"向量通道不可用"，默认自动读取当前状态）"""
+    if search_note is None:
+        search_note = retrieval.vector_note()
     return {
         "event": "done",
         "data": {
@@ -712,6 +718,7 @@ def _done_stream(answer: str, price_amount: str, price_standard: str, eval_token
             "provider": provider,
             "fallback": fallback,
             "provider_note": provider_note,
+            "search_note": search_note,
         },
     }
 
@@ -853,6 +860,7 @@ def ask_stream(query: str, tenant_id: int | str, mode: str = "full", provider: s
             "requested_provider": provider,
             "fallback": eff != provider,
             "provider_note": fb_note,
+            "search_note": retrieval.vector_note(),
         },
     }
 

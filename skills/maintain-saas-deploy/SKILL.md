@@ -166,11 +166,18 @@ python deploy\prod\verify_prod.py
 
 ## 6.5 生产"不会被用不了"的三道保险（2026-09-15 起）
 
-1. **优雅降级**：请求 DeepSeek 但无 Key / Key 失效 / 云端超时 → 后端**自动改用本地模型**作答，
+1. **优雅降级（LLM）**：请求 DeepSeek 但无 Key / Key 失效 / 云端超时 → 后端**自动改用本地模型**作答，
    响应带 `provider`/`fallback`/`provider_note`，前端显示"本次已自动改用本地模型"；
    流式中途断连则保留已生成内容 + 提示。仅当**本地 Ollama 也挂**才返回 503 / 可读 SSE 兜底消息。
-2. **启动自检**：`/opt/start.sh` 打印 `[ENV]`（必需变量、密钥 injected）与 `[OLLAMA]`（宿主可达性）行。
-3. **巡检自愈**：任务 `MaintainProdHealth` 每 15 分钟检查 Ollama/后端，异常自动拉起并写 `local\backup\prod_health.log`。
+2. **优雅降级（检索）**：embedding（bge-m3）也在宿主 Ollama 上，Ollama 掉线时 `retrieval.search()`
+   不再抛异常，改为「结构化字段过滤 + 文本匹配」通道继续召回，全量/速答**照常作答**，
+   响应带 `search_note`（前端显示"向量检索通道不可用…"）。验收脚本：
+   `scripts/vector_fallback_check.py`（宿主机/容器内均可跑，14 项）。
+   ⚠️ 部署 retrieval 改动后务必回归"正常态命中数"（hneg 正常 general=3/tenant=3）。
+3. **启动自检**：`/opt/start.sh` 打印 `[ENV]`（必需变量、密钥 injected）与 `[OLLAMA]`（宿主可达性）行。
+4. **巡检自愈**：任务 `MaintainProdHealth` 每 15 分钟检查 Ollama/后端，异常自动拉起并写 `local\backup\prod_health.log`。
+
+> 注意：巡检周期内 Ollama 掉线属"已降级可答"状态（检索质量下降），15 分钟内会被自动拉起。
 
 ## 7. 何时需要额外做 seed
 
