@@ -55,6 +55,19 @@ except Exception as _e:  # pragma: no cover
 _import_tasks: dict = {}
 
 
+def _ensure_provider_ready(provider: str):
+    """DeepSeek 模式前置校验：Key 未配置时**明确报错**，避免 SSE 断流让前端只看到"网络错误"。
+
+    2026-09-15 生产事故复盘：prod 容器 /opt/start.sh 漏注入 CODER_API_KEY →
+    后端 ask_pipeline._stream_llm 抛 RuntimeError → SSE 生成器中断 →
+    nginx 记 `upstream prematurely closed connection` → 浏览器显示 network error。
+    """
+    if provider == "deepseek" and not config.CODER_API_KEY:
+        raise HTTPException(
+            status_code=400,
+            detail="DeepSeek 模式未配置密钥（CODER_API_KEY），请改用「本地模型」，或在部署环境补上密钥")
+
+
 class AskRequest(BaseModel):
     query: str
     tenant_id: int | str = 1
@@ -99,12 +112,15 @@ def health():
 
 @app.post("/api/v1/ask", response_model=AskResponse)
 def ask(req: AskRequest):
+    _ensure_provider_ready(req.llm_provider)
     return ask_pipeline.ask(req.query, req.tenant_id, mode=req.mode, provider=req.llm_provider)
 
 
 @app.post("/api/v1/ask/stream")
 def ask_stream(req: AskRequest):
     """SSE 流式提问：先发 search 事件，再逐段发 token 事件，最后发 done 事件"""
+    _ensure_provider_ready(req.llm_provider)   # 在建立 SSE 之前校验，避免"流断在半路"
+
     def event_stream():
         for ev in ask_pipeline.ask_stream(req.query, req.tenant_id, mode=req.mode,
                                           provider=req.llm_provider):
