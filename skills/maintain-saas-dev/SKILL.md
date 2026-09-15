@@ -43,6 +43,7 @@ description: Use when the user asks to 启动开发环境 / start the developmen
 | 三库检索 | `services/maintain-saas/app/services/retrieval.py` |
 | 向量化 (bge-m3) | `services/maintain-saas/app/services/embed.py` |
 | 造价计算 | `services/maintain-saas/app/services/price.py` |
+| 细目清单数据层（公共+租户清单 / CRUD / Excel 导入导出） | `services/maintain-saas/app/services/price_store.py` |
 | 台账导入 | `services/maintain-saas/app/services/import_excel.py` |
 | 养护规划 | `services/maintain-saas/app/services/planning.py` |
 | 元数据 (SQLite/PG) | `services/maintain-saas/app/db.py` |
@@ -50,7 +51,25 @@ description: Use when the user asks to 启动开发环境 / start the developmen
 | 提示词规则 | `services/maintain-saas/app/prompts/system_prompt.txt` |
 | 前端页面 | `frontend/src/views/*.vue` |
 
-**关键 API**：`GET /health`、`POST /api/v1/ask`、`POST /api/v1/ask/stream`(SSE)、`POST /api/v1/auth/register`、`GET /api/v1/auth/tenants`、`GET /api/v1/knowledge/template`(模板下载)、`POST /api/v1/knowledge/import`、`GET /api/v1/knowledge/collections|points`、`POST /api/v1/planning/analyze|projects`、`GET /api/v1/knowledge/price-items`、`GET /admin`。
+**关键 API**：`GET /health`、`POST /api/v1/ask`、`POST /api/v1/ask/stream`(SSE)、`POST /api/v1/auth/register`、`GET /api/v1/auth/tenants`、`GET /api/v1/knowledge/template`(模板下载)、`POST /api/v1/knowledge/import`、`GET /api/v1/knowledge/collections|points`、`POST /api/v1/planning/analyze|projects`、`GET /api/v1/knowledge/price-items`、`GET /admin`、`GET/POST /api/v1/price-lists`、`GET/POST/PUT/DELETE /api/v1/price-items*`（含 `template`/`export`/`import`/`source`）。
+
+### 3.1 细目清单（价格库，2026-09 改造）
+
+- **数据**：PG 两表 `price_lists`（`tenant_code` 唯一；公共清单固定 `__public__`）+ `price_items`（`(list_id,item_no)` 唯一、`parent_no` 树）。建表在 `app/db.py::_init_price_tables`，服务启动自动建表。
+- **公共清单**：启动时由 `data/price_list.json` 幂等种子化（不覆盖人工维护数据）；`POST /api/v1/price-items/seed-public?force=true` 强制重建。
+- **取价链**：租户历史案例 → **本租户清单** → **公共清单（回退）** → 空（待现场踏勘）。回答新增字段 `price_source`（`tenant_case`/`tenant`/`public`/空），SSE 的 `search` 与 `done` 事件都带。
+- **开关**（环境变量）：`PRICE_SOURCE=json` 一键退回文件模式；`PRICE_FALLBACK_PUBLIC=0` 禁止回退公共；`PRICE_CACHE_TTL` 清单缓存秒数（写操作主动失效，改价即时生效）。
+- **容灾**：PG 不可用时自动回退读 JSON 文件（已实测返回 4940 元不中断）。
+- **验证**：`tests/test_price_store.py`（临时 SQLite 自包含 11 例，含导入预览与批量改价）、`local/脚本/research/price_regression.py`（公共清单 294 行逐行对账 + 基准取价 + 租户生效/回退）、`price_api_test.py`（HTTP 端到端 16 项）、`price_batch_api_test.py`（导入预览/批量改价/批量删除 10 项）。验收基线：坑槽 40㎡=4940 元、水泥换板 10m³=5529.1 元、护栏 20m=4035.2 元。
+- **管理端新增接口**（2026-09 交互优化配套）：`POST /api/v1/price-items/import/preview`（导入预览，不写库：新增/覆盖/无价/问题行 + 价格变化）、`POST /api/v1/price-items/batch-update`（`op=set|percent|delta`）、`POST /api/v1/price-items/batch-delete`。
+- 细节见 `docs/细目清单模块说明.md`。
+
+### 3.2 外部 BVR 库（巡查系统）接入与同步
+
+- **连接**：`121.5.114.184:5432/bvr`（PostgreSQL 13.9，478 表/仅 19 张有数据）。只读接入 `app/services/bvr.py`（强制 readonly 会话 + SELECT 白名单 + 写关键字黑名单），`GET /api/v1/bvr/ping|tables` 可自检。凭据只走环境变量 `BVR_DB_URL` / `BVR_WRITE_DB_URL`（**用户明确授权后才能连**）。
+- **同步**：细目清单 → 对方**独立 schema `bvr_ai`**（`bvr_t_price_list` / `bvr_t_price_item` / `bvr_t_price_sync_log`，命名对齐对方 `bvr_t_` + `crt_time/upd_time/delete_flag/org_code` 规范）。写入 `app/services/bvr_sync.py`（`_assert_scope()` 强制只写 `bvr_ai.*`），CLI `scripts/sync_price_to_bvr.py --init|--write-test|--sync|--verify|--rollback`，DDL `deploy/bvr/001_init_price_schema.sql`。
+- **语义**：单向（我方→BVR）、幂等 upsert（主键沿用来源 id）、删除只软删 `delete_flag=1`、部分同步（`--list-id`）不影响范围外清单、支持按 `sync_batch_no` 回滚。
+- 细节见 `docs/BVR库同步说明.md`；三级方案文档：能力清单 `docs/BVR数据-AI问答增强需求文档.md` → 总体方案 `docs/系统化优化方案-租户数据与问答效果.md` → 按有数据租户落地（实测：29 租户中仅 7 个有数据，其中只有 hneg 有病害明细 2,828 条/119 组合，其余 6 个是统计级、22 个无数据）见 `docs/优化方案-按有数据租户落地.md`；**用 hneg 做全链路样板与长期维护沉淀（H1~H5 + 9 个决策点）见 `docs/hneg样板工程方案.md`；已确认前提（D1 允许复制、13 病种名、dispose_type 字典、补丁/块状裂缝单列、映射走"反推+置信度"B 方案、合同价先用公共复制）与 T1~T14 执行清单见 `docs/最终优化清单-执行版.md`**。
 
 ## 4. 部署边界（重要：决定文件放哪、提交什么）
 
@@ -81,6 +100,46 @@ models/     🚫 不入库：Ollama/Qdrant 运行时
 
 **dev 环境数据在 `local/docker-data-dev/`，可随意破坏；prod 数据在 `local/docker-data/`，勿动。**
 
+### 5.1.1 ★ Ollama 是开发与生产的共同依赖（2026-09 线上事故教训）
+
+- **生产容器不跑 Ollama**：prod 后端环境变量是 `OLLAMA_HOST=http://host.docker.internal:11434`、`LLM_MODEL=qwen3:1.7b`，
+  即**生产问答完全依赖宿主机（Windows）上的 Ollama**。宿主机 Ollama 一停，生产每条提问都 **HTTP 500**（2026-09 实际发生过一次）。
+- **必须绑 `0.0.0.0`**：Ollama 默认只监听 `127.0.0.1`，容器**永远连不上**；必须 `OLLAMA_HOST=0.0.0.0:11434` 启动。
+- **自启已配置（无需管理员权限、且完全无窗口）**：
+  1. **静默启动器** `local\脚本\启动Ollama服务.vbs`（VBS，`sh.Run "...ollama.exe serve", 0` → 窗口样式 0 = 不可见；幂等：已在跑就直接退出；路径用 `WScript.ScriptFullName` 相对定位，避免中文路径编码问题）；
+  2. 启动文件夹快捷方式 `%APPDATA%\Microsoft\Windows\Start Menu\Programs\Startup\OllamaServe.lnk`
+     → 指向 `wscript.exe //B "...\启动Ollama服务.vbs"`（登录自启）；
+  3. 计划任务 `OllamaServeWatch`（每 15 分钟触发同一 VBS，`schtasks` 建的当前用户任务，无需提权）。
+  （`schtasks /SC ONLOGON` 需要管理员，不可用；启动文件夹是等效替代。）
+- **★ 必须无窗口**：用户明确要求"不要在桌面出现 Ollama 窗口"。**禁止用 `start /min`**（会留一个最小化控制台在任务栏）；
+  必须用 VBS `Run(..., 0, False)`。验证方式：`Get-Process ollama | Select MainWindowHandle` → **0 = 无窗口**。
+- **脚本要点**：`local\脚本\启动Ollama服务.cmd` 用 `start /min` 让任务立刻返回、Ollama 独立运行
+  （否则计划任务超时会连带杀掉 Ollama）；内容保持 **ASCII**（cmd 代码页安全），路径用 `%~dp0..\ollama\ollama.exe` 相对定位，避免中文路径编码问题。
+- **排查口诀**：生产问答 500 → 先看 `netstat -ano | findstr :11434`；没监听就 `schtasks /Run /TN "OllamaServeWatch"`，2 秒即恢复。
+
+### 5.1.2 ★★ 生产容器环境变量：单一来源 `/opt/maintain/env.prod`（2026-09-15 规范化）
+
+- **规范**：生产后端所有环境变量（`OLLAMA_HOST / LLM_MODEL / EMBED_MODEL / QDRANT_URL / DB_URL / CODER_*`）
+  **只写在容器内 `/opt/maintain/env.prod`**（chmod 600），由 `/opt/start.sh` 用
+  `set -a; . /opt/maintain/env.prod; set +a` 加载；**start.sh 里不再内联任何变量**。
+  仓库副本：`deploy/prod/{env.prod,start.sh,restart-backend.sh,verify_prod.py,README.md}`。
+- **容器内脚本**：`/opt/start.sh`（启动编排 + `[ENV]`/`[OLLAMA]` 前置自检）、
+  `/opt/restart-backend.sh`（后端幂等重启；改 env.prod 后用它生效，**不必重启容器**）。
+- **禁止的判断方式**：`docker inspect .Config.Env` **只显示 PATH**，别据此判断"变量丢了"；
+  要看后端进程：`docker exec maintain-ubuntu sh -c "pid=$(pgrep -f '[u]vicorn app.main'|head -1); tr '\0' '\n' < /proc/$pid/environ | grep -E '^(OLLAMA|LLM|CODER|DB|QDRANT)'"`。
+  （`pkill` 必须用 `'[u]vicorn'` 方括号写法，否则会匹配并杀掉自己的 shell。）
+- **事故复盘（2026-09-15）**：start.sh 内联变量时**漏了 `CODER_*`** → 前端切 DeepSeek 模式 →
+  `_stream_llm()` 抛 `RuntimeError: 未配置 DeepSeek Key` → **SSE 断流** → nginx 记
+  `upstream prematurely closed connection` → 浏览器只显示 **"请求失败：network error"**。
+- **四层加固**：① 变量抽到 env.prod（容器重建不再漏项）；② start.sh 前置自检并在启动日志明确报错；
+  ③ 代码 `main.py::_ensure_provider_ready()` 在**建立 SSE 之前**返回 400 明确文案；
+  ④ 健康巡检任务 **`MaintainProdHealth`**（每 15 分钟）——Ollama 掉线自动静默拉起、后端不可用自动
+  `/opt/restart-backend.sh`，日志 `local\backup\prod_health.log`（实测演练：双杀 → 一条日志两处自愈）。
+- **一键体检**：`python deploy\prod\verify_prod.py`（18 项：容器/端口/进程变量/Ollama 连通/nginx/两种模型真实提问），
+  `--quick` 跳过 LLM 调用。**任何生产改动后必跑。**
+- **排查映射**：前端"网络错误" → 先看 `docker exec maintain-ubuntu tail -30 /tmp/backend.log`（后端异常）
+  + `tail -20 /var/log/nginx/error.log`（`upstream prematurely closed connection` = 后端崩，502/504 = 上游不可达）。
+
 ### 5.2 启动步骤
 ```powershell
 # 方式 A：一键脚本（推荐）
@@ -110,8 +169,14 @@ python deploy\dev\init_dev_env.py   # 重置 6 租户 + 通用39 + 全文33 + �
 
 ### 5.4 停止
 ```powershell
-local\脚本\停止服务.bat    # 停 5174/8000 + dev 容器
+local\脚本\停止服务.bat    # 停 5174/8000 + dev 容器（★ 默认不停 Ollama：生产也依赖它）
 ```
+
+> **启动/停止脚本现状（2026-09-15 重写）**：`.bat` 只是**纯 ASCII 壳**，真逻辑在
+> `local\脚本\dev_up.ps1` / `dev_down.ps1`（UTF-8 **带 BOM**，中文安全）。
+> 旧版 `.bat` 在批处理里直接写中文 + `chcp 65001`，实测被 cmd 拆错行导致"启动卡死"，原因见 §9。
+> 启动脚本会**轮询就绪**（PG `pg_isready` → Qdrant `/healthz` → 后端 `/health` → 前端 5174），
+> 每步打印进度点；后端/前端输出分别落到 `local\backup\dev_backend.log` / `dev_frontend.log`。
 
 ## 6. 验证开发环境正常（全链路冒烟）
 
@@ -160,11 +225,53 @@ curl -s -o /dev/null -w '%{http_code}' http://127.0.0.1:5174/    # 200
 | Windows 卷权限 | 容器 PG 数据卷重启后若 777 → 容器内 `chmod 700 /var/lib/postgresql/14/main && chown -R postgres:postgres`（start.sh 已内置） |
 | 内存不足 | 若 embed 500，查是否有残留 llama-server.exe 僵尸进程占用内存，杀掉即可 |
 | Ollama 模型 | 需要 bge-m3(embedding 必装) + qwen3:1.7b（默认对话模型） |
+| 脚本编码 | `.bat` 必须纯 ASCII、`.ps1` 带中文必须存 UTF-8 **BOM**、`.sh` 必须 LF；不要 chcp —— 见 §9（2026-09-15 两次真实事故） |
+| 用 PowerShell 调接口测中文 | PS 5.1 的 `Invoke-RestMethod -Body <字符串>` 会把中文按 Latin-1 发出去 → 后端收到乱码 → 表现为"检索 0 命中、金额为空"。**测中文请求用 Python**（`json.dumps(..., ensure_ascii=False).encode('utf-8')`），现成脚本 `local\backup\dev_smoke.py`、`services\maintain-saas\scripts\llm_fallback_check.py` |
+| 通配符找脚本 | `Get-ChildItem -Filter '*.ps1' \| Select-Object -First 1` 这类"取第一个"在同目录新增脚本后**会抓错**（实测：登录自愈误跑 `daily_backup.ps1` 3 次；巡检差点抓到自愈脚本）。显式传路径，或按名字里的 ASCII 关键词过滤（如 `-match 'Ollama'`） |
+| 技能文件有两份 | 工作区 `skills\<name>\SKILL.md`（入库、团队共享）与 `~\.dsh\skills\<name>\SKILL.md`（**实际被加载**）。改完请两边同步，否则新会话读不到：`powershell -File local\脚本\tools\sync_skills.ps1` |
 
 ## 8. 关键约定
 
+- **★ 提交与部署必须先经用户确认（2026 用户明确要求）**：任何 `git commit`/`git push`、生产部署（docker cp/镜像重建/容器重启/写生产数据 seed）都必须等用户本轮明确说"提交/部署/发布"；未确认一律不做；自动续跑中"规划含提交部署"不算确认。部署流程见技能 `maintain-saas-deploy`，其开头有同一条铁律。
+- **★ 禁止未经授权连接外部服务器（2026 用户明确要求）**：不主动 SSH/连接任何外部主机（如 121.5.114.184:22222）；只读巡检也必须在用户当轮明确授权后进行；授权后的凭据/脚本用完即删，不留明文于工作区；用户说"断开/不允许连接"立即断开并清理。用户自有的 SSH 会话（如 Xshell）不得代关。
 - 集合命名：`collection_tenant_{code}`，服务端解析，客户端不可指定
+- **前端页面布局（新模块必须遵守）**：除「病害问答」ChatView 外，所有页面统一「flex 占满 .content + 四周固定 20px 边距 + 页面不整页滚动（超高内容内部滚动）+ 禁止 max-width 整页居中」；新模块照此实现。规范见 `docs/前端页面布局规范.md`（已在 views 样式注释中引用）
 - 向量维度 1024（bge-m3），换模型需重建索引
 - 生产/开发统一 LLM_MODEL=qwen3:1.7b（qwen3.5:4b 为备选大模型）
 - 元数据库：dev/prod 均为 PostgreSQL（DB_URL 前缀 postgresql://），SQLite 仅历史
 - 端口冲突时先查 `netstat -ano | findstr :端口`
+
+## 9. Windows 脚本编码规范（2026-09-15 两次真实事故总结）
+
+### 9.1 铁律
+
+| 文件类型 | 规矩 | 不遵守的后果（实测） |
+|---|---|---|
+| `.bat` / `.cmd` | **内容必须 0 个非 ASCII 字节**；业务逻辑不要写在批处理里 | cmd 按"当前代码页"逐字节读文件：中文 Windows 双击是 936，脚本里再有 `chcp 65001` 就会丢字节/拆行，报 `'d' is not recognized`、`'|' was unexpected` 这类错 → 脚本半路死掉、窗口停在 `pause` → 用户看到的就是"**启动卡死**" |
+| `.ps1` | 含中文必须存 **UTF-8 带 BOM**（PS 5.1 认 BOM）；否则内容保持纯 ASCII | 无 BOM 时 PS 5.1 按 ANSI 解码 → 中文乱码，写日志时还会抛 `UnicodeEncodeError` |
+| 进容器执行的 `.sh` | **LF 行尾** + UTF-8（`.gitattributes` 已配 `*.sh text eol=lf`） | `#!/bin/bash\r` 直接 `bad interpreter` |
+| 任何脚本 | **不要在脚本里 `chcp`**，也不要假定控制台编码 | 代码页属于调用方，脚本改不动调用方，只会让自己解析崩 |
+
+### 9.2 本仓库现行（已验证可用）
+
+- 启动/停止：`启动开发服务.bat`/`启动服务.bat`/`停止服务.bat`（纯 ASCII 壳）→ `dev_up.ps1` / `dev_down.ps1`（UTF-8 BOM，中文逻辑）
+- 巡检/备份：`生产健康巡检.ps1`、`daily_backup.ps1`（纯 ASCII，日志行也是 ASCII）
+- 容器脚本：`deploy/prod/*.sh`（LF、UTF-8），改完用 `deploy/prod/apply.ps1` 回灌（它会做 CRLF→LF）
+- 排查顺序：脚本行为诡异 → **先怀疑编码/代码页**，再怀疑逻辑
+
+### 9.3 同类坑：不要用 PowerShell `>` 接 docker 输出（备份事故）
+
+- PS 5.1 的 `>` 默认写 **UTF-16LE**，并把 docker 的 UTF-8 输出**按 GBK 解码**后落盘 → 中文数据二次毁坏
+  （`一师道路养护` → `涓€甯堥亾璺吇鎶?`）。此前 7 份 PG 备份**全部不可恢复**且 6 天无人发现。
+- 正解：容器内 `pg_dump --encoding=UTF8 -f /tmp/x.sql` → `docker cp` 取回；
+  校验必须 `psql -v ON_ERROR_STOP=1` **真恢复一遍**再比对行数（`deploy/prod/README.md` §八）。
+
+### 9.4 养护数据现状（做"成因分析/养护归因"前必须知道）
+
+- BVR 侧 `bvr_t_repair_info`（维修信息）、`bvr_t_risk_maintenance_plan`（养护计划）等**都是空表**
+  （结构在、0 行，是留给未来回写的落点）；本地只有 `patrol_risk_point.dispose_type`（hneg 覆盖 **14%**）
+  与坑槽日报（24 天、52 个坑槽）。
+- 影响：任何依赖"养护历史"的分析（如病害成因分析里区分"新发 vs 修补失效"）**目前缺真实数据支撑**，
+  只能近似；补齐要么靠对方回填工单，要么靠我方工具回写。
+- 探查脚本（只读，凭据走 `BVR_DB_URL`）：`services\maintain-saas\scripts\bvr_maintenance_probe.py`
+

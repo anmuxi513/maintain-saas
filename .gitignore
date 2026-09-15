@@ -55,3 +55,6 @@ secret.env
 **/secret.env
 *_secret.env
 deploy/prod/env.prod.local
+
+# ---------- DSH 运行时状态（服务管理插件的运行配置，本机私有） ----------
+.dsh/

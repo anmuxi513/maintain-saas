@@ -226,3 +226,5 @@ Get-Content local\backup\backup.log -Tail 20    # 期望：PG restore self-test:
   2. **psql 恢复必须加 `-v ON_ERROR_STOP=1`**：否则遇错继续、退出码仍为 0，坏备份会被当成好的。
 - 恢复自检靠"临时 PG 集群"（`maintain` 角色没有 createdb 权限，不能建临时库）：initdb → 恢复 → 逐表比对行数。
 - 部署前若发现 `VERIFY FAIL` / `checksum` 异常：**先查备份，再动生产**。
+- 写脚本前先看编码规范：**`.bat` 纯 ASCII、`.ps1` 带中文要 UTF-8 BOM、容器内 `.sh` 必须 LF、脚本里不要 `chcp`**
+  （见技能 `maintain-saas-dev` §9，2026-09-15 两次真实事故：批处理拆行导致"启动卡死"、`>` 重定向让备份全废）。
