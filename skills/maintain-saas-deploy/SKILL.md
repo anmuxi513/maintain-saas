@@ -175,9 +175,33 @@ python deploy\prod\verify_prod.py
    `scripts/vector_fallback_check.py`（宿主机/容器内均可跑，14 项）。
    ⚠️ 部署 retrieval 改动后务必回归"正常态命中数"（hneg 正常 general=3/tenant=3）。
 3. **启动自检**：`/opt/start.sh` 打印 `[ENV]`（必需变量、密钥 injected）与 `[OLLAMA]`（宿主可达性）行。
-4. **巡检自愈**：任务 `MaintainProdHealth` 每 15 分钟检查 Ollama/后端，异常自动拉起并写 `local\backup\prod_health.log`。
+4. **巡检自愈**：任务 `MaintainProdHealth` 每 15 分钟检查（**Docker 引擎 → 容器 → Ollama → 后端**），
+   异常自动拉起并写 `local\backup\prod_health.log`；另有登录后自愈 `LoginSelfHeal.lnk`（静默跑一次巡检）。
 
 > 注意：巡检周期内 Ollama 掉线属"已降级可答"状态（检索质量下降），15 分钟内会被自动拉起。
+
+## 6.6 宿主重启后的恢复链（重要，2026-09-15 事故）
+
+**事故证据**：09-14 20:34 Windows Update 无人值守重启 → 直到 09-15 08:45 才有人登录 →
+Docker Desktop / Ollama / 容器约 12 小时未运行。本机是 Windows 10 Home，
+Docker Desktop（`HKCU\Run`）与 Ollama（启动文件夹）都是**登录会话级自启**。
+
+**恢复链**（登录后应完全自动）：开机 →（自动）登录 → Docker Desktop → WSL2 引擎 →
+容器（`restart=unless-stopped`）→ 容器内 `/opt/start.sh` 拉起 PG/Qdrant/后端/nginx；
+Ollama 由启动文件夹 VBS 起；三者任一滞后/失败由巡检与登录自愈补齐。
+
+**判据与排查**：
+
+```bash
+docker inspect -f '{{.State.Running}} {{.State.StartedAt}}' maintain-ubuntu   # 容器何时起来的
+docker version --format '{{.Server.Version}}'                                  # 引擎是否在
+docker start maintain-ubuntu                                                   # 容器被停掉时手动拉起
+```
+
+- 若"无人登录"：`Winlogon\AutoAdminLogon` 必须为 1（账号无密码 → 不存密码）。
+  脚本：`local\脚本\enable_autologon.ps1`（**需管理员**，会弹 UAC）。
+- 未开启自动登录时，**任何无人值守重启都会让生产停到有人登录为止**（这是已知残余风险）。
+- 部署后/重启后验证：`python deploy\prod\verify_prod.py`（20 项）。
 
 ## 7. 何时需要额外做 seed
 

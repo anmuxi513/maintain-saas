@@ -130,4 +130,46 @@ nginx 记 `upstream prematurely closed connection` → 浏览器只显示"网络
    - ⚠️ 历史提交 `c9eb9cd` 里曾包含过明文 Key（仅本地仓库，未 push）。若本仓库要外发/上远端，请**先吊销并更换该 Key**，或改写该提交历史。
    - 建议后续择机做一次**密钥轮换**（DeepSeek 控制台新建 Key → 更新 `local\secrets\prod_secret.env` → `apply.ps1`）。
 2. **代码部署流程**：生产目前仍是旧代码（`/api/v1/price-lists`、`/api/v1/patrol/*` 未上线）；需要时走 `maintain-saas-deploy` 技能流程，并在部署后跑 `verify_prod.py`。
-3. **降级可视化**：前端"已自动改用本地模型"提示已接入（`ChatView.vue` + `stores/chat.js`），部署新代码后可见。
+3. **降级可视化**：前端"已自动改用本地模型"/"向量检索通道不可用"提示已接入（`ChatView.vue` + `stores/chat.js`），部署新代码后可见。
+
+## 七、重启兜底（无人值守恢复）
+
+**已发生的真实事故（本机日志证据）**：2026-09-14 20:34 Windows Update（TrustedInstaller/MoUsoCoreWorker）
+无人值守重启 → 之后**直到 2026-09-15 08:45:45 才出现交互登录会话**（TerminalServices 事件 ID 21）
+→ Docker Desktop / Ollama / 生产容器在这约 12 小时里全部未运行（容器 `StartedAt` 也在次日）。
+
+**为什么**：本机是 Windows 10 Home，Docker Desktop（`HKCU\Run`）与 Ollama（启动文件夹快捷方式）
+都是**登录会话级自启**；而 `Winlogon\AutoAdminLogon=0`，账号虽然"无需密码"
+（`net user` → Password required = No），开机仍停在登录界面等人工操作。
+
+### 已落地的三层（无需管理员）
+
+| 层 | 内容 | 演练结果 |
+|---|---|---|
+| ① 容器自恢复 | 容器 `restart=unless-stopped`；容器 `CMD=/opt/start.sh` 会拉起 PG/Qdrant/后端/nginx | `docker stop` → 巡检 `FIX container:stopped->started`，18 项体检全绿 |
+| ② 巡检升级 | `生产健康巡检.ps1` 新增：Docker 引擎没起 → 自动启动 Docker Desktop（等待≤3 分钟）；容器没起 → `docker start` 并等后端就绪；Ollama/后端逻辑不变 | 演练通过（日志见 `local\backup\prod_health.log`） |
+| ③ 登录后自愈 | 启动文件夹新增 `LoginSelfHeal.lnk` → `local\脚本\logon_selfheal.vbs`（等 45s 让桌面/Docker 稳定，再**静默**跑一次巡检） | 手动触发 → 日志新增 `OK docker=up container=up ollama=up backend=up`，无可见窗口 |
+
+### 还差一步（需要管理员权限 / UAC）
+
+`AutoAdminLogon` 只能写 `HKLM`。账号无密码，所以**不会存储任何密码**（`DefaultPassword` 写空串），风险极低。
+脚本已备好：`local\脚本\enable_autologon.ps1`（只改 5 个 Winlogon 值，可逆）。
+
+任选一种方式执行（会弹 UAC，点"是"）：
+
+```powershell
+# 方式一：以管理员身份运行 PowerShell，然后
+powershell -NoProfile -ExecutionPolicy Bypass -File "local\脚本\enable_autologon.ps1"
+
+# 方式二：验证（无需管理员）
+Get-ItemProperty 'HKLM:\SOFTWARE\Microsoft\Windows NT\CurrentVersion\Winlogon' |
+    Select-Object AutoAdminLogon,DefaultUserName,DefaultDomainName,AutoLogonCount
+# 期望：AutoAdminLogon=1、DefaultUserName=cc、DefaultDomainName=<计算机名>、无 AutoLogonCount
+```
+
+脚本会把结果写到 `local\backup\autologon_result.txt`。**改完后建议做一次真实重启验证**：
+重启后不碰键盘鼠标，观察 3~5 分钟内 `http://192.168.203.192:8090` 是否自动可用
+（容器/后端恢复可见 `docker inspect -f '{{.State.StartedAt}}' maintain-ubuntu`）。
+
+> 若决定不做自动登录，则必须接受：**每次无人值守重启后，生产要等有人登录才会恢复**。
+> 缓解手段：Windows 设置里把"活动时间"设长/暂停自动更新（减少夜间自动重启），或把生产迁到常开的 Linux 主机。
