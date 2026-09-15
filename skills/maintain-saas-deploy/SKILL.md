@@ -211,3 +211,18 @@ docker start maintain-ubuntu                                                   #
   ```
   （同样从 env 文件取变量，避免内联漏项）
 - **已有数据的常规升级**：不要 seed（会清空重建，覆盖用户上传的台账案例）！只在确认集合空/首次部署时 seed。
+
+## 8. 备份（动手部署前先确认它是好的）
+
+```powershell
+Get-Content local\backup\backup.log -Tail 20    # 期望：PG restore self-test: PASS / checksum ok / empty=0
+```
+
+- 备份脚本：`local\脚本\daily_backup.ps1`（计划任务 `MaintainDailyBackup`，每日 02:00）。
+  **只改这一个**；`每日自动备份.ps1` 现在只是薄封装（曾是重复实现）。
+- 两个必须遵守的写法（2026-09-15 踩过，详见 `deploy/prod/README.md` §八）：
+  1. **不要用 PowerShell `>` 接 docker 输出**：会写成 UTF-16 **并把 UTF-8 中文按 GBK 毁掉**。
+     正解：容器内 `pg_dump -f /tmp/x.sql` → `docker cp` 取回。
+  2. **psql 恢复必须加 `-v ON_ERROR_STOP=1`**：否则遇错继续、退出码仍为 0，坏备份会被当成好的。
+- 恢复自检靠"临时 PG 集群"（`maintain` 角色没有 createdb 权限，不能建临时库）：initdb → 恢复 → 逐表比对行数。
+- 部署前若发现 `VERIFY FAIL` / `checksum` 异常：**先查备份，再动生产**。

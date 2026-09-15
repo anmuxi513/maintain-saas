@@ -173,3 +173,62 @@ Get-ItemProperty 'HKLM:\SOFTWARE\Microsoft\Windows NT\CurrentVersion\Winlogon' |
 
 > 若决定不做自动登录，则必须接受：**每次无人值守重启后，生产要等有人登录才会恢复**。
 > 缓解手段：Windows 设置里把"活动时间"设长/暂停自动更新（减少夜间自动重启），或把生产迁到常开的 Linux 主机。
+
+## 八、备份与恢复（2026-09-15 大修）
+
+### 数据在哪（先说清，避免误判"数据没备份"）
+
+| 数据 | 位置 | 备份方式 |
+|---|---|---|
+| 向量知识/台账/案例 | 容器内 Qdrant（`collection_*`，35 个集合，6 个非空） | 每集合 snapshot → `local\backup\maintain-qdrant-prod-<时间戳>\`（约 65 MB/集合） |
+| 元数据（租户等） | 容器内 PostgreSQL `maintain` 库 | `pg_dump` → `local\backup\maintain-pg-prod-<时间戳>.sql`（当前仅 `tenants` 一张表 29 行） |
+| BVR 台账原始数据 | **远端** BVR PG（121.5.114.184，只读） | 不在本项目备份范围（对方负责） |
+| `maintain-saas/data/maintain.db` | 容器内 9/1 的 SQLite 残留 | **已无代码使用**，不是数据来源，别被它误导 |
+
+> 新代码部署后 PG 会多出 `price_lists` / `price_items`（以及巡查相关表），`pg_dump` 导整库，自动覆盖。
+
+### 2026-09-15 发现：之前 7 份备份全部不可用（双重损坏）
+
+1. **编码错**：脚本用 PowerShell 的 `>` 重定向接 `docker exec pg_dump`，PS 5.1 会写成 **UTF-16LE（BOM `FF FE`）**
+   → `psql -f` 无法恢复（只有 `\x00` 满屏）。
+2. **更致命——中文乱码**：PS 按控制台 **GBK** 解码 docker 的 UTF-8 输出后再落盘，
+   数据被"二次编码"毁掉：`一师道路养护` → `涓€甯堥亾璺吇鎶?`。这类 dump **结构在、数据错**，恢复出来行数都不对。
+3. **零校验**：没有任何步骤验证备份可恢复，所以坏了 6 天没人知道。
+
+### 现在的流程（`local\脚本\daily_backup.ps1`，计划任务 `MaintainDailyBackup` 每日 02:00）
+
+1. **容器内** `pg_dump --encoding=UTF8 -f /tmp/...` → `docker cp` 取回（字节级一致，**无 BOM**）；
+   落盘后先查首字节，若是 UTF-16 直接报 `ENCODING ERROR`。
+2. **每天做一次真恢复测试**：用 `initdb` 在 /tmp 起一个**临时 PG 集群**（端口 55432，仅本机，
+   用完即毁）→ `psql -v ON_ERROR_STOP=1 -f` 恢复 → 与生产库**逐表比对行数** → 日志写
+   `VERIFY PASS` / `VERIFY FAIL`。
+   （注意：`maintain` 角色没有 createdb 权限，所以不能"建个临时库"恢复，只能用临时集群；
+   另外没加 `ON_ERROR_STOP` 时 psql 遇错继续且退出码仍是 0，会把坏备份当成功。）
+3. **Qdrant 快照**：逐集合 `POST /snapshots` → `docker cp` → 与 Qdrant 报告的 **sha256 比对**
+   （日志 `checksum ok`）→ 删除容器内快照腾空间；空集合跳过。
+4. 保留 7 天（文件与目录都清）。
+
+### 怎么确认备份是好的
+
+```powershell
+Get-Content local\backup\backup.log -Tail 20        # 关键三行：
+#   PG dump OK: ... (5.1 KB, UTF-8/plain)
+#   PG restore self-test: PASS
+#   Qdrant snapshots OK: 6 collections -> ... (empty=0)     每个集合应显示 checksum ok
+```
+
+### 真出事时怎么恢复
+
+```bash
+# ① PostgreSQL：把 dump 拷进容器，用 postgres 超级用户恢复进新建库
+docker cp local\backup\maintain-pg-prod-<时间戳>.sql maintain-ubuntu:/tmp/restore.sql
+docker exec -u postgres maintain-ubuntu bash -lc \
+  "psql -p 5432 -c 'create database maintain_restore' && psql -v ON_ERROR_STOP=1 -d maintain_restore -f /tmp/restore.sql"
+
+# ② Qdrant：上传快照恢复（或 POST /collections/<name>/snapshots/recover）
+#    快照文件在 local\backup\maintain-qdrant-prod-<时间戳>\<collection>.snapshot
+```
+
+⚠️ **历史备份（2026-09-15 之前）不可依赖**：`maintain-pg-prod-20260909..20260914*.sql` 已就地转码成
+UTF-8，但中文数据仍是 GBK 乱码；只能勉强取回英文/数字字段（id、code、collection、created_at）。
+真要恢复那段时间的租户数据，请以 Qdrant 快照 + 远端 BVR 为准。
