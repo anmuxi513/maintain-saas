@@ -35,6 +35,11 @@ const router = createRouter({
       name: 'coder',
       component: () => import('../views/CoderView.vue'),
     },
+    {
+      path: '/cause',
+      name: 'cause',
+      component: () => import('../views/CauseView.vue'),
+    },
     // ---- 巡查数据模块（BVR 巡查数据）----
     {
       path: '/patrol',

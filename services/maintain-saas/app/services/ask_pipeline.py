@@ -272,8 +272,9 @@ def _fallback_reason(exc: BaseException) -> str:
     return f"{type(exc).__name__}: {exc}".replace("\n", " ")[:200]
 
 
-def _chat_deepseek(prompt: str, max_tokens: int | None = None) -> dict:
-    """DeepSeek 直出（OpenAI 兼容，thinking 关闭，同编码专家已验证链路）"""
+def _chat_deepseek(prompt: str, max_tokens: int | None = None, json_mode: bool = False) -> dict:
+    """DeepSeek 直出（OpenAI 兼容，thinking 关闭，同编码专家已验证链路）
+    json_mode=True 时要求返回严格 JSON 对象（用于成因分析等结构化出参）。"""
     if not config.CODER_API_KEY:
         raise RuntimeError(FALLBACK_NO_KEY)
     payload = {
@@ -283,6 +284,8 @@ def _chat_deepseek(prompt: str, max_tokens: int | None = None) -> dict:
         "stream": False,
         "thinking": {"type": "disabled"},
     }
+    if json_mode:
+        payload["response_format"] = {"type": "json_object"}
     if max_tokens:
         payload["max_tokens"] = max_tokens
     req = urllib.request.Request(
@@ -461,10 +464,12 @@ def _chat_local(prompt: str, max_tokens: int | None = None) -> dict:
     }
 
 
-def call_llm(prompt: str, max_tokens: int | None = None, provider: str = "local") -> dict:
+def call_llm(prompt: str, max_tokens: int | None = None, provider: str = "local",
+             json_mode: bool = False) -> dict:
     """非流式 LLM 直出，返回值额外带 provider/fallback/fallback_reason。
     **优雅降级**：provider=deepseek 但未配置 Key 或调用失败 → 自动改用本地模型，
     接口仍然正常返回（不再抛 400/500）；只有本地模型也不可用时异常才会上抛。
+    json_mode=True：要求严格 JSON 出参（仅 deepseek 生效；本地模型忽略该标志）。
     """
     if provider == "deepseek":
         if not deepseek_ready():
@@ -474,7 +479,7 @@ def call_llm(prompt: str, max_tokens: int | None = None, provider: str = "local"
                         "fallback_reason": FALLBACK_NO_KEY})
             return res
         try:
-            res = _chat_deepseek(prompt, max_tokens)
+            res = _chat_deepseek(prompt, max_tokens, json_mode=json_mode)
             res.update({"provider": "deepseek", "fallback": False})
             return res
         except Exception as exc:  # noqa: BLE001

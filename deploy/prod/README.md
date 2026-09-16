@@ -124,13 +124,31 @@ nginx 记 `upstream prematurely closed connection` → 浏览器只显示"网络
 | 接口 404（新功能缺失） | `docker exec maintain-ubuntu ls -l /opt/maintain/maintain-saas/app/services/` | 生产还是旧代码，需部署 |
 | 变量疑似丢失 | 后端进程 `/proc/<pid>/environ` | 别用 `docker inspect .Config.Env` 判断 |
 
-## 六、待办建议
+## 六、生产现状与待办
 
-1. ~~密钥治理~~ ✅ **已完成**（2026-09-15）：`CODER_API_KEY` 移出 `env.prod`，改由 `secret.env`（600）/ 容器环境变量注入，`apply.ps1` 一键回灌；仓库内只留 `secret.env.example` 模板。
-   - ⚠️ 历史提交 `c9eb9cd` 里曾包含过明文 Key（仅本地仓库，未 push）。若本仓库要外发/上远端，请**先吊销并更换该 Key**，或改写该提交历史。
-   - 建议后续择机做一次**密钥轮换**（DeepSeek 控制台新建 Key → 更新 `local\secrets\prod_secret.env` → `apply.ps1`）。
-2. **代码部署流程**：生产目前仍是旧代码（`/api/v1/price-lists`、`/api/v1/patrol/*` 未上线）；需要时走 `maintain-saas-deploy` 技能流程，并在部署后跑 `verify_prod.py`。
-3. **降级可视化**：前端"已自动改用本地模型"/"向量检索通道不可用"提示已接入（`ChatView.vue` + `stores/chat.js`），部署新代码后可见。
+### 6.1 生产现状（2026-09-15 全量部署后）
+
+| 项 | 状态 |
+|---|---|
+| 代码 | ✅ **已是最新**：细目清单、巡查数据、病害成因分析三个模块全部上线（此前 404 的 `/api/v1/price-lists`、`/api/v1/patrol/*`、`/api/v1/cause/*` 现均 200） |
+| 前端 | ✅ `/opt/maintain/frontend_dist` 为新构建（含 `CauseView` 等新页面；hash 路由，如 `http://192.168.203.192:8090/#/cause`） |
+| 数据 | ✅ 已同步：`patrol_risk_point` 101,614 · `patrol_risk_daily` 4,525 · `patrol_check_task` 4,725 · `patrol_advice_log` 48 · `price_items` 294 · `weather_daily` 7,822（mock）· `holiday_calendar` 320（mock）；Qdrant 租户案例 `collection_tenant_hneg` 119 / `blcd` 46 |
+| 密钥治理 | ✅ `secret.env`(600) 注入，`env.prod` 无明文（`git log --all -S` 校验：明文 Key 已从全部历史抹除，无命中） |
+| 体检 | ✅ `verify_prod.py` **20/20** |
+| 回滚点 | 容器内 `maintain-saas.bak` + `frontend_dist.bak`；库表快照 `local\backup\prod_before_sync.sql` |
+
+### 6.2 待办
+
+1. **密钥轮换**：DeepSeek Key 曾在历史提交里明文出现过（已从 git 历史抹除，仓库未外发），
+   建议在控制台新建 Key → 更新 `local\secrets\prod_secret.env` → 跑 `apply.ps1`。
+2. **真实气象接入**：成因分析当前的降雨/温度/节假日是 **mock**（`data_source=mock`，接口与页面都带水印）；
+   接入真实数据只需按 `region_code+day` 覆盖 `weather_daily` 并改 `data_source='real'`，**算法层不用改**。
+3. **`risk_time` 口径**：病害时间呈批次分布（Top3 天占 32~66%），滞后类结论不可作为因果证据 →
+   需向 BVR 确认是"发现时间"还是"录入/复核时间"，或索取"发现时间"字段（成因分析已自动判定并声明）。
+4. **方向/车道/几何量**：台账缺这三项，`bvr_t_repair_info`/`bvr_t_risk_maintenance_plan` 为空表 →
+   "短期失效 vs 中长期复发""重复维修路段"两条分层能力只能近似。
+5. **批量分析**：`/api/v1/cause/batch` 单批上限 3 段（367 段 × 15s ≈ 1.5h）；需要全量跑时改后台队列 + 断点续跑。
+
 
 ## 七、重启兜底（无人值守恢复）
 
@@ -252,3 +270,55 @@ docker exec -u postgres maintain-ubuntu bash -lc \
 ⚠️ **历史备份（2026-09-15 之前）不可依赖**：`maintain-pg-prod-20260909..20260914*.sql` 已就地转码成
 UTF-8，但中文数据仍是 GBK 乱码；只能勉强取回英文/数字字段（id、code、collection、created_at）。
 真要恢复那段时间的租户数据，请以 Qdrant 快照 + 远端 BVR 为准。
+
+## 九、数据同步（dev → prod，2026-09-15 首次执行）
+
+**场景**：生产库是空的（或无台账数据），而开发库里已有从 BVR 同步来的台账 → 需要把**数据**搬过去
+（代码部署不含数据；`sync_patrol_data.py` 需要 BVR 凭据，没有凭据时走本节办法）。
+
+### 9.1 PostgreSQL 台账
+
+```powershell
+$T='--table=patrol_risk_point --table=patrol_risk_daily --table=patrol_pothole_daily --table=patrol_check_task --table=patrol_advice_log --table=bvr_risk_type_map --table=bvr_dict'
+# 1) 写库前先备份生产侧（数据快照）
+docker exec -e PGPASSWORD=maintain123 maintain-ubuntu bash -c "pg_dump -h 127.0.0.1 -U maintain -d maintain --data-only $T -f /tmp/prod_before_sync.sql"
+docker cp maintain-ubuntu:/tmp/prod_before_sync.sql local\backup\prod_before_sync.sql
+# 2) 从 dev 导出（--column-inserts 便于跨库可读）
+docker exec -e PGPASSWORD=maintain123 maintain-dev-pg bash -c "pg_dump -h 127.0.0.1 -U maintain -d maintain --data-only --column-inserts $T -f /tmp/patrol_sync.sql"
+docker cp maintain-dev-pg:/tmp/patrol_sync.sql local\backup\patrol_sync.sql
+# 3) 拷入生产 → 清空目标表 → **单事务**导入（要么全成要么全回滚）
+docker cp local\backup\patrol_sync.sql maintain-ubuntu:/tmp/patrol_sync.sql
+docker exec -e PGPASSWORD=maintain123 maintain-ubuntu psql -h 127.0.0.1 -U maintain -d maintain -v ON_ERROR_STOP=1 -c "truncate patrol_risk_point, patrol_risk_daily, patrol_pothole_daily, patrol_check_task, patrol_advice_log, bvr_risk_type_map, bvr_dict"
+docker exec -e PGPASSWORD=maintain123 maintain-ubuntu psql -h 127.0.0.1 -U maintain -d maintain -1 -v ON_ERROR_STOP=1 -q -f /tmp/patrol_sync.sql
+```
+
+实测：101,614 + 9,700 行，**40.7 秒**导入完成（含序列 setval）。
+
+### 9.2 Qdrant 租户案例向量
+
+按 id 幂等补差（不覆盖生产已有）。脚本：`local\backup\sync_qdrant_tenants.py`（本机，git 忽略）
+
+```powershell
+python local\backup\sync_qdrant_tenants.py            # dry-run 看差异
+python local\backup\sync_qdrant_tenants.py --apply    # 执行（dev 6335 → prod 6333）
+```
+
+实测：`collection_tenant_blcd` 0→46、`collection_tenant_hneg` 5→119。
+
+### 9.3 ★ 三个必须知道的坑（都踩过）
+
+| 坑 | 现象 | 处理 |
+|---|---|---|
+| **建表缺列** | 新部署到空库后导入报 `column "category" of relation "bvr_risk_type_map" does not exist` | 该表 9 个列（category/record_count/level1_name/level2_name/level3_name/link_flag/risk_type_id/accociation_day/accociation_mile）原先只在**同步函数的 ALTER** 里补 → 已修复 `patrol_store.py` 的 `CREATE TABLE`（2026-09-15），旧库仍由 ALTER 兜底 |
+| **半途失败留下脏数据** | 第一次导入在 bvr_dict 处报主键冲突（`duplicate key ... bvr_dict_pkey`） | 首轮失败时前面的表已 autocommit 落库 → **每轮导入前先 truncate，并用 `psql -1` 单事务** |
+| **PowerShell 里写 SQL 带 `\|\|`** | 命令整段解析失败（`'\|\|' 不是此版本中的有效语句分隔符`），**什么都没执行** | 把 SQL 放进 `.sh` 文件用 `docker cp` 进去执行，或改用不含 `\|\|` 的查询；别在 PS 双引号串里拼 SQL |
+
+
+## 十、本次部署记录（2026-09-15）
+
+| 项 | 内容 |
+|---|---|
+| 部署内容 | 后端 `app/`（22 模块）+ `scripts/` + `requirements.txt`；前端新构建 62 资源 |
+| 命令顺序 | 备份 `.bak` → `rm -rf app scripts` → `docker cp` → `pip`（无差异，跳过）→ `restart-backend.sh --force`（5~13s 就绪）→ 体检 |
+| 验证 | `verify_prod.py` **20/20**；`/cause/segments?hneg` 367 段；`/patrol/overview?hneg` 81,614；生产真实归因 15.9s（DeepSeek，4 假设 + 3 排除 + 6 建议，已落库留痕） |
+| 代码修复 | `patrol_store.py` 建表补 9 列（见 9.3），已部署并验证生产表 21 列关键列齐备 |

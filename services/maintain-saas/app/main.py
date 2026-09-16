@@ -786,3 +786,145 @@ def risk_stats_overview():
 def risk_points(level: int | None = None, limit: int = 200):
     """巡检风险明细抽样（只读）"""
     return {"total_filtered": None, "points": risk_stats.points(level=level, limit=limit)}
+
+# ============================================================
+# 病害成因分析（Cause Analysis）· 见 docs/成因分析-实施方案.md
+#   GET  /api/v1/cause/segments   列出可分析路段（按病害点数）
+#   POST /api/v1/cause/analyze    单路段分析（程序特征 + LLM 结构化归因）
+#   POST /api/v1/cause/batch      批量分析（后台线程 + 任务查询）
+#   GET  /api/v1/cause/batch/{task_id}
+#   GET  /api/v1/cause/results    历史结果列表
+#   GET  /api/v1/cause/result     单条完整结果（含六段自然语言）
+# ============================================================
+_cause_tasks: dict = {}
+
+
+class CauseAnalyzeRequest(BaseModel):
+    tenant_code: str
+    segment_id: str = ""          # 形如 "S20|S20_K224"；也可用 road_name + stake 指定
+    road_name: str = ""
+    stake: str = ""
+    provider: str = "deepseek"     # deepseek（推荐）| local（兜底，慢约 18 倍）
+    save: bool = True
+
+
+class CauseBatchRequest(BaseModel):
+    tenant_code: str
+    limit: int = 3                 # 单批最多 3 个路段（防止一次跑爆）
+    min_points: int = 30
+    provider: str = "deepseek"
+    save: bool = True
+
+
+@app.get("/api/v1/cause/segments")
+def cause_segments(tenant_code: str, min_points: int = 30, limit: int = 50):
+    """列出可分析路段（按路面病害点数排序；已排除交安设施等范围外点位）"""
+    from app.services import cause_features as cf
+    pts = cf.load_points(tenant_code)
+    segs = cf.aggregate_segments(pts, min_points=min_points)
+    return {
+        "tenant_code": tenant_code,
+        "total_points": len(pts),
+        "segments": segs[:max(1, limit)],
+        "total_segments": len(segs),
+        "note": "分析单元=(道路, 桩号区段)；已按 cause_dict 过滤非路面病害",
+    }
+
+
+def _cause_run(tenant_code: str, segment: dict, provider: str, save: bool) -> dict:
+    from app.services import cause_analysis as ca
+    from app.services import cause_features as cf
+    feat = cf.build_features(tenant_code, segment)
+    payload = ca.analyze(feat, provider=provider, save=save)
+    try:
+        feats = cf.digest(feat)          # 程序算的指标摘要（前端展示，可核验）
+    except Exception:
+        feats = {}
+    return {"segment_id": feat["segment_id"], "payload": payload, "features": feats}
+
+
+@app.post("/api/v1/cause/analyze")
+def cause_analyze(req: CauseAnalyzeRequest):
+    """单路段成因分析：程序算全部指标 → LLM 只做归因表述（严格 JSON + 校验重试）"""
+    from app.services import cause_features as cf
+    from app.services import cause_store as cs
+
+    cs.ensure_schema()
+    pts = cf.load_points(req.tenant_code)
+    segs = cf.aggregate_segments(pts, min_points=1)
+    seg = None
+    if req.segment_id:
+        seg = next((s for s in segs if s["segment_id"] == req.segment_id), None)
+    if seg is None and req.road_name and req.stake:
+        seg = next((s for s in segs
+                    if s["road_name"] == req.road_name and s["stake"] == req.stake), None)
+    if seg is None:
+        raise HTTPException(status_code=404, detail=f"未找到路段：{req.segment_id or (req.road_name + '|' + req.stake)}")
+    try:
+        return _cause_run(req.tenant_code, seg, req.provider, req.save)
+    except Exception as e:  # noqa: BLE001
+        raise HTTPException(status_code=500, detail=f"成因分析失败：{type(e).__name__}: {e}")
+
+
+@app.post("/api/v1/cause/batch")
+def cause_batch(req: CauseBatchRequest):
+    """批量分析（后台线程执行；单批上限 3 个路段，deepseek 下约 15s/段）"""
+    import threading
+
+    from app.services import cause_features as cf
+    from app.services import cause_store as cs
+
+    cs.ensure_schema()
+    task_id = str(uuid.uuid4())[:8]
+    n = max(1, min(int(req.limit), 3))
+    _cause_tasks[task_id] = {"status": "running", "total": n, "done": 0,
+                             "items": [], "created_at": time.time()}
+
+    def _worker():
+        try:
+            pts = cf.load_points(req.tenant_code)
+            segs = cf.aggregate_segments(pts, min_points=req.min_points)[:n]
+            for s in segs:
+                r = _cause_run(req.tenant_code, s, req.provider, req.save)
+                m = r["payload"].get("_meta") or {}
+                _cause_tasks[task_id]["items"].append({
+                    "segment_id": r["segment_id"],
+                    "top_cause": ((r["payload"].get("cause_hypotheses") or [{}])[0].get("cause")),
+                    "top_confidence": ((r["payload"].get("cause_hypotheses") or [{}])[0].get("confidence")),
+                    "provider": m.get("provider"), "degraded": m.get("degraded"),
+                })
+                _cause_tasks[task_id]["done"] += 1
+            _cause_tasks[task_id]["status"] = "success"
+        except Exception as e:  # noqa: BLE001
+            _cause_tasks[task_id]["status"] = "failed"
+            _cause_tasks[task_id]["error"] = f"{type(e).__name__}: {e}"
+
+    threading.Thread(target=_worker, daemon=True).start()
+    return _cause_tasks[task_id] | {"task_id": task_id}
+
+
+@app.get("/api/v1/cause/batch/{task_id}")
+def cause_batch_status(task_id: str):
+    t = _cause_tasks.get(task_id)
+    if not t:
+        raise HTTPException(status_code=404, detail="任务不存在")
+    return t | {"task_id": task_id}
+
+
+@app.get("/api/v1/cause/results")
+def cause_results(tenant_code: str, limit: int = 50):
+    """历史分析结果列表（留痕：含 provider / data_source / 置信度 / 时间）"""
+    from app.services import cause_store as cs
+    cs.ensure_schema()
+    rows = cs.list_results(tenant_code, limit=max(1, min(limit, 200)))
+    return {"tenant_code": tenant_code, "count": len(rows), "results": rows}
+
+
+@app.get("/api/v1/cause/result")
+def cause_result(tenant_code: str, segment_id: str):
+    """单条完整结果（payload + 六段自然语言）"""
+    from app.services import cause_store as cs
+    r = cs.get_result(tenant_code, segment_id)
+    if not r:
+        raise HTTPException(status_code=404, detail="无该路段的分析结果，请先调用 /api/v1/cause/analyze")
+    return r

@@ -15,6 +15,7 @@ const navItems = [
   { name: '养护规划', to: '/planning', icon: 'plan', desc: '需求分析 · 项目库' },
   { name: '细目清单', to: '/price-list', icon: 'price', desc: '标准单价浏览' },
   { name: '巡查数据', to: '/patrol', icon: 'patrol', desc: '巡查看板 · 热区地图 · 病害问诊' },
+  { name: '成因分析', to: '/cause', icon: 'patrol', desc: '病害成因假设 · 排除项 · 验证建议' },
   { name: '代码生成', to: '/coder', icon: 'code', desc: '对话生成网页 · 读取数据' },
 ]
 

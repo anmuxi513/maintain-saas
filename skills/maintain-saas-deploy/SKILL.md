@@ -220,6 +220,25 @@ docker start maintain-ubuntu                                                   #
   （同样从 env 文件取变量，避免内联漏项）
 - **已有数据的常规升级**：不要 seed（会清空重建，覆盖用户上传的台账案例）！只在确认集合空/首次部署时 seed。
 
+## 9. 数据同步（dev → prod，代码部署**不含数据**）
+
+生产库是空的、而开发库已有 BVR 台账时，需要把**数据**搬过去（`sync_patrol_data.py` 需要 BVR 凭据；
+没凭据就走本节）。完整命令与实测数据见 `deploy/prod/README.md` §九，要点：
+
+```powershell
+$T='--table=patrol_risk_point --table=patrol_risk_daily --table=patrol_pothole_daily --table=patrol_check_task --table=patrol_advice_log --table=bvr_risk_type_map --table=bvr_dict'
+# 1) 写库前备份生产侧；2) 从 dev 导出 --data-only --column-inserts
+# 3) 拷入生产 → truncate 目标表 → psql -1（单事务）+ ON_ERROR_STOP=1 导入
+# 4) Qdrant 租户案例按 id 补差：python local\backup\sync_qdrant_tenants.py --apply（dry-run 先行）
+```
+
+| 坑 | 现象 | 处理 |
+|---|---|---|
+| **建表缺列** | 导入报 `column "category" of relation "bvr_risk_type_map" does not exist` | 9 个列原先只在同步函数的 ALTER 里补；已修复 `patrol_store.py` 的 CREATE TABLE（2026-09-15），旧库由 ALTER 兜底 |
+| **半途失败留脏数据** | 再次导入报主键冲突 | 每轮先 truncate + `psql -1` 单事务 |
+| PowerShell 里拼 SQL 带 `\|\|` | 整段命令解析失败、什么都没执行 | SQL 放进 `.sh` 用 `docker cp` 执行；别在 PS 双引号串里拼 SQL |
+| 成因分析无数据 | 页面显示"该租户没有路面病害数据" | 先同步 patrol 台账；再在容器内跑 `scripts/build_cause_base.py --tenant <code> --years 10` 生成 mock 气象/节假日 |
+
 ## 8. 备份（动手部署前先确认它是好的）
 
 ```powershell

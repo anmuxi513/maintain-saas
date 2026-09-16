@@ -155,6 +155,10 @@ def _init_patrol_tables(conn):
                    risk_type TEXT PRIMARY KEY, risk_type_name TEXT, children_risk_type TEXT,
                    disease_code TEXT, disease_name TEXT, item_no TEXT,
                    confidence NUMERIC(3,2), source TEXT, confirmed_by TEXT, remark TEXT,
+                   category TEXT, record_count BIGINT,
+                   level1_name TEXT, level2_name TEXT, level3_name TEXT,
+                   link_flag SMALLINT, risk_type_id TEXT,
+                   accociation_day INTEGER, accociation_mile DOUBLE PRECISION,
                    crt_time TIMESTAMPTZ DEFAULT now(), upd_time TIMESTAMPTZ DEFAULT now())""",
             """CREATE TABLE IF NOT EXISTS bvr_dict (
                    dict_type TEXT NOT NULL, code TEXT NOT NULL, name TEXT NOT NULL,
@@ -197,6 +201,10 @@ def _init_patrol_tables(conn):
                    risk_type TEXT PRIMARY KEY, risk_type_name TEXT, children_risk_type TEXT,
                    disease_code TEXT, disease_name TEXT, item_no TEXT,
                    confidence REAL, source TEXT, confirmed_by TEXT, remark TEXT,
+                   category TEXT, record_count INTEGER,
+                   level1_name TEXT, level2_name TEXT, level3_name TEXT,
+                   link_flag INTEGER, risk_type_id TEXT,
+                   accociation_day INTEGER, accociation_mile REAL,
                    crt_time TEXT DEFAULT (datetime('now','localtime')),
                    upd_time TEXT DEFAULT (datetime('now','localtime')))""",
             """CREATE TABLE IF NOT EXISTS bvr_dict (

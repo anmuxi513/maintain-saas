@@ -49,7 +49,12 @@ description: Use when the user asks to 启动开发环境 / start the developmen
 | 元数据 (SQLite/PG) | `services/maintain-saas/app/db.py` |
 | 配置（全环境变量可覆盖） | `services/maintain-saas/app/config.py` |
 | 提示词规则 | `services/maintain-saas/app/prompts/system_prompt.txt` |
+| **病害成因分析（2026-09-15 新增）** | `app/services/cause_dict.py`（范围/形态/补丁类字典）、`cause_store.py`（三表+区域×季节分位数打标）、`cause_features.py`（路段聚合+滞后扫描/前移检伪/事件对齐/水荷耦合/养护±20m 匹配/阈值敏感性/时间可信度）、`cause_analysis.py`（系统提示词+JSON schema 校验+置信度校正+六段渲染+兜底）；接口 `/api/v1/cause/*`；页面 `CauseView.vue`（`/#/cause`） |
 | 前端页面 | `frontend/src/views/*.vue` |
+
+**成因分析必读**：设计见 `docs/成因分析-实施方案.md`，验收见 `docs/成因分析-验收报告.md`。
+三表 `weather_daily` / `holiday_calendar` / `cause_analysis_result`；气象/节假日当前为 **mock**（`data_source='mock'`）。
+量产数据用 `scripts/build_cause_base.py --tenant <code> --years 10` 生成，golden 验收 `scripts/run_cause_golden.py`（46 项）。
 
 **关键 API**：`GET /health`、`POST /api/v1/ask`、`POST /api/v1/ask/stream`(SSE)、`POST /api/v1/auth/register`、`GET /api/v1/auth/tenants`、`GET /api/v1/knowledge/template`(模板下载)、`POST /api/v1/knowledge/import`、`GET /api/v1/knowledge/collections|points`、`POST /api/v1/planning/analyze|projects`、`GET /api/v1/knowledge/price-items`、`GET /admin`、`GET/POST /api/v1/price-lists`、`GET/POST/PUT/DELETE /api/v1/price-items*`（含 `template`/`export`/`import`/`source`）。
 
@@ -225,6 +230,8 @@ curl -s -o /dev/null -w '%{http_code}' http://127.0.0.1:5174/    # 200
 | Windows 卷权限 | 容器 PG 数据卷重启后若 777 → 容器内 `chmod 700 /var/lib/postgresql/14/main && chown -R postgres:postgres`（start.sh 已内置） |
 | 内存不足 | 若 embed 500，查是否有残留 llama-server.exe 僵尸进程占用内存，杀掉即可 |
 | Ollama 模型 | 需要 bge-m3(embedding 必装) + qwen3:1.7b（默认对话模型） |
+| **前端选 DeepSeek 却提示"已自动改用本地模型"** | **不是 bug，是降级提示**：说明后端进程没有 `CODER_API_KEY`。开发环境靠 `local\secrets\*.env` 提供（`dev_up.ps1` 现在会自动注入，并打印"已注入本机密文"；找不到则打印 WARN）。手动起后端时四个变量要给全：`CODER_ENABLED=1`、`CODER_API_BASE=https://api.deepseek.com`、`CODER_MODEL=deepseek-v4-flash`、`CODER_API_KEY=...`；**缺 Key 时编码专家同样是 `ready=False`**（同一个变量） |
+| 降级提示怎么读 | `provider_note` 非空 = 请求的模型没生效、已换本地模型（无 Key / Key 失效 / 云端超时）。**金额与用哪个模型无关**（程序算价），降级不影响造价正确性 |
 | 脚本编码 | `.bat` 必须纯 ASCII、`.ps1` 带中文必须存 UTF-8 **BOM**、`.sh` 必须 LF；不要 chcp —— 见 §9（2026-09-15 两次真实事故） |
 | 用 PowerShell 调接口测中文 | PS 5.1 的 `Invoke-RestMethod -Body <字符串>` 会把中文按 Latin-1 发出去 → 后端收到乱码 → 表现为"检索 0 命中、金额为空"。**测中文请求用 Python**（`json.dumps(..., ensure_ascii=False).encode('utf-8')`），现成脚本 `local\backup\dev_smoke.py`、`services\maintain-saas\scripts\llm_fallback_check.py` |
 | 通配符找脚本 | `Get-ChildItem -Filter '*.ps1' \| Select-Object -First 1` 这类"取第一个"在同目录新增脚本后**会抓错**（实测：登录自愈误跑 `daily_backup.ps1` 3 次；巡检差点抓到自愈脚本）。显式传路径，或按名字里的 ASCII 关键词过滤（如 `-match 'Ollama'`） |
