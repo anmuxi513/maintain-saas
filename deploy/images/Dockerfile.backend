@@ -1,0 +1,33 @@
+# 养护管理 SaaS · 后端镜像（离线构建版，已验证）
+#
+# 用途：把"代码 + 全部依赖"打进一个镜像，服务器只需 docker load 后直接 run，不需要联网、不需要 pip。
+# 构建（工作区根目录执行，context = services/）：
+#   docker build --provenance=false --sbom=false -f deploy/images/Dockerfile.backend \
+#     -t maintain/backend:py312-YYYYMMDD services
+# 或直接用一键脚本： pwsh deploy/images/build.ps1
+#
+# 底座策略（关键）：
+#   · 本机直连 Docker Hub 不通，因此不用 python:3.12-slim 直拉；
+#   · 改为 ubuntu:22.04（本机已有）+ 复用生产镜像 maintain/ubuntu-deploy:v5-final 里已装好的
+#     /opt/py312（Python 3.12.14，依赖版本与 requirements.txt 完全一致），实现完全离线构建。
+#   · 如需联网版：见 Dockerfile.backend.online
+FROM ubuntu:22.04
+
+# Python 3.12 + 全部依赖（fastapi/uvicorn/qdrant-client/ollama/pandas/openpyxl/numpy/psycopg2-binary/python-multipart）
+COPY --from=maintain/ubuntu-deploy:v5-final /opt/py312 /opt/py312
+
+# CA 证书：容器要访问 https://api.deepseek.com，缺证书会导致云端调用失败而静默降级
+COPY --from=maintain/ubuntu-deploy:v5-final /etc/ssl/certs /etc/ssl/certs
+COPY --from=maintain/ubuntu-deploy:v5-final /usr/share/ca-certificates /usr/share/ca-certificates
+
+ENV TZ=Asia/Shanghai \
+    PYTHONUNBUFFERED=1 \
+    PATH=/opt/py312/bin:$PATH
+
+# 与服务器部署路径保持一致（/opt/maintain/maintain-saas）；
+# 种子目录 /opt/maintain/data 为其同级 —— 5 个 seed 脚本会自动识别
+WORKDIR /opt/maintain/maintain-saas
+COPY maintain-saas/ /opt/maintain/maintain-saas/
+
+EXPOSE 8000
+CMD ["/opt/py312/bin/python","-m","uvicorn","app.main:app","--host","0.0.0.0","--port","8000"]

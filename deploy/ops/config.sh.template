@@ -1,0 +1,43 @@
+#!/bin/bash
+# 养护管理 SaaS · 运维公共配置（服务器上生效；本文件由 ops/apply-ops.sh 生成）
+BASE="$HOME/maintain"
+NET="maintain-net"
+
+# ---- 当前部署的镜像 tag（升级时由 upgrade-*.sh / apply-release.sh 自动改）----
+BACKEND_IMAGE="maintain/backend"
+BACKEND_TAG="py312-20260916d"
+WEB_IMAGE="maintain/web"
+WEB_TAG="20260916d"
+
+# ---- 端口（宿主侧）----
+HOST_PORT_API=8000
+HOST_PORT_WEB=8090
+QDRANT_URL="http://127.0.0.1:6333"
+OLLAMA_URL="http://127.0.0.1:11434"
+
+# ---- Ollama 容器参数（CPU 共机场景实测调优：并发 2 槽、限 8 线程、保活 30 分钟）----
+OLLAMA_NUM_PARALLEL=2
+OLLAMA_NUM_THREADS=8
+OLLAMA_KEEP_ALIVE=30m
+
+# ---- 备份 ----
+BACKUP_DIR="$BASE/backup"
+BACKUP_KEEP_DAYS=3                 # Qdrant 快照单份约 65MB，一次备份约 460MB，保留 3 天
+NFS_BACKUP_DIR="$HOME/product/mount/cfs50/maintain-backup"   # 共享存储异盘副本（未挂载则自动跳过）
+DISK_ALERT_GB=10
+
+# ---- 告警（留空则只写 ~/maintain/logs/ALERT-YYYYMMDD.txt）----
+ALERT_WEBHOOK=""
+
+# ---- 业务基线（体检/对账用）----
+BASELINE_COLLECTIONS=(
+  "collection_general_maintain:39"
+  "collection_jtg5310_full:33"
+  "collection_asphalt_spec_full:409"
+  "collection_cement_pavement_full:316"
+  "collection_cjj36_full:367"
+)
+# 已开通租户（BVR org_code:最少风险点行数）
+TENANTS=(
+  "hneg:81614"
+)

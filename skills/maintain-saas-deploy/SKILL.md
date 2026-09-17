@@ -8,6 +8,50 @@ description: Use when the user asks to 生产环境部署 / deploy to production
 > 目标：把**当前最新**的后端/前端代码部署到生产环境（maintain-ubuntu 容器）并验证生效。
 > 面向：执行部署的智能体。读了本文件就能完整、安全地完成一次生产部署。
 > 前置理解：系统逻辑与开发环境见技能 `maintain-saas-dev`。
+> **目标服务器 121.5.114.184 部署手册**（前端 / 后端 / 数据库 / 向量库 / 模型逐层：放哪 → 怎么部署 → 怎么验证 → 怎么长期维护；
+> 含执行清单、验收基线、风险处置）：`docs/部署说明-服务器121.5.114.184.md`；
+> 现网容器（本机 `maintain-ubuntu`）的运维细节见 `deploy/prod/README.md`。
+
+## 0.2 ★ 目标服务器的现行发布流程：**本地做好 → 一次上传 → 服务器 48 秒应用**
+
+该机是 BVR 生产机（Xeon 2.5GHz 16 核被业务占满、内核 3.10、无 swap），**绝不在服务器上构建/调优/跑长任务**（慢 20 倍以上）。
+标准流程（2026-09-17 实测）：
+
+```
+本地：① 改代码 → 本地 dev 环境回归（5174/8000/5433/6335）
+      ② pwsh deploy/images/build.ps1 -Tag <新tag>              # 构建并导出 backend/web 镜像 tar
+      ③ python deploy/images/export_qdrant_snapshot.py         # 导出本地 Qdrant 集合快照（替代服务器端 seed）
+      ④ 上传：镜像 tar + 快照 + deploy/ops 脚本（ssh_run.py --put）
+服务器：bash ~/maintain/ops/apply-release.sh <后端tag> [前端tag]
+         → load 镜像 → 恢复快照 → 重建 Ollama（调优）→ 重建前后端 → 自检（实测 48 秒）
+```
+
+运维层（已安装）：`~/maintain/ops/` 9 个脚本 + `config.sh`；cron 三条（备份 02:00 / 体检每 15 分钟 / 对账每周一 03:00）。
+新增租户用：`bash ~/maintain/ops/onboard-tenant.sh <租户编码…>`（台账直读本机 BVR，纯 DB 读写、不调模型，8 万行约 13 秒）。
+
+**必须记住的三条实测教训**：
+1. **知识库不要在服务器上 seed** —— CPU 推理 1~3 小时；改用本地快照恢复（22 秒）。
+2. **Ollama 必须带调优参数**：`NUM_PARALLEL=2 / NUM_THREADS=8 / KEEP_ALIVE=30m` + 启动后后台预热。
+   否则大 batch 会独占唯一槽位，一次 embed 拖到 34~155 秒，用户侧表现为"问答几分钟/网络错误"。
+3. **`docker restart` 不会重读 `--env-file`** —— 改 env 必须重建容器（用 `start-all.sh` 或 `apply-release.sh`）。
+
+## 0. ⛔ 铁律一：未经用户**当轮明确要求**，禁止连接远程服务器 121.5.114.184
+
+- **默认不连**：用户没在本轮说"连接/登录/看一下这台服务器"，就**不要**发起任何 SSH/SFTP 连接，也不要试探性探测。
+- **凭据已移除**：`local/secrets/vm_121.5.114.184.env` 已被用户要求删除（2026-09-16），工作区**不再保存该机任何凭据**；
+  如将来需要连，必须由用户当轮提供凭据并明确授权，用完即删。
+- **即使获得授权，也只读**：该机是 **BVR 生产服务器**（19 个在跑容器 + `postgres:13.9` 上跑着 `bvr` 11GB 生产库）。
+
+## 0.1 ⛔ 铁律二：连上后（仅在用户明确授权时）**只读**
+
+- 工具：`local/脚本/tools/ssh_run.py`（`--put/--get` 对这台机器**禁用**，只用于我们自己可控的主机）。
+- **只允许**：`cat/grep/df/free/netstat`、`docker ps|images|logs|inspect|system df`、`psql ... -c "select ..."`。
+- **禁止**（除非用户当轮明确授权）：建目录/传文件、`docker pull/rmi/run/stop/prune`、任何 `CREATE/INSERT/UPDATE/DELETE/GRANT`、
+  修改对方容器或配置、清镜像腾空间。需要写操作的部署步骤**一律写进文档交管理员执行**。
+- 连接用完即断（`ssh_run.py` 每次调用自建自断，无长连）；离开前确认本机无残留 ssh 进程/连接。
+- 2026-09-16 只读巡检记录（供参考，勿据此重连）：CentOS 7.9 / glibc 2.17 / 内核 3.10 / Docker 20.10.17 / 磁盘仅剩 3.2G(99%) /
+  空闲端口 8000·8001·8090·6333·11434 / `bvr` 库 `public.bvr_t_risk` 787,000 行 / `bvr_ai` 已建好（3 表、294 行价格）/
+  我方 7 个租户在 BVR 有数据（hneg 101,615、blcd 40,000、szcar 18,314、dcsws 7,661、hbjtSaas 5,837、crswi 637、sz-saas 2）。
 
 > **适用范围判断（先定走哪条路）**：
 > - 常规代码升级（改动 app/、scripts/ 内文件，结构/依赖未变）→ 按 §3 `docker cp` 流程执行。
@@ -218,6 +262,9 @@ docker start maintain-ubuntu                                                   #
   docker exec maintain-ubuntu bash -c "set -a; . /opt/maintain/secret.env 2>/dev/null; . /opt/maintain/env.prod; set +a; cd /opt/maintain/maintain-saas && /opt/py312/bin/python scripts/seed_knowledge.py --replace && /opt/py312/bin/python scripts/seed_jtg5310_full.py"
   ```
   （同样从 env 文件取变量，避免内联漏项）
+  > 5 个 seed 脚本（`seed_knowledge` / `seed_jtg5310_full` / `seed_asphalt_spec` / `seed_cement_spec` / `seed_cjj36`）
+  > 通过 `scripts/_seed_paths.py` 自动定位种子目录：优先 `$SEED_DATA_DIR`，其次上溯找含目标文件的 `data/`，
+  > **同时兼容生产布局 `/opt/maintain/data/` 与仓库布局 `<工作区>/data/`**（2026-09-16 修：此前 3 个规范脚本按仓库布局硬编码，部署到 `/opt/maintain` 会找不到文件）。
 - **已有数据的常规升级**：不要 seed（会清空重建，覆盖用户上传的台账案例）！只在确认集合空/首次部署时 seed。
 
 ## 9. 数据同步（dev → prod，代码部署**不含数据**）

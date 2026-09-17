@@ -1,0 +1,20 @@
+# 养护管理 SaaS · 前端镜像（nginx + 已构建好的 dist + nginx.conf）
+#
+# 同时支持两种部署位置：
+#   · 根路径：http://宿主机:8090/
+#   · 子路径：https://域名/maintain/   （对方 nginx 透传 /maintain/ 前缀到本容器）
+#
+# 构建（context 需含 dist/ 与 nginx.conf；build.ps1 会自动准备该 context）：
+#   docker build --provenance=false --sbom=false -f deploy/images/Dockerfile.web \
+#     -t maintain/web:YYYYMMDD local/tmp/webctx
+#
+# 子路径构建（dist 里的资源前缀需为 /maintain/）：
+#   cd frontend && VITE_BASE=/maintain/ VITE_API_BASE=/maintain/api/v1 \
+#     VITE_API_ROOT=/maintain/api npm run build
+FROM docker.1ms.run/library/nginx:alpine
+
+ENV TZ=Asia/Shanghai
+COPY dist/ /usr/share/nginx/html/
+COPY dist/ /usr/share/nginx/html/maintain/
+COPY nginx.conf /etc/nginx/conf.d/default.conf
+EXPOSE 80

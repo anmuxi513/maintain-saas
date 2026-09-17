@@ -1,0 +1,22 @@
+# 养护管理 SaaS · 后端镜像（联网构建版，备选）
+#
+# 用途：当构建机没有生产镜像可复用、但能访问镜像站与 pypi 时使用。
+# 构建（context = services/）：
+#   docker build --provenance=false --sbom=false -f deploy/images/Dockerfile.backend.online \
+#     -t maintain/backend:py312-YYYYMMDD services
+#
+# 注意：基础镜像直拉 docker.io 常被墙，需加可用镜像站前缀，例如：
+#   FROM docker.1ms.run/library/python:3.12-slim
+FROM docker.1ms.run/library/python:3.12-slim
+
+ENV TZ=Asia/Shanghai \
+    PYTHONUNBUFFERED=1
+
+WORKDIR /opt/maintain/maintain-saas
+COPY maintain-saas/ /opt/maintain/maintain-saas/
+
+RUN pip install --no-cache-dir -i https://pypi.tuna.tsinghua.edu.cn/simple \
+        -r /opt/maintain/maintain-saas/requirements.txt
+
+EXPOSE 8000
+CMD ["uvicorn","app.main:app","--host","0.0.0.0","--port","8000"]
