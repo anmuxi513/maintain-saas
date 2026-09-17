@@ -16,7 +16,10 @@ sys.path.insert(0, str(Path(__file__).resolve().parent.parent))
 from app import config
 from app.services import retrieval
 
-SRC = Path(__file__).resolve().parent.parent.parent / "data" / "JTG_T_5310-2026.txt"
+# 种子路径：兼容生产布局（/opt/maintain/data/）与仓库布局（<工作区>/data/）
+sys.path.insert(0, str(Path(__file__).resolve().parent))   # 同目录工具模块（兼容任意调用方式）
+from _seed_paths import seed_file  # noqa: E402
+SRC = seed_file("JTG_T_5310-2026.txt")
 COLLECTION = "collection_jtg5310_full"
 
 # 需要清洗的噪音行（水印/页眉/页码）

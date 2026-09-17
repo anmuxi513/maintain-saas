@@ -16,8 +16,10 @@ sys.path.insert(0, str(Path(__file__).resolve().parent.parent))
 from app import config
 from app.services import retrieval
 
-WORKSPACE = Path(__file__).resolve().parent.parent.parent.parent
-SRC = WORKSPACE / "data" / "水泥路面养护技术规范2001-提取.txt"
+# 种子路径：兼容生产布局（/opt/maintain/data/）与仓库布局（<工作区>/data/）
+sys.path.insert(0, str(Path(__file__).resolve().parent))   # 同目录工具模块（兼容任意调用方式）
+from _seed_paths import seed_file  # noqa: E402
+SRC = seed_file("水泥路面养护技术规范2001-提取.txt")
 COLLECTION = "collection_cement_pavement_full"
 
 NOISE_PATTERNS = [

@@ -15,9 +15,10 @@ sys.path.insert(0, str(Path(__file__).resolve().parent.parent))
 from app import config
 from app.services import retrieval
 
-# 工作区根（scripts 上溯 4 级）：scripts → maintain-saas → services → 工作区
-WORKSPACE = Path(__file__).resolve().parent.parent.parent.parent
-SRC = WORKSPACE / "data" / "CJJ36-2016城镇道路养护技术规范.txt"
+# 种子路径：兼容生产布局（/opt/maintain/data/）与仓库布局（<工作区>/data/）
+sys.path.insert(0, str(Path(__file__).resolve().parent))   # 同目录工具模块（兼容任意调用方式）
+from _seed_paths import seed_file  # noqa: E402
+SRC = seed_file("CJJ36-2016城镇道路养护技术规范.txt")
 COLLECTION = "collection_cjj36_full"
 
 # 噪音行（封面/公告/目录/英文目录/空行）
