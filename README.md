@@ -65,6 +65,7 @@ Qdrant 向量库   PostgreSQL   Ollama（qwen3:1.7b + bge-m3，dev 可用 qwen3.
 ```bash
 # 0. 一键启动（dev 环境：dev PG/Qdrant 容器 + Ollama + 后端 + 前端）
 local\脚本\启动开发服务.bat      # 纯 ASCII 壳 → dev_up.ps1（含就绪轮询/进度/日志）
+                                # 后端/前端为**后台静默**（无 cmd 窗口），输出见 local\backup\dev_*.log
 local\脚本\停止服务.bat          # 停 dev；默认不停 Ollama（生产也依赖它）
 
 # 手动方式：

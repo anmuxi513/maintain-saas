@@ -183,6 +183,21 @@ local\脚本\停止服务.bat    # 停 5174/8000 + dev 容器（★ 默认不停
 > 启动脚本会**轮询就绪**（PG `pg_isready` → Qdrant `/healthz` → 后端 `/health` → 前端 5174），
 > 每步打印进度点；后端/前端输出分别落到 `local\backup\dev_backend.log` / `dev_frontend.log`。
 
+> **后端/前端是"后台静默"运行的（2026-09-17 起）**：`Start-Process ... -WindowStyle Hidden`，
+> **不弹 cmd 窗口、不进任务栏**，实时输出看上面两个日志文件。
+> 之前用的 `-WindowStyle Minimized` 会留下**两个常驻的最小化黑窗口**（用户会以为"又弹出 cmd 了"）
+> —— **最小化 ≠ 无窗口**；要真的没窗口必须 Hidden。仍经 `cmd.exe` 是因为要用 `set VAR=x&&`
+> 注入环境变量（含 `local\secrets\*.env` 的 Key），且 cmd 能正确接收含中文路径的 Unicode 命令行。
+> 验证方式：`Get-CimInstance Win32_Process -Filter "Name='cmd.exe'"` 里那两条服务壳的
+> `MainWindowHandle` 应为 **0**；启动后 `Get-Process cmd | ? MainWindowHandle -ne 0` 应为空。
+>
+> ⚠️ 用工具（含各类改写脚本）编辑 `dev_up.ps1` / `dev_down.ps1` 后**必须确认 UTF-8 BOM 还在**：
+> 很多编辑器会静默去掉 BOM，PS 5.1 随即按 ANSI 解码 → 中文乱码，并报出莫名其妙的解析错
+> （实测：「标记 && 不是此版本中的有效语句分隔符」，指向的却是字符串里的 `set X=..&&` 那几行，
+> 看着像逻辑错、其实是编码错）。一行校验：
+> `$b=[IO.File]::ReadAllBytes($p); '{0:X2}{1:X2}{2:X2}' -f $b[0],$b[1],$b[2]` 必须是 `EFBBBF`；
+> 丢了就补：`[IO.File]::WriteAllBytes($p, [byte[]](0xEF,0xBB,0xBF) + [IO.File]::ReadAllBytes($p))`。
+
 ## 6. 验证开发环境正常（全链路冒烟）
 
 ```bash
@@ -255,13 +270,13 @@ curl -s -o /dev/null -w '%{http_code}' http://127.0.0.1:5174/    # 200
 | 文件类型 | 规矩 | 不遵守的后果（实测） |
 |---|---|---|
 | `.bat` / `.cmd` | **内容必须 0 个非 ASCII 字节**；业务逻辑不要写在批处理里 | cmd 按"当前代码页"逐字节读文件：中文 Windows 双击是 936，脚本里再有 `chcp 65001` 就会丢字节/拆行，报 `'d' is not recognized`、`'|' was unexpected` 这类错 → 脚本半路死掉、窗口停在 `pause` → 用户看到的就是"**启动卡死**" |
-| `.ps1` | 含中文必须存 **UTF-8 带 BOM**（PS 5.1 认 BOM）；否则内容保持纯 ASCII | 无 BOM 时 PS 5.1 按 ANSI 解码 → 中文乱码，写日志时还会抛 `UnicodeEncodeError` |
+| `.ps1` | 含中文必须存 **UTF-8 带 BOM**（PS 5.1 认 BOM）；否则内容保持纯 ASCII | 无 BOM 时 PS 5.1 按 ANSI 解码 → 中文乱码，写日志时还会抛 `UnicodeEncodeError`；**改写工具常静默去 BOM**，改完必查（§5.4） |
 | 进容器执行的 `.sh` | **LF 行尾** + UTF-8（`.gitattributes` 已配 `*.sh text eol=lf`） | `#!/bin/bash\r` 直接 `bad interpreter` |
 | 任何脚本 | **不要在脚本里 `chcp`**，也不要假定控制台编码 | 代码页属于调用方，脚本改不动调用方，只会让自己解析崩 |
 
 ### 9.2 本仓库现行（已验证可用）
 
-- 启动/停止：`启动开发服务.bat`/`启动服务.bat`/`停止服务.bat`（纯 ASCII 壳）→ `dev_up.ps1` / `dev_down.ps1`（UTF-8 BOM，中文逻辑）
+- 启动/停止：`启动开发服务.bat`/`启动服务.bat`/`停止服务.bat`（纯 ASCII 壳）→ `dev_up.ps1` / `dev_down.ps1`（UTF-8 BOM，中文逻辑）；后端/前端 `-WindowStyle Hidden` **后台静默、无 cmd 窗口**（改完记得查 BOM，见 §5.4）
 - 巡检/备份：`生产健康巡检.ps1`、`daily_backup.ps1`（纯 ASCII，日志行也是 ASCII）
 - 容器脚本：`deploy/prod/*.sh`（LF、UTF-8），改完用 `deploy/prod/apply.ps1` 回灌（它会做 CRLF→LF）
 - 排查顺序：脚本行为诡异 → **先怀疑编码/代码页**，再怀疑逻辑
