@@ -129,8 +129,14 @@ def ensure_collection(client, collection_name: str):
         print(f"[retrieval] 已创建集合: {collection_name}")
 
 
-def upsert_documents(client, collection_name: str, documents: list, payloads: list, batch_size: int = 20):
-    """向量化并写入集合（分批向量化，避免 Ollama embed 单次输入过大返回 400）"""
+def upsert_documents(client, collection_name: str, documents: list, payloads: list,
+                     batch_size: int | None = None):
+    """向量化并写入集合（分批向量化，避免 Ollama embed 单次输入过大返回 400）
+
+    batch_size 默认取 config.EMBED_BATCH_SIZE（CPU 环境建议 8；可用环境变量调）
+    """
+    if batch_size is None:
+        batch_size = int(getattr(config, "EMBED_BATCH_SIZE", 8))
     ensure_collection(client, collection_name)
     total = 0
     for start in range(0, len(documents), batch_size):
@@ -165,10 +171,15 @@ def _query_points_retry(client, retries: int = 2, **kwargs):
     raise last
 
 
-def search(client, collection_name: str, query: str, top_k: int = 3, score_threshold: float = 0.5):
+def search(client, collection_name: str, query: str, top_k: int = 3, score_threshold: float = 0.5,
+           query_vector: list | None = None):
     """检索相似文档，返回 [{text, score, payload}]（score_threshold=None 表示不过滤）
+
+    query_vector 可传入"已算好的查询向量"以复用——一次问答会查多个集合，
+    必须只算一次向量（服务器实测：每次 embed 3s+，重复 5~6 次会让检索阶段超过 20s）。
     ★ embedding 不可用时自动降级为文本匹配扫描（不抛异常，保证问答链路不中断）"""
-    query_vector = _embed_query(query)
+    if query_vector is None:
+        query_vector = _embed_query(query)
     if query_vector is None:
         return _text_scan(client, collection_name, query, top_k, score_threshold)
     kwargs = dict(collection_name=collection_name, query=query_vector, limit=top_k,
@@ -183,15 +194,18 @@ def search(client, collection_name: str, query: str, top_k: int = 3, score_thres
 
 
 def dual_search(client, tenant_collection: str, query: str):
-    """并行检索通用库 + 租户库"""
-    general = search(client, config.GENERAL_COLLECTION, query, config.TOP_K_GENERAL, config.SCORE_THRESHOLD)
-    tenant = search(client, tenant_collection, query, config.TOP_K_TENANT, config.SCORE_THRESHOLD)
+    """并行检索通用库 + 租户库（查询向量复用一次）"""
+    qv = _embed_query(query)
+    general = search(client, config.GENERAL_COLLECTION, query, config.TOP_K_GENERAL,
+                     config.SCORE_THRESHOLD, query_vector=qv)
+    tenant = search(client, tenant_collection, query, config.TOP_K_TENANT,
+                    config.SCORE_THRESHOLD, query_vector=qv)
     return general, tenant
 
 
-def _full_hits(client, query: str) -> list:
+def _full_hits(client, query: str, query_vector: list | None = None) -> list:
     """规范全文兜底检索（按路面类型路由，多库合并）。集合不存在静默跳过。
-    仅在调用方判定需要兜底时调用。"""
+    仅在调用方判定需要兜底时调用。query_vector 复用调用方已算好的向量，避免重复 embed。"""
     full = []
     is_cement = ("水泥" in query or "混凝土" in query or "砼" in query)
     is_asphalt = ("沥青" in query)
@@ -202,7 +216,8 @@ def _full_hits(client, query: str) -> list:
         spec_order.insert(0, config.ASPHALT_SPEC_COLLECTION)
     for col in spec_order:
         try:
-            hits = search(client, col, query, config.TOP_K_FULL, config.SCORE_THRESHOLD_FULL)
+            hits = search(client, col, query, config.TOP_K_FULL, config.SCORE_THRESHOLD_FULL,
+                          query_vector=query_vector)
             full = full + hits
         except Exception:
             pass
@@ -224,14 +239,17 @@ def triple_search(client, tenant_collection: str, query: str):
       - 含"沥青"       → 沥青专用规范 + JTG5310 + CJJ36
       - 其他           → JTG5310 + CJJ36
     """
-    general = search(client, config.GENERAL_COLLECTION, query, config.TOP_K_GENERAL, config.SCORE_THRESHOLD)
+    qv = _embed_query(query)                     # ★ 只算一次，后续所有集合复用
+    general = search(client, config.GENERAL_COLLECTION, query, config.TOP_K_GENERAL, config.SCORE_THRESHOLD,
+                     query_vector=qv)
     if not vector_ready():
         # ★ embedding 不可用：用「结构化字段 + 文本兜底」通道替代向量通道（速答同源），
         #   保证全量模式在宿主 Ollama 掉线时依然能给出结果，而不是整条问答失败。
         _, tenant, full = fast_search(client, tenant_collection, query)
         return general, tenant, full
-    tenant = search(client, tenant_collection, query, config.TOP_K_TENANT, config.SCORE_THRESHOLD)
-    full = _full_hits(client, query) if _need_full_fallback(general, query) else []
+    tenant = search(client, tenant_collection, query, config.TOP_K_TENANT, config.SCORE_THRESHOLD,
+                    query_vector=qv)
+    full = _full_hits(client, query, query_vector=qv) if _need_full_fallback(general, query) else []
     return general, tenant, full
 
 
@@ -241,7 +259,8 @@ def fast_search(client, tenant_collection: str, query: str):
     返回 (general, tenant_merged, full)，tenant_merged 与 triple_search 同构。
     """
     # ---------- 通道② 通用库（放宽）----------
-    general = search(client, config.GENERAL_COLLECTION, query, 8, 0.35)
+    qv = _embed_query(query)                    # ★ 查询向量只算一次，全通道复用（实测可省 15~20s）
+    general = search(client, config.GENERAL_COLLECTION, query, 8, 0.35, query_vector=qv)
 
     # ---------- 租户三通道 ----------
     qdis = disease_map.resolve_query(query)
@@ -276,7 +295,7 @@ def fast_search(client, tenant_collection: str, query: str):
             pass
 
     # ② 向量检索（放宽 top20、低阈值 0.25）；embedding 不可用时跳过，由 ①③ 通道兜底
-    qv = _embed_query(query)
+    qv = _embed_query(query) if qv is None else qv
     if qv is not None:
         try:
             hits = _query_points_retry(client, collection_name=tenant_collection, query=qv, limit=20,
@@ -307,5 +326,5 @@ def fast_search(client, tenant_collection: str, query: str):
     tenant.sort(key=lambda h: h["score"], reverse=True)
 
     # ---------- 规范全文兜底（按需；fast 场景：规范问题需依据提示/L3 上下文）----------
-    full = _full_hits(client, query) if _need_full_fallback(general, query) else []
+    full = _full_hits(client, query, query_vector=qv) if _need_full_fallback(general, query) else []
     return general, tenant, full

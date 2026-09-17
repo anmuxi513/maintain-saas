@@ -167,15 +167,18 @@ def sync(list_ids: list | None = None, source_label: str = "maintain-saas",
              CRT_USER, CRT_USER, 0) for r in list_rows])
 
         # 2) 细目行 upsert
+        #    ★幂等键用 (list_id, item_no) 而不是 id：不同环境（dev / 本机生产 / 客户服务器）的
+        #      price_items.id 并不一致，按 id 判冲突会撞 bvr_t_price_item_uk_list_no 唯一键
+        #      （2026-09-17 在客户服务器实测踩过：镜像里残留 id 1184~1477，而本环境来源 id 为 1~294）。
         sql_item = f"""
             INSERT INTO {SCHEMA}.bvr_t_price_item
                 (id, list_id, tenant_code, org_code, item_no, item_name, unit, unit_std, price,
                  chapter_no, chapter_name, chapter_code, parent_no, sort_order,
                  sync_batch_no, crt_user, upd_user, delete_flag)
             VALUES %s
-            ON CONFLICT (id) DO UPDATE SET
-                list_id = EXCLUDED.list_id, tenant_code = EXCLUDED.tenant_code,
-                org_code = EXCLUDED.org_code, item_no = EXCLUDED.item_no,
+            ON CONFLICT (list_id, item_no) DO UPDATE SET
+                tenant_code = EXCLUDED.tenant_code,
+                org_code = EXCLUDED.org_code,
                 item_name = EXCLUDED.item_name, unit = EXCLUDED.unit, unit_std = EXCLUDED.unit_std,
                 price = EXCLUDED.price, chapter_no = EXCLUDED.chapter_no,
                 chapter_name = EXCLUDED.chapter_name, chapter_code = EXCLUDED.chapter_code,

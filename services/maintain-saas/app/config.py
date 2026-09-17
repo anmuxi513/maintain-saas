@@ -37,6 +37,14 @@ DB_URL = os.environ.get(
     f"sqlite:///{BASE_DIR / 'data' / 'maintain.db'}",
 )
 
+# ---------- 向量化容错（CPU 推理 / 长文本块场景可调）----------
+# 服务器实测：CPU 单机 + 长规范条款时，20 条/批可能超过 2 分钟；故超时可配、批大小可调
+EMBED_TIMEOUT = int(os.environ.get("EMBED_TIMEOUT", "600"))        # 单次 embed 请求超时（秒）
+EMBED_RETRIES = int(os.environ.get("EMBED_RETRIES", "2"))          # 超时/失败后的重试次数
+EMBED_BATCH_SIZE = int(os.environ.get("EMBED_BATCH_SIZE", "8"))    # 每批文本数（CPU 建议 8）
+EMBED_MAX_CHARS = int(os.environ.get("EMBED_MAX_CHARS", "2000"))   # 单条文本最大字符数（超出截断）
+EMBED_MAX_BATCH = int(os.environ.get("EMBED_MAX_BATCH", "8"))      # 单次请求最大条数（硬上限）
+
 # ---------- 检索参数 ----------
 TOP_K_GENERAL = 3
 TOP_K_TENANT = 3
