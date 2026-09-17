@@ -1,7 +1,7 @@
 <script setup>
 import { ref, computed, onMounted, watch } from 'vue'
 
-const API = '/api/v1'
+import { API_BASE as API } from '../apiBase'
 
 /* ================= 模块结构 ================= */
 // 模块定义：通过集合名前缀与租户表把集合归类到业务模块

@@ -1,4 +1,5 @@
 <script setup>
+import { API_BASE } from '../apiBase'
 import { ref, onMounted, onBeforeUnmount, watch } from 'vue'
 import { useTenantStore } from '../stores/tenant'
 
@@ -25,7 +26,7 @@ let refreshTimer = null
 /* ---- 模板下载 ---- */
 async function downloadTemplate() {
   try {
-    const resp = await fetch('/api/v1/knowledge/template')
+    const resp = await fetch(`${API_BASE}/knowledge/template`)
     if (!resp.ok) throw new Error(`HTTP ${resp.status}`)
     const blob = await resp.blob()
     const url = URL.createObjectURL(blob)
@@ -65,7 +66,7 @@ async function upload() {
   try {
     const fd = new FormData()
     fd.append('file', file.value)
-    const resp = await fetch(`/api/v1/knowledge/import?tenant_id=${tenantId}`, {
+    const resp = await fetch(`${API_BASE}/knowledge/import?tenant_id=${tenantId}`, {
       method: 'POST',
       body: fd,
     })

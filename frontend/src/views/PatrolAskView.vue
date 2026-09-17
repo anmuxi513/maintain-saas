@@ -9,7 +9,7 @@
 import { ref, computed, onMounted, onBeforeUnmount, watch } from 'vue'
 import { useRoute, useRouter } from 'vue-router'
 
-const API = '/api/v1'
+import { API_BASE as API } from '../apiBase'
 const route = useRoute()
 const router = useRouter()
 

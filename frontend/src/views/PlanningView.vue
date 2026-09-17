@@ -1,7 +1,7 @@
 <script setup>
 import { ref, reactive } from 'vue'
 
-const API = '/api/v1'
+import { API_BASE as API } from '../apiBase'
 
 /* ---- 输入：路网路段数据 ---- */
 const segments = ref([

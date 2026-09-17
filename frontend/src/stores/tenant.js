@@ -4,7 +4,7 @@ import { defineStore } from 'pinia'
 // 租户 Store：列表 / 当前租户 / 注册（对接 /api/v1/auth/*）
 // ============================================================
 
-const API_BASE = '/api'
+import { API_ROOT as API_BASE } from '../apiBase'
 
 export const useTenantStore = defineStore('tenant', {
   state: () => ({

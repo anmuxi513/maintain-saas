@@ -3,7 +3,7 @@ import { ref, computed, onMounted } from 'vue'
 import { useCoderStore } from '../stores/coder'
 
 const coder = useCoderStore()
-const API = '/api/v1'
+import { API_BASE as API } from '../apiBase'
 
 /* ================= 数据源元信息 ================= */
 const meta = ref(null)

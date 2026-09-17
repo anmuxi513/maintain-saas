@@ -17,7 +17,7 @@ import { useTenantStore } from '../stores/tenant'
 
 const route = useRoute()
 const tenant = useTenantStore()
-const BASE = '/api'
+import { API_ROOT as BASE } from '../apiBase'
 
 const DEFAULT_TENANT = 'hneg'
 const TENANT_KEY = 'cause.tenant'

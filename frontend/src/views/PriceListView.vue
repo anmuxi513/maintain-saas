@@ -14,7 +14,7 @@
    ============================================================ */
 import { ref, shallowRef, computed, watch, onMounted, onBeforeUnmount, nextTick } from 'vue'
 
-const API = '/api/v1'
+import { API_BASE as API } from '../apiBase'
 
 /* ============================================================
    0. 通用：请求封装 / toast / 确认弹窗

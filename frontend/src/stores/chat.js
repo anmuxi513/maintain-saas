@@ -8,7 +8,7 @@ import { defineStore } from 'pinia'
 // ============================================================
 
 const STORAGE_KEY = 'maintain.chat.sessions'
-const API_BASE = '/api' // vite 代理到后端 8000
+import { API_ROOT as API_BASE } from '../apiBase'
 
 function loadPersisted() {
   try {
@@ -74,7 +74,7 @@ export const useChatStore = defineStore('chat', {
     lastSearchNote: '',    // 检索通道降级说明（向量通道不可用）
     abortController: null, // 停止生成
     mode: 'fast',          // 回答模式：fast=养护专家速答（秒回）；full=全量专家详细
-    provider: 'local',     // 回答模型：local=本地 qwen3（默认）；deepseek=DeepSeek 云端
+    provider: 'deepseek',  // 回答模型：deepseek=DeepSeek 云端（默认，快）；local=本地 qwen3（CPU 上很慢）
   }),
 
   getters: {

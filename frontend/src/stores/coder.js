@@ -2,7 +2,7 @@ import { defineStore } from 'pinia'
 
 // 代码生成 Store：状态跨路由保留（sessionStorage 持久化），SSE 流式生成带过程
 const STORAGE_KEY = 'maintain.coder.v1'
-const API = '/api/v1'
+import { API_BASE as API } from '../apiBase'
 
 function loadPersisted() {
   try {
