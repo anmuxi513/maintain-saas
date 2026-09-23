@@ -1,0 +1,28 @@
+{
+  "id": "qatar",
+  "name": "卡塔尔（国家级 · 干旱高温沙漠 + Sabkha 盐渍）",
+  "kind": "region",
+  "version": "1.0.0",
+  "kernel_compat": ">=3.0 <4",
+  "priority": 100,
+  "maintainer": "研发组",
+  "summary": "卡塔尔国家级补充包：区域画像与本地校准值（年降雨约 75mm/雨日 <10/夏季日间 40~50℃/年均日温差 24℃/年冻融 0/沿海夏季湿度 68%/年沙尘日数约 45/地下水位埋深 1.5m/土壤 SO4^2- 0.8%）、10 项叠加特征（沿海盐渍、陆地盐雾、内陆盐渍、硫酸盐型与氯盐型盐渍、Sabkha、风沙、沿海高湿结露、大温差、高地下水位）、干旱高温沙漠区归因矩阵、Sabkha 四条破坏机制与三条关键工程事实、水—盐耦合与温度—荷载—老化耦合链、9 条专用验证手段。核心判断：路网较新 → 老化权重低，归因优先级 地质 > 施工运维 > 高温 > 温差 > 荷载 > 风沙湿度。",
+  "applies_when": {
+    "country": "QA",
+    "climate_type": ["干旱高温沙漠区"]
+  },
+  "parents": ["qa-holiday"],
+  "requires_data": ["rainfall", "temperature", "diurnal_range", "humidity", "wind_sand", "soil_chemistry", "groundwater", "geology", "holiday", "hourly_traffic", "maintenance", "utility_records"],
+  "files": {
+    "profile": "profile.json",
+    "overlays": "overlays.json",
+    "matrix": "matrix.json",
+    "geology": "geology.json",
+    "couplings": "couplings.json",
+    "verification": "verification.json",
+    "narrative": "narrative.md"
+  },
+  "changelog": [
+    "1.0.0（2026-09-17）：首版——依据《病害成因分析模型提示词》§2.1 卡塔尔知识包（含 §3.2.2 叠加特征、§3.4.6 节假日与货车禁行、§3.5.1 Sabkha、§3.9.2 水—盐耦合、§3.9.3 温度—荷载—老化耦合）：区域画像 + 干旱区归因矩阵 + Sabkha 地质判据 + 2 条本地耦合链（另补 1 条沿海高湿携盐耦合）+ 9 条专用验证手段；土壤盐分与氯盐比值等为区级代表值，**待本地实测校准**"
+  ]
+}

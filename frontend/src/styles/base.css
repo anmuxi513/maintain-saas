@@ -38,10 +38,23 @@ p { margin: 0 0 var(--space-md); }
 a { color: var(--color-primary); text-decoration: none; }
 a:hover { text-decoration: underline; }
 
-/* 键盘导航可见焦点（a11y 强制项） */
+/* 键盘导航可见焦点（a11y 强制项）
+   ★ 例外（2026-09-18 用户确认全局统一）：**输入类控件**（input / textarea / select）
+   聚焦时**视觉完全不变** —— 不要彩色边框变化、不要蓝色光圈/外发光、也不要浏览器默认描边。
+   口径与 /globe 大屏问答输入区完全一致（见 styles/globe-hud.css 的 .hud-ask-input 注释）。
+   只去"视觉描边"：**不设** pointer-events:none、**不设** tabindex=-1，
+   Tab 仍可聚焦、插入光标仍在 —— 键盘可达性不变。
+   按钮 / 链接 / 列表行的键盘焦点框 **保留**（那是 a11y 底线）。 */
 :focus-visible {
   outline: 2px solid var(--color-ring);
   outline-offset: 2px;
+}
+input:focus-visible,
+textarea:focus-visible,
+select:focus-visible {
+  outline: none;
+  outline-width: 0;
+  box-shadow: none;
 }
 
 /* ---- Buttons ---- */
@@ -107,10 +120,11 @@ a:hover { text-decoration: underline; }
   background: var(--color-card);
   transition: border-color var(--transition-base);
 }
+/* 聚焦态刻意"零变化"：边框色/阴影与未聚焦时逐项相同（用户要求去掉彩色边框 + 蓝色光圈） */
 .input:focus {
-  border-color: var(--color-primary);
+  border-color: var(--color-border);
   outline: none;
-  box-shadow: 0 0 0 3px rgba(30, 64, 175, 0.13);
+  box-shadow: none;
 }
 
 /* ---- Badges / Chips ---- */

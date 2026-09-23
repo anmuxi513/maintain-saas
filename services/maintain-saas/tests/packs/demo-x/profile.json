@@ -1,0 +1,15 @@
+{
+  "note": "虚构地区的区域指标（演示『包提供本地校准值』的能力；实际数据优先于包值）",
+  "annual_rainfall_mm": {"value": 75, "source": "演示数据（虚构）"},
+  "annual_rain_days": {"value": 8, "source": "演示数据（虚构）"},
+  "summer_mean_max_temp_c": {"value": 45, "source": "演示数据（虚构）"},
+  "mean_diurnal_range_c": {"value": 24, "source": "演示数据（虚构）"},
+  "annual_freeze_thaw_cycles": {"value": 0, "source": "演示数据（虚构）"},
+  "soil_salt_pct": {"value": 1.2, "source": "演示数据（虚构）"},
+  "soil_sulfate_pct": {"value": 0.8, "source": "演示数据（虚构）"},
+  "groundwater_depth_m": {"value": 1.5, "source": "演示数据（虚构）"},
+  "wind_sand_days": {"value": 45, "source": "演示数据（虚构）"},
+  "summer_humidity_pct": {"value": 68, "source": "演示数据（虚构）"},
+  "distance_to_coast_km": {"value": 3, "source": "演示数据（虚构）"},
+  "soil_chloride_ratio": {"value": 2.5, "source": "演示数据（虚构）"}
+}

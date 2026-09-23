@@ -49,12 +49,24 @@ description: Use when the user asks to 启动开发环境 / start the developmen
 | 元数据 (SQLite/PG) | `services/maintain-saas/app/db.py` |
 | 配置（全环境变量可覆盖） | `services/maintain-saas/app/config.py` |
 | 提示词规则 | `services/maintain-saas/app/prompts/system_prompt.txt` |
-| **病害成因分析（2026-09-15 新增）** | `app/services/cause_dict.py`（范围/形态/补丁类字典）、`cause_store.py`（三表+区域×季节分位数打标）、`cause_features.py`（路段聚合+滞后扫描/前移检伪/事件对齐/水荷耦合/养护±20m 匹配/阈值敏感性/时间可信度）、`cause_analysis.py`（系统提示词+JSON schema 校验+置信度校正+六段渲染+兜底）；接口 `/api/v1/cause/*`；页面 `CauseView.vue`（`/#/cause`） |
+| **病害成因分析 v3（2026-09-17 内核/补充包 + 可视化）** | 内核 `packs/_kernel/`（区域判定阈值/形态指纹/判据矩阵/置信度/耦合/可视化契约/叙述片段）；包运行时 `cause_pack.py`；区域判定 `cause_region.py`（第零步）；节假日三窗口 `cause_holiday.py`；可视化 `cause_visual.py`；红线校验 `cause_validate.py`；包工具 `scripts/pack_tool.py`；页面新增两图组件 `CauseRadar.vue`/`CauseConfidenceBars.vue` |
+| **病害成因分析 v1 基础（2026-09-15）** | `cause_dict.py`（范围/形态/补丁类字典）、`cause_store.py`（三表+区域×季节分位数打标+包绑定表）、`cause_features.py`（路段聚合+滞后扫描/前移检伪/事件对齐/水荷耦合/养护±20m/阈值敏感性/时间可信度）、`cause_analysis.py`（提示词组装+JSON schema 校验+置信度校正+十段渲染+兜底）；接口 `/api/v1/cause/*`；页面 `/#/cause` |
 | 前端页面 | `frontend/src/views/*.vue` |
 
-**成因分析必读**：设计见 `docs/成因分析-实施方案.md`，验收见 `docs/成因分析-验收报告.md`。
-三表 `weather_daily` / `holiday_calendar` / `cause_analysis_result`；气象/节假日当前为 **mock**（`data_source='mock'`）。
-量产数据用 `scripts/build_cause_base.py --tenant <code> --years 10` 生成，golden 验收 `scripts/run_cause_golden.py`（46 项）。
+**成因分析必读**：v3 实现与验收见 `docs/成因分析v3-补充包与可视化.md`；包契约与"加一个地区"手册见 `services/maintain-saas/packs/README.md`；
+v1 设计/验收见 `docs/成因分析-实施方案.md` / `docs/成因分析-验收报告.md`。
+三表 `weather_daily` / `holiday_calendar` / `cause_analysis_result` + `tenant_region_pack`（包绑定）
++ v3 扩展表 `geology_profile` / `hourly_traffic` / `utility_records` / `segment_city` / `cause_task`（批量任务落库）。
+**气象/节假日/地质/车流/管网当前全部为 mock**（`data_source='mock'`，前端显示 MOCK 水印）：
+生成脚本 `scripts/build_cause_mock_ext.py --target hneg|qa-demo|all`（本地 dev 专用，不爬真实数据；
+接真实数据后按 `region_code + day` 覆盖即可，代码无需改）。演示租户 `qa-demo`（卡塔尔 · 干旱高温沙漠区口径）。
+量产数据仍用 `scripts/build_cause_base.py --tenant <code> --years 10` 生成。
+验收：`pytest tests/ -q`（103 项单测）、`scripts/verify_cause_v3.py`（51 项，内核/包/区域判定/可视化/红线）、
+`scripts/run_cause_golden.py`（46 项，含真实 DeepSeek）、浏览器渲染 `local\backup\verify_cause_ui_v3.py`（40 项）、
+mock 扩展数据核查 `local\backup\verify_mock_ext.py`（21 项）。
+批量分析已改为**落库任务 + 断点续跑**：`POST /api/v1/cause/batch`（`limit=0` 为全量）、
+`GET /api/v1/cause/batch/{task_id}`、`POST /api/v1/cause/batch/{task_id}/resume`、`GET /api/v1/cause/tasks`。
+**加一个地区 = 加一个包目录 + `pack_tool.py bind`，不改任何内核代码**（有两条自动断言守着：内核纯净度 0 命中地区专名、虚构包 demo-x 不改代码即生效）。
 
 **关键 API**：`GET /health`、`POST /api/v1/ask`、`POST /api/v1/ask/stream`(SSE)、`POST /api/v1/auth/register`、`GET /api/v1/auth/tenants`、`GET /api/v1/knowledge/template`(模板下载)、`POST /api/v1/knowledge/import`、`GET /api/v1/knowledge/collections|points`、`POST /api/v1/planning/analyze|projects`、`GET /api/v1/knowledge/price-items`、`GET /admin`、`GET/POST /api/v1/price-lists`、`GET/POST/PUT/DELETE /api/v1/price-items*`（含 `template`/`export`/`import`/`source`）。
 
@@ -104,6 +116,7 @@ models/     🚫 不入库：Ollama/Qdrant 运行时
 | Ollama | 11434（本机，共享） | 11434 |
 
 **dev 环境数据在 `local/docker-data-dev/`，可随意破坏；prod 数据在 `local/docker-data/`，勿动。**
+（三套环境各自角色、以及"用线上测试库真实数据"的正确做法见 §5.1.3。）
 
 ### 5.1.1 ★ Ollama 是开发与生产的共同依赖（2026-09 线上事故教训）
 
@@ -144,6 +157,28 @@ models/     🚫 不入库：Ollama/Qdrant 运行时
   `--quick` 跳过 LLM 调用。**任何生产改动后必跑。**
 - **排查映射**：前端"网络错误" → 先看 `docker exec maintain-ubuntu tail -30 /tmp/backend.log`（后端异常）
   + `tail -20 /var/log/nginx/error.log`（`upstream prematurely closed connection` = 后端崩，502/504 = 上游不可达）。
+
+### 5.1.3 ★★ 三套环境的角色与数据策略（2026-09-17 用户定，最高优先级）
+
+| 环境 | 位置 | 角色 | 数据 |
+|---|---|---|---|
+| **本地 dev** | 本机 5174/8000 + 容器 5433/6335 | 日常开发、回归、随便造数据 | `local/docker-data-dev/`，可随意破坏 |
+| **线上测试环境** | `easyits@121.5.114.184:22222`，入口 `https://bvr-test.xiangsu.work/maintain/` | **本地开发好的功能一律先发到这里验证**（联调/验收/演示） | 该机 PG = **线上测试数据库** |
+| 本地 prod 容器 | 本机 `maintain-ubuntu`（8090） | **已退役为"离线兜底/演示/恢复演练靶机"**，不再随新功能同步 | `local/docker-data/`（35 集合≈2.4GB） |
+
+- **凭据**：`local/secrets/vm_121.5.114.184.env`（`local/` 被 .gitignore 整目录排除，**不入库**）；
+  `ssh_run.py` 仍需当轮授权 `DSH_REMOTE_SSH_AUTHORIZED=1`。
+- **★ 不要用开发环境直连线上测试库**：dev 会写（`init_dev_env.py` 重置、seed、价格回写、租户增删、向量重建），
+  直连会破坏大家共用的测试环境；且跨公网到那台被业务占满的机器，迭代慢 10~20 倍。
+- **要"真实数据"的正确姿势 —— 拉快照回灌本地**（真实、可反复、零风险）：
+  ```powershell
+  # 1) 测试环境产出：pg_dump + Qdrant 快照 + sha256（脚本已装：~/maintain/ops/backup.sh）
+  # 2) 取回本机：python "local/脚本/tools/ssh_run.py" --get ~/maintain/backups/<最新>/ <本地目录>   （需当轮授权）
+  # 3) 灌进 dev：docker exec -i maintain-dev-pg psql -U maintain -d maintain < dump.sql
+  #    Qdrant：按集合恢复快照到 dev 的 6335（POST /collections/<名>/snapshots/recover）
+  # 4) 只想查真实数据、不写：用 HTTP API 打 https://bvr-test.xiangsu.work/maintain/api/v1/...（只读、最省事）
+  ```
+- **发布**：`skills/maintain-saas-deploy`（§0.0 有"只更后端 vs 还要更什么"的对照表）。
 
 ### 5.2 启动步骤
 ```powershell

@@ -1,0 +1,138 @@
+{
+  "version": "1.0.0",
+  "keys": {
+    "annual_rainfall_mm": "年降雨量 mm（多年平均，建议 ≥10 年）",
+    "annual_rain_days": "年降雨日数（日降雨 ≥0.1mm 记雨日）",
+    "summer_mean_max_temp_c": "夏季月均最高气温 ℃（最热月平均日最高）",
+    "mean_diurnal_range_c": "年均日温差 ℃（日最高-日最低的平均）",
+    "annual_freeze_thaw_cycles": "年冻融循环次数（日最高>0 且日最低<0 记 1 次）",
+    "annual_humidity_pct": "年相对湿度 %",
+    "summer_humidity_pct": "夏季月均相对湿度 %",
+    "distance_to_coast_km": "距海岸线 km",
+    "wind_sand_days": "年沙尘日数",
+    "soil_salt_pct": "土壤易溶盐总量 %",
+    "soil_sulfate_pct": "土壤 SO4^2- 含量 %",
+    "soil_chloride_ratio": "土壤 Cl-/SO4^2- 比值",
+    "groundwater_depth_m": "地下水位埋深 m",
+    "free_swell_rate_pct": "土壤自由膨胀率 %",
+    "liquid_limit_pct": "液限 %",
+    "extreme_max_temp_c": "极端最高气温 ℃",
+    "coldest_month_temp_c": "最冷月平均气温 ℃"
+  },
+  "required_keys": ["annual_rainfall_mm", "annual_rain_days", "summer_mean_max_temp_c", "mean_diurnal_range_c", "annual_freeze_thaw_cycles"],
+  "climate_types": [
+    {
+      "id": "humid",
+      "name": "湿润多雨区",
+      "when": {"annual_rainfall_mm": {"min": 800}, "annual_rain_days": {"min": 100}, "summer_mean_max_temp_c": {"max": 36}, "mean_diurnal_range_c": {"max": 12}, "annual_freeze_thaw_cycles": {"max": 10}},
+      "match_mode": "any_primary",
+      "primary_keys": ["annual_rainfall_mm", "annual_rain_days"],
+      "main_controls": ["降雨"],
+      "paradigm": "humid_quantile",
+      "examples": ["华南", "江南"]
+    },
+    {
+      "id": "semi_humid",
+      "name": "半湿润过渡区",
+      "when": {"annual_rainfall_mm": {"min": 400, "max": 800}, "annual_rain_days": {"min": 60, "max": 100}, "mean_diurnal_range_c": {"min": 12, "max": 15}},
+      "match_mode": "any_primary",
+      "primary_keys": ["annual_rainfall_mm"],
+      "main_controls": ["降雨", "温度"],
+      "paradigm": "humid_quantile",
+      "examples": ["华北", "黄淮"]
+    },
+    {
+      "id": "semi_arid_big_range",
+      "name": "半干旱大温差区",
+      "when": {"annual_rainfall_mm": {"min": 200, "max": 400}, "annual_rain_days": {"min": 30, "max": 60}, "mean_diurnal_range_c": {"min": 15}},
+      "match_mode": "any_primary",
+      "primary_keys": ["annual_rainfall_mm"],
+      "main_controls": ["温差", "风沙"],
+      "paradigm": "arid_event",
+      "examples": ["西北", "中亚"]
+    },
+    {
+      "id": "arid_hot_desert",
+      "name": "干旱高温沙漠区",
+      "when": {"annual_rainfall_mm": {"max": 200}, "annual_rain_days": {"max": 30}, "summer_mean_max_temp_c": {"min": 40}, "mean_diurnal_range_c": {"min": 20}, "annual_freeze_thaw_cycles": {"max": 5}},
+      "match_mode": "any_primary",
+      "primary_keys": ["annual_rainfall_mm"],
+      "main_controls": ["温度", "地质"],
+      "paradigm": "arid_event",
+      "examples": ["海湾", "中东"]
+    },
+    {
+      "id": "seasonal_freeze_thaw",
+      "name": "季节性冻融区",
+      "when": {"annual_rainfall_mm": {"min": 200, "max": 800}, "annual_rain_days": {"min": 60, "max": 120}, "annual_freeze_thaw_cycles": {"min": 30}},
+      "match_mode": "any_primary",
+      "primary_keys": ["annual_freeze_thaw_cycles"],
+      "main_controls": ["冻融", "低温"],
+      "paradigm": "humid_quantile",
+      "examples": ["东北", "华北北部"]
+    }
+  ],
+  "priority_rules": [
+    {"order": 1, "name": "冻融优先叠加", "when": {"annual_freeze_thaw_cycles": {"min": 30}}, "main_controls": ["冻融", "低温"], "note": "叠加于其他类型之上"},
+    {"order": 2, "name": "干旱+极端高温", "when": {"annual_rainfall_mm": {"max": 200}, "summer_mean_max_temp_c": {"min": 40}}, "main_controls": ["温度", "地质"]},
+    {"order": 3, "name": "干旱+非极端高温", "when": {"annual_rainfall_mm": {"max": 200}, "summer_mean_max_temp_c": {"max": 40}}, "main_controls": ["温差", "风沙", "地质"]},
+    {"order": 4, "name": "半干旱+大温差", "when": {"annual_rainfall_mm": {"min": 200, "max": 400}, "mean_diurnal_range_c": {"min": 15}}, "main_controls": ["温差", "风沙"]},
+    {"order": 5, "name": "降雨主导", "when": {"annual_rainfall_mm": {"min": 800}}, "main_controls": ["降雨"]},
+    {"order": 6, "name": "半湿润过渡", "when": {"annual_rainfall_mm": {"min": 400, "max": 800}}, "main_controls": ["降雨", "温度"]}
+  ],
+  "overlay_features": [
+    {"id": "coastal_saline", "name": "沿海盐渍", "when": {"distance_to_coast_km": {"max": 50}, "soil_salt_pct": {"min": 0.3}}, "impact": "盐沼土塌陷、氯离子侵蚀、盐雾"},
+    {"id": "coastal_salt_fog", "name": "陆地盐雾", "when": {"distance_to_coast_km": {"max": 5}}, "impact": "氯离子侵蚀、金属与标线劣化"},
+    {"id": "inland_saline", "name": "内陆盐渍", "when": {"soil_salt_pct": {"min": 0.3}}, "impact": "硫酸盐侵蚀、盐胀、表层酥松"},
+    {"id": "sulfate_saline", "name": "硫酸盐型盐渍", "when": {"soil_sulfate_pct": {"min": 0.3}}, "impact": "基层膨胀开裂、混凝土劣化"},
+    {"id": "chloride_saline", "name": "氯盐型盐渍", "when": {"soil_chloride_ratio": {"min": 2}}, "impact": "钢筋锈蚀"},
+    {"id": "sabkha", "name": "盐沼土分布", "when": {"soil_type": {"in": ["sabkha"]}, "or": {"groundwater_depth_m": {"max": 2}}}, "impact": "溶解塌陷（结构性风险）"},
+    {"id": "wind_sand", "name": "风沙", "when": {"wind_sand_days": {"min": 30}}, "impact": "磨蚀、沙埋、排水淤堵、裂缝磨料"},
+    {"id": "high_humidity", "name": "高湿", "when": {"summer_humidity_pct": {"min": 60}}, "impact": "夜间结露导致无降雨型水损害"},
+    {"id": "high_humidity_all_year", "name": "高湿（全年型）", "when": {"annual_humidity_pct": {"min": 75}}, "impact": "水汽运移、路基内部冷凝富集"},
+    {"id": "big_diurnal_range", "name": "大温差", "when": {"mean_diurnal_range_c": {"min": 15}}, "impact": "温度疲劳裂缝"},
+    {"id": "shallow_groundwater", "name": "高地下水位", "when": {"groundwater_depth_m": {"max": 2}}, "impact": "路基软化、毛细上升、盐分迁移"},
+    {"id": "karst", "name": "岩溶发育", "when": {"soil_type": {"in": ["karst"]}}, "impact": "土洞塌陷（结构性风险）、路基下沉"},
+    {"id": "expensive_soil", "name": "膨胀土分布", "when": {"free_swell_rate_pct": {"min": 40}}, "impact": "干湿循环胀缩导致路基开裂、边坡浅层滑坍"},
+    {"id": "red_clay", "name": "红黏土分布", "when": {"liquid_limit_pct": {"min": 45}}, "impact": "垂直分带下带为土洞温床；路基变形"},
+    {"id": "soft_soil", "name": "软土分布", "when": {"soil_type": {"in": ["soft"]}}, "impact": "工后长期固结沉降、桥头跳车"},
+    {"id": "goaf", "name": "采空区", "when": {"soil_type": {"in": ["goaf"]}}, "impact": "人为空洞塌陷（与气候完全无关）"}
+  ],
+  "paradigms": {
+    "humid_quantile": {
+      "name": "湿润区范式",
+      "rainfall_method": "quantile",
+      "rainfall_note": "按本地历史分位数（默认 P90 触发）识别强降雨，关注滞后 7~21 天",
+      "lag_scan": true,
+      "event_study": false,
+      "required_axes": ["rainfall", "low_temp", "high_temp", "humidity", "freeze_thaw", "holiday_load", "geology"],
+      "forbidden_axes": ["diurnal_range"],
+      "season_window": "雨季滞后 + 春融期集中破坏"
+    },
+    "arid_event": {
+      "name": "干旱区范式",
+      "rainfall_method": "event",
+      "rainfall_note": "年降雨日可能不足 10 天，分位数无统计意义 → 必须改用事件型分析（单次降雨事件前后对比，建议起点 ≥20mm）",
+      "lag_scan": false,
+      "event_study": true,
+      "required_axes": ["rainfall", "high_temp", "diurnal_range", "humidity", "wind_sand", "holiday_load", "geology"],
+      "forbidden_axes": [],
+      "season_window": "全年型，无季节规律"
+    }
+  },
+  "data_requirements": {
+    "common": ["disease", "rainfall", "temperature", "holiday", "maintenance"],
+    "humid_quantile": ["rainfall", "temperature", "annual_humidity_pct", "geology_special_soil"],
+    "arid_event": ["rainfall_event_id", "diurnal_range", "humidity", "wind_sand", "soil_chemistry", "groundwater", "utility_records", "hourly_traffic"]
+  },
+  "confidence": {
+    "high": "关键指标齐全且年限 ≥10 年 → 直接判定",
+    "mid": "关键指标（降雨量、气温）可得、部分辅助指标缺失 → 判定并说明缺失项影响",
+    "low": "关键指标缺失 → 请求人工指定区域，不得臆测"
+  },
+  "notes": [
+    "阈值本地化：各区域应在实际应用中以本地历史数据校准；本地校准值与通用阈值冲突时以校准值为准，并在结论中说明。",
+    "多重命中：全部命中类型的判据集均须加载，主控变量按 priority_rules 确定。",
+    "区域包不可跨区域套用：由包的 forbidden_when 与内核校验共同保证。"
+  ]
+}

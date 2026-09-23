@@ -4,6 +4,8 @@ import { useCoderStore } from '../stores/coder'
 
 const coder = useCoderStore()
 import { API_BASE as API } from '../apiBase'
+// 页面界面文案三语词条（词条表：../i18n/views/coder.js，命名空间 coder.）
+import { bizT as t } from '../i18n/business'
 
 /* ================= 数据源元信息 ================= */
 const meta = ref(null)
@@ -13,9 +15,13 @@ const others = ref([])
 
 const ready = computed(() => !!(meta.value && meta.value.ready))
 const statusText = computed(() => ({
-  idle: '待命', meta: '连接模型…', generating: '生成中', done: '生成完成',
-  error: '失败', stopped: '已停止',
+  idle: t('coder.statusIdle'), meta: t('coder.statusMeta'), generating: t('coder.statusGenerating'),
+  done: t('coder.statusDone'), error: t('coder.statusError'), stopped: t('coder.statusStopped'),
 }[coder.status] || coder.status))
+
+/* 历史记录里的 status 是 store 存的中文字面值（数据），仅在渲染时映射成界面文案 */
+const HIST_STATUS = { '生成中': 'histRunning', '完成': 'histDone', '已停止': 'histStopped', '失败': 'histFailed' }
+const histText = (s) => (HIST_STATUS[s] ? t(`coder.${HIST_STATUS[s]}`) : s)
 
 onMounted(async () => {
   try {
@@ -54,9 +60,9 @@ async function downloadSnapshot() {
     })
     const d = await resp.json()
     if (!resp.ok || d.ok === false) throw new Error(d.error || `HTTP ${resp.status}`)
-    download(new Blob([d.html], { type: 'text/html;charset=utf-8' }), `代码生成-离线快照-${Date.now()}.html`)
-    info.value = `✓ 离线快照已下载（含 ${d.inline_entries ?? 0} 个数据快照，双击即可查看）`
-  } catch (e) { info.value = `快照失败：${e.message}` } finally { exporting.value = '' }
+    download(new Blob([d.html], { type: 'text/html;charset=utf-8' }), t('coder.fileSnapshot', { ts: Date.now() }))
+    info.value = t('coder.snapshotDone', { n: d.inline_entries ?? 0 })
+  } catch (e) { info.value = t('coder.snapshotFail', { msg: e.message }) } finally { exporting.value = '' }
 }
 
 async function exportWord() {
@@ -67,22 +73,22 @@ async function exportWord() {
       method: 'POST', headers: { 'Content-Type': 'application/json' },
       body: JSON.stringify({ user_prompt: '把当前页面改造成「静态 Word 报告版」：所有数据直接以表格和文字内嵌（不用 JS/fetch 渲染、无交互按钮），简洁打印风。', sources: coder.buildSources(), current_html: coder.html }),
     }).then((r) => r.json())
-    if (g.ok === false || !g.html) throw new Error(g.error || '静态版生成失败')
+    if (g.ok === false || !g.html) throw new Error(g.error || t('coder.staticGenFail'))
     const resp = await fetch(`${API}/coder/export`, {
       method: 'POST', headers: { 'Content-Type': 'application/json' },
       body: JSON.stringify({ html: g.html, sources: [], fmt: 'word' }),
     })
     const d = await resp.json()
     if (!resp.ok || d.ok === false) throw new Error(d.error || `HTTP ${resp.status}`)
-    download(new Blob([d.content], { type: 'application/msword;charset=utf-8' }), `代码生成报告-${Date.now()}.doc`)
-    info.value = '✓ Word(.doc) 已下载（静态版，Word 可直接打开）'
-  } catch (e) { info.value = `Word 失败：${e.message}` } finally { exporting.value = '' }
+    download(new Blob([d.content], { type: 'application/msword;charset=utf-8' }), t('coder.fileWord', { ts: Date.now() }))
+    info.value = t('coder.wordDone')
+  } catch (e) { info.value = t('coder.wordFail', { msg: e.message }) } finally { exporting.value = '' }
 }
 
 async function exportPdf() {
   if (!coder.hasHtml || exporting.value) return
   exporting.value = 'pdf'
-  info.value = '正在导出 PDF（页面将短暂全屏，完成后自动恢复）…'
+  info.value = t('coder.pdfExporting')
   let wrap = null, styleEl = null
   try {
     const [{ default: html2canvas }, { jsPDF }] = await Promise.all([
@@ -90,7 +96,7 @@ async function exportPdf() {
       import('jspdf'),
     ])
     const doc = frameEl.value?.contentDocument
-    if (!doc) throw new Error('预览区不可用')
+    if (!doc) throw new Error(t('coder.previewUnavailable'))
     wrap = document.createElement('div')
     wrap.style.cssText = 'position:fixed;left:0;top:0;width:1100px;background:#ffffff;z-index:2147483000;'
     for (const s of doc.querySelectorAll('style')) {
@@ -123,10 +129,10 @@ async function exportPdf() {
       if (p > 0) pdf.addPage()
       pdf.addImage(canvas, 'JPEG', mg, mg - p * drawH, drawW, totalH, undefined, 'FAST')
     }
-    pdf.save(`代码生成-${Date.now()}.pdf`)
-    info.value = `✓ PDF 已下载（${pages} 页）`
+    pdf.save(t('coder.filePdf', { ts: Date.now() }))
+    info.value = t('coder.pdfDone', { n: pages })
   } catch (e) {
-    info.value = `PDF 失败：${e.message}（可点「打印」另存为 PDF）`
+    info.value = t('coder.pdfFail', { msg: e.message })
   } finally {
     if (wrap) wrap.remove()
     if (styleEl) styleEl.remove()
@@ -136,12 +142,12 @@ async function exportPdf() {
 }
 
 function printPdf() {
-  try { frameEl.value?.contentWindow?.print() } catch { info.value = '打印被拦截，请允许弹窗后重试' }
+  try { frameEl.value?.contentWindow?.print() } catch { info.value = t('coder.printBlocked') }
 }
 
 async function copyHtml() {
-  try { await navigator.clipboard.writeText(coder.html); info.value = '✓ 已复制 HTML' }
-  catch { info.value = '复制失败' }
+  try { await navigator.clipboard.writeText(coder.html); info.value = t('coder.copied') }
+  catch { info.value = t('coder.copyFail') }
 }
 </script>
 
@@ -150,8 +156,8 @@ async function copyHtml() {
     <!-- 页头 -->
     <div class="head">
       <div>
-        <h2 class="coder-title">代码生成</h2>
-        <p class="muted coder-desc">描述需求（可勾选后台数据源）→ AI 逐段生成 HTML → 实时预览；生成过程可见、可停止、可迭代</p>
+        <h2 class="coder-title">{{ t('coder.title') }}</h2>
+        <p class="muted coder-desc">{{ t('coder.desc') }}</p>
       </div>
       <div class="head-right">
         <span class="status-chip" :class="coder.status">
@@ -162,35 +168,35 @@ async function copyHtml() {
           <span class="mono stat">⏱ {{ coder.latency ?? '…' }}s</span>
           <span class="mono stat">{{ coder.tokens.toLocaleString() }} tok</span>
         </template>
-        <span class="badge" :class="ready ? 'badge-running' : ''">{{ ready ? 'DeepSeek 就绪' : '未启用 · 需配置 Key' }}</span>
+        <span class="badge" :class="ready ? 'badge-running' : ''">{{ ready ? t('coder.modelReady') : t('coder.modelNotReady') }}</span>
       </div>
     </div>
 
     <div class="body">
       <!-- 左：需求 + 数据源 + 历史 -->
       <aside class="panel left">
-        <label class="field-label" for="coder-prompt">页面需求描述</label>
+        <label class="field-label" for="coder-prompt">{{ t('coder.promptLabel') }}</label>
         <textarea
           id="coder-prompt"
           v-model="coder.prompt"
           class="input prompt-input"
           rows="6"
-          placeholder="例如：给「巡检风险」做一个统计分析看板：总数与等级卡片、等级分布、路段Top、14日趋势…"
+          :placeholder="t('coder.promptPlaceholder')"
         ></textarea>
 
-        <div class="src-title">数据源（页面 fetch /api 只读接口）</div>
+        <div class="src-title">{{ t('coder.srcTitle') }}</div>
         <div class="src-grid">
           <label class="field">
-            <span class="field-label">租户台账</span>
+            <span class="field-label">{{ t('coder.srcTenant') }}</span>
             <select v-model="coder.cfg.tenant" class="input" @change="coder.setCfg({ tenant: $event.target.value })">
-              <option value="">不使用</option>
-              <option v-for="t in tenants" :key="t.tenant_id" :value="t.tenant_id">{{ t.label }}</option>
+              <option value="">{{ t('coder.srcNone') }}</option>
+              <option v-for="src in tenants" :key="src.tenant_id" :value="src.tenant_id">{{ src.label }}</option>
             </select>
           </label>
           <label class="field">
-            <span class="field-label">规范/通用集合</span>
+            <span class="field-label">{{ t('coder.srcCollection') }}</span>
             <select v-model="coder.cfg.collection" class="input" @change="coder.setCfg({ collection: $event.target.value })">
-              <option value="">不使用</option>
+              <option value="">{{ t('coder.srcNone') }}</option>
               <option v-for="c in collections" :key="c.collection" :value="c.collection">{{ c.label }}</option>
             </select>
           </label>
@@ -204,16 +210,16 @@ async function copyHtml() {
 
         <div class="actions">
           <button class="btn btn-primary" :disabled="coder.streaming || !coder.prompt.trim() || !ready" @click="coder.generate(false)">
-            {{ coder.hasHtml ? '按新需求更新' : '生成页面' }}
+            {{ coder.hasHtml ? t('coder.btnUpdate') : t('coder.btnGenerate') }}
           </button>
-          <button v-if="coder.hasHtml" class="btn btn-secondary" :disabled="coder.streaming" @click="coder.generate(true)">重新生成</button>
-          <button v-if="coder.streaming" class="btn btn-danger-ghost" @click="coder.stop()">■ 停止</button>
-          <button v-if="coder.hasHtml && !coder.streaming" class="btn btn-ghost" @click="coder.reset()">清空</button>
+          <button v-if="coder.hasHtml" class="btn btn-secondary" :disabled="coder.streaming" @click="coder.generate(true)">{{ t('coder.btnRegenerate') }}</button>
+          <button v-if="coder.streaming" class="btn btn-danger-ghost" @click="coder.stop()">{{ t('coder.btnStop') }}</button>
+          <button v-if="coder.hasHtml && !coder.streaming" class="btn btn-ghost" @click="coder.reset()">{{ t('coder.btnClear') }}</button>
         </div>
         <p v-if="info" class="info-line">{{ info }}</p>
         <p v-if="coder.error" class="err-box" role="alert">{{ coder.error }}</p>
 
-        <div class="history-title">生成历史（共 {{ coder.history.length }}）</div>
+        <div class="history-title">{{ t('coder.historyTitle', { n: coder.history.length }) }}</div>
         <div v-if="coder.history.length" class="history-list">
           <div v-for="h in coder.history" :key="h.id" class="h-item">
             <div class="h-main">
@@ -221,52 +227,52 @@ async function copyHtml() {
               <span class="h-text">{{ h.prompt }}</span>
             </div>
             <div class="h-meta muted">
-              <span>{{ h.status }}</span>
+              <span>{{ histText(h.status) }}</span>
               <span class="mono">{{ new Date(h.ts).toLocaleTimeString('zh-CN', { hour12: false }) }}</span>
             </div>
           </div>
         </div>
-        <p v-else class="muted hist-empty">暂无生成记录，输入需求开始生成</p>
+        <p v-else class="muted hist-empty">{{ t('coder.historyEmpty') }}</p>
       </aside>
 
       <!-- 右：预览 / 代码 -->
       <section class="panel right">
         <div class="toolbar">
           <div class="view-tabs">
-            <button class="vt" :class="{ on: coder.viewTab === 'preview' }" @click="coder.setViewTab('preview')" :disabled="coder.streaming && !coder.hasHtml">预览</button>
-            <button class="vt" :class="{ on: coder.viewTab === 'code' }" @click="coder.setViewTab('code')">代码<template v-if="coder.tokens"> · {{ coder.tokens.toLocaleString() }}</template></button>
+            <button class="vt" :class="{ on: coder.viewTab === 'preview' }" @click="coder.setViewTab('preview')" :disabled="coder.streaming && !coder.hasHtml">{{ t('coder.tabPreview') }}</button>
+            <button class="vt" :class="{ on: coder.viewTab === 'code' }" @click="coder.setViewTab('code')">{{ t('coder.tabCode') }}<template v-if="coder.tokens"> · {{ coder.tokens.toLocaleString() }}</template></button>
           </div>
           <div class="toolbar-btns">
-            <button class="mini" :disabled="!coder.hasHtml || !!exporting" @click="copyHtml" title="复制完整 HTML">复制</button>
-            <button class="mini" :disabled="!coder.hasHtml || !!exporting" @click="downloadSnapshot" title="数据内联，双击即可显示">离线快照</button>
-            <button class="mini" :disabled="!coder.hasHtml || !!exporting" @click="exportWord">{{ exporting === 'word' ? '生成中…' : 'Word' }}</button>
-            <button class="mini" :disabled="!coder.hasHtml || !!exporting" @click="exportPdf">{{ exporting === 'pdf' ? '导出中…' : 'PDF' }}</button>
-            <button class="mini" :disabled="!coder.hasHtml || !!exporting" @click="printPdf" title="浏览器打印（可另存 PDF）">打印</button>
+            <button class="mini" :disabled="!coder.hasHtml || !!exporting" @click="copyHtml" :title="t('coder.btnCopyTitle')">{{ t('coder.btnCopy') }}</button>
+            <button class="mini" :disabled="!coder.hasHtml || !!exporting" @click="downloadSnapshot" :title="t('coder.btnSnapshotTitle')">{{ t('coder.btnSnapshot') }}</button>
+            <button class="mini" :disabled="!coder.hasHtml || !!exporting" @click="exportWord">{{ exporting === 'word' ? t('coder.btnWordBusy') : t('coder.btnWord') }}</button>
+            <button class="mini" :disabled="!coder.hasHtml || !!exporting" @click="exportPdf">{{ exporting === 'pdf' ? t('coder.btnPdfBusy') : t('coder.btnPdf') }}</button>
+            <button class="mini" :disabled="!coder.hasHtml || !!exporting" @click="printPdf" :title="t('coder.btnPrintTitle')">{{ t('coder.btnPrint') }}</button>
           </div>
         </div>
 
         <!-- 预览视图 -->
         <div v-if="coder.viewTab === 'preview'" class="stage">
           <div v-if="coder.hasHtml" class="preview">
-            <iframe ref="frameEl" :srcdoc="coder.html" sandbox="allow-scripts allow-same-origin allow-modals" title="生成预览"></iframe>
-            <div v-if="coder.streaming" class="gen-veil"><span class="spinner lg"></span><p>正在重新生成…（可切「代码」查看过程）</p></div>
+            <iframe ref="frameEl" :srcdoc="coder.html" sandbox="allow-scripts allow-same-origin allow-modals" :title="t('coder.previewFrameTitle')"></iframe>
+            <div v-if="coder.streaming" class="gen-veil"><span class="spinner lg"></span><p>{{ t('coder.regenVeil') }}</p></div>
           </div>
           <div v-else class="empty muted">
             <div v-if="coder.streaming">
               <span class="spinner lg"></span>
-              <p>AI 正在生成页面（代码在「代码」视图逐段输出）…</p>
+              <p>{{ t('coder.emptyStreaming') }}</p>
             </div>
-            <p v-else>还没有生成内容：左侧描述需求 → 点「生成页面」，生成过程与结果会显示在这里。</p>
+            <p v-else>{{ t('coder.emptyIdle') }}</p>
           </div>
         </div>
 
         <!-- 代码视图（生成过程流式展示） -->
         <div v-else class="stage code-stage">
-          <pre class="code-view"><code>{{ coder.streaming ? coder.streamText : (coder.html || '// 尚未生成代码') }}</code></pre>
+          <pre class="code-view"><code>{{ coder.streaming ? coder.streamText : (coder.html || t('coder.noCode')) }}</code></pre>
           <div class="code-foot muted">
             {{ coder.streaming
-              ? `生成中… 已输出 ${coder.tokens.toLocaleString()} 字符`
-              : (coder.html ? `共 ${coder.html.length.toLocaleString()} 字符` : '') }}
+              ? t('coder.streamingChars', { n: coder.tokens.toLocaleString() })
+              : (coder.html ? t('coder.totalChars', { n: coder.html.length.toLocaleString() }) : '') }}
           </div>
         </div>
       </section>

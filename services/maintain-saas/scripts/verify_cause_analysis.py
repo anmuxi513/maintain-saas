@@ -83,8 +83,8 @@ def main():
               all(h.get("confidence") in ("低", "中", "高", "无法判断") for h in hyps))
         forb = CA.scan_forbidden(payload)
         check("无禁用确定性措辞（红线①）", not forb, str(forb) if forb else "已软化/未出现")
-        check("六段自然语言已生成",
-              all(x in payload.get("_natural_language", "") for x in ("一、现象概述", "六、风险提示")))
+        check("十段自然语言已生成（v3 §5.2：区域判定在最前、可视化数据在最后）",
+              all(x in payload.get("_natural_language", "") for x in ("一、区域判定", "十、可视化数据")))
         nl = payload.get("_natural_language", "")
         check("MOCK 水印已带（data_source=mock）",
               ("MOCK" in nl) if meta.get("data_source") == "mock" else True)
@@ -96,9 +96,14 @@ def main():
         saved = cause_store.get_result(a.tenant, s["segment_id"])
         check("结果已落库", bool(saved) and saved.get("payload"), (saved or {}).get("top_confidence", ""))
         again = CA.analyze(feat, provider=a.provider, save=True)
-        rows = cause_store.list_results(a.tenant, limit=100)
-        same_seg = [r for r in rows if r["segment_id"] == s["segment_id"]]
-        check("同段重跑幂等（唯一行）", len(same_seg) == 1, f"{len(same_seg)} 行")
+        rows = cause_store.list_results(a.tenant, limit=200)
+        # 引擎版本形如 cause-v3+kernel3.0+包@版本 → 按前缀匹配"当前引擎线"
+        same_seg = [r for r in rows if r["segment_id"] == s["segment_id"]
+                    and str(r["engine_version"]).startswith(cause_store.ENGINE_VERSION)]
+        check("同段重跑幂等（当前引擎版本唯一行）", len(same_seg) == 1, f"{len(same_seg)} 行")
+        hist = [r for r in rows if r["segment_id"] == s["segment_id"]]
+        check("结果按引擎版本留痕、旧版本仍可读", len(hist) >= 1,
+              f"{len(hist)} 行：{sorted({r['engine_version'] for r in hist})}")
 
     print("\n" + "=" * 96)
     print(f"合计 {len(PASS)+len(FAIL)} 项：通过 {len(PASS)}，失败 {len(FAIL)}")

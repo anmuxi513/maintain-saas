@@ -1,0 +1,50 @@
+{
+  "version": "1.0.0",
+  "note": "可视化契约（内核固定，地区包不得修改渲染规则；包仅可声明本区适用/不适用哪些轴）。两条通道共用同一份数据：平台端用 visualization 字段渲染，工程师交互端以表格呈现。",
+  "charts": ["radar", "confidence_bars"],
+  "forbidden_charts": ["heatmap"],
+  "forbidden_note": "不得输出『病害类型 × 变量』关联性热力图——该内容由判据矩阵以表格承担，重复出图只造成口径冲突。",
+  "radar": {
+    "chart_type": "radar",
+    "value_basis_default": "B",
+    "max": 1,
+    "axes": [
+      {"id": "rainfall", "name": "降雨", "metrics": "降雨量、雨日数、连续降雨、滞后吻合度", "data_keys": ["rainfall"]},
+      {"id": "low_temp", "name": "低温/骤降", "metrics": "低温天数、24h 降温事件", "data_keys": ["temperature"]},
+      {"id": "high_temp", "name": "高温", "metrics": "气温>32℃ 天数、路表温度>70℃ 天数", "data_keys": ["temperature"]},
+      {"id": "diurnal_range", "name": "昼夜温差", "metrics": "日温差、累计大温差日数", "data_keys": ["diurnal_range"]},
+      {"id": "humidity", "name": "湿度/水汽", "metrics": "相对湿度、结露条件、水汽运移特征", "data_keys": ["humidity"]},
+      {"id": "freeze_thaw", "name": "冻融/除冰盐", "metrics": "冻融循环、春融期窗口、盐蚀", "data_keys": ["temperature"]},
+      {"id": "holiday_load", "name": "节假日/荷载", "metrics": "通行量、车型构成、节假日窗口效应", "data_keys": ["holiday"]},
+      {"id": "wind_sand", "name": "风沙", "metrics": "沙尘日数、风速、沙埋与排水淤堵", "data_keys": ["wind_sand"]},
+      {"id": "geology", "name": "地质", "metrics": "特殊土、岩溶、采空区、盐渍", "data_keys": ["geology"]}
+    ]
+  },
+  "value_basis": {
+    "A": {"name": "归一化相关", "formula": "相关系数 r 或 |r| 线性映射至 0~1", "when": "变量为连续序列且样本充足"},
+    "B": {"name": "综合显著度评分", "formula": "统计显著性 × 0.4 + 滞后吻合度 × 0.3 + 机理吻合度 × 0.3", "when": "推荐默认，兼顾统计与机理"},
+    "C": {"name": "定性分级映射", "formula": "强 0.8~1.0 / 中 0.5~0.8 / 弱 0.2~0.5 / 无关 0~0.2", "when": "数据有限、以专家判据为主"}
+  },
+  "confidence_bars": {
+    "chart_type": "bar",
+    "orientation": "horizontal",
+    "sort": "按分值降序；level = 无法判断 一律置于末尾",
+    "level_colors": {"高": "#A32D2D", "中": "#EF9F27", "低": "#B4B2A9", "无法判断": "虚线空框", "已排除": "虚线框 + 灰字"}
+  },
+  "redlines": [
+    {"id": "R2", "rule": "缺数据的维度必须置 null（图形留缺口），不得补 0", "reason": "补 0 会被读成『已验证为无关』，与『无法判断』含义正好相反"},
+    {"id": "R3", "rule": "level=无法判断 时 confidence 置 null 并渲染为虚线空框，不得画成 0 长条", "reason": "0 长条会被读成『已验证不成立』"},
+    {"id": "R4", "rule": "已排除方向必须同图列出并标注排除依据，不得只展示支持项", "reason": "只画支持项会让读者误判『其他方向没考虑过』"},
+    {"id": "R5", "rule": "只出雷达图与置信度条形图两张，不得自行增加图种", "reason": "热力图口径与判据矩阵冲突"},
+    {"id": "R6", "rule": "图注缺一不得出图（口径/区域与知识包/样本量/分析单元/缺失清单）", "reason": "缺图注的图无法自证口径"},
+    {"id": "R9", "rule": "置信度=高 的假设必须逐条列出证据标签（≥2 类）", "reason": "证据标签是『高』分级的可视化凭据"},
+    {"id": "R40", "rule": "图表只用于表达已有结论，不得作为新增证据；文本未论证的维度不得出现", "reason": "可视化不是推理来源"}
+  ],
+  "caption_required_keys": ["value_basis", "region", "sample_size", "analysis_unit", "missing_note"],
+  "color_scheme": "雷达图＝单色面积填充（浅色面 + 深色描边）；置信度条形图＝按等级配色（高 #A32D2D／中 #EF9F27／低 #B4B2A9／无法判断 虚线空框）",
+  "render_hint": "echarts",
+  "render_rules": [
+    "条尾必须直接印出「等级 · 分值」，不得只靠颜色区分等级",
+    "雷达图不适用维度应从 indicator 中删除（不是置 0）；适用但缺数据的维度置 null 并进 null_dims"
+  ]
+}

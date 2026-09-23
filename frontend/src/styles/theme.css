@@ -1,0 +1,738 @@
+/* ============================================================
+   主题（暗色 / 浅色）—— 2026-09 新增的**叠加层**文件
+   ------------------------------------------------------------
+   本文件只做两件事，**不修改任何既有文件的语义**：
+     ① 在 :root[data-theme="dark"] 下覆盖 tokens.css 的同名设计变量
+        （后台管理页因此跟着换肤）；
+     ② 用「多一层」的选择器覆盖各模块里写死的颜色（.globe-hud / .globe-* /
+        .qd-* / 后台外壳 .topbar），globe-hud.css、QatarDemoHud.vue 等文件一行未改。
+
+   开关与持久化在 components/globe/useTheme.js，按钮在 components/globe/ThemeToggle.vue：
+   两套主题 = <html data-theme="dark"> / <html data-theme="light">。
+
+   ★ 覆盖优先级（为什么这些规则一定盖得住既有样式）
+     · globe-hud.css 是组件 import 进去的，注入顺序不受本文件控制，
+       因此本文件**所有** HUD / 大屏规则都带 :root[data-theme] 前缀（比原规则多一层
+       属性选择器），权重 ≥ (0,4,0)，高于该文件里任何单类/双类规则（≤(0,3,0)），
+       与谁先加载无关；跨文件的同权重冲突（如 App.vue 的 scoped .topbar）另加一层类名。
+     · 组件用 Vue `:style` 绑定的内联样式（CauseRadar / CauseConfidenceBars 的 SVG 配色）
+       只能被 !important 覆盖 —— 只有第 4 节用了 !important，逐条写明了原因。
+     · 变量的作用域遵循 CSS 继承：变量定义在哪个元素上就影响它自己与后代，
+       所以 HUD 的变量写在 `.globe-hud` 上（与 globe-hud.css 同一处），不污染后台页面。
+
+   ★ 改动须知
+     · 变量名取自 2026-09-21 版 globe-hud.css 的 `.globe-hud` 作用域；若那边改名，
+       本节会静默失效（不报错），需要同步。
+     · 第 2 节的浅色块是**显式写死**的（值 = globe-hud.css 现有观感），
+       这样两套主题都由本文件决定，切回去永远回到今天的样子。
+     · 深色值以"玻璃压在卫星底图上仍然读得清"为准：卡片底 rgba(14,22,38,.78~.9)，
+       文字 #e6edf9，次要文字 #9fb0c9，分隔线 rgba(148,178,220,.18)。
+   ============================================================ */
+
+/* ============================================================
+   1. 全局设计变量（tokens.css）的暗色变体
+   ------------------------------------------------------------
+   tokens.css 的 :root 是浅色基准（文件头注明"勿手改语义"），这里**只在暗色下覆盖同名变量**，
+   不新增变量、不改原文件。浅色不需要覆盖 = 用 tokens.css 原值。
+   ---- */
+:root[data-theme='dark'] {
+  --color-primary: #3b82f6;          /* #1e40af 在深底上几乎看不见，抬亮一档 */
+  --color-on-primary: #ffffff;
+  --color-secondary: #60a5fa;
+  --color-accent: #22c55e;
+  --color-background: #0b1220;
+  --color-foreground: #e6edf9;
+  --color-card: #131c2e;
+  --color-card-foreground: #e6edf9;
+  --color-muted: #1b2438;
+  --color-muted-foreground: #9fb0c9;
+  --color-border: #27324a;
+  --color-destructive: #ef4444;
+  --color-ring: #60a5fa;
+
+  /* 深色下阴影要更"实"（浅色那套蓝调阴影在深底上等于没有） */
+  --shadow-sm: 0 1px 2px rgba(0, 0, 0, 0.4);
+  --shadow-md: 0 4px 12px rgba(0, 0, 0, 0.45);
+  --shadow-lg: 0 10px 24px rgba(0, 0, 0, 0.5);
+  --shadow-xl: 0 20px 40px rgba(0, 0, 0, 0.55);
+}
+
+/* 同一套暗色值再挂一份到"跟随系统"的选择器上：
+   直接打开 /#/price-list 这类后台页时还没有任何 JS 写过 data-theme，
+   此时只靠系统偏好亮灯。CSS 无法把一段声明同时挂在两个选择器上，故刻意复制一份
+   —— 改色时两处必须同步（否则"系统暗色"与"手动暗色"会不一致）。
+   排除 [data-theme='light']：用户手动选过浅色就以他的选择为准。 */
+@media (prefers-color-scheme: dark) {
+  :root:not([data-theme='light']) {
+    --color-primary: #3b82f6;
+    --color-on-primary: #ffffff;
+    --color-secondary: #60a5fa;
+    --color-accent: #22c55e;
+    --color-background: #0b1220;
+    --color-foreground: #e6edf9;
+    --color-card: #131c2e;
+    --color-card-foreground: #e6edf9;
+    --color-muted: #1b2438;
+    --color-muted-foreground: #9fb0c9;
+    --color-border: #27324a;
+    --color-destructive: #ef4444;
+    --color-ring: #60a5fa;
+    --shadow-sm: 0 1px 2px rgba(0, 0, 0, 0.4);
+    --shadow-md: 0 4px 12px rgba(0, 0, 0, 0.45);
+    --shadow-lg: 0 10px 24px rgba(0, 0, 0, 0.5);
+    --shadow-xl: 0 20px 40px rgba(0, 0, 0, 0.55);
+  }
+}
+
+/* ============================================================
+   2. /globe 大屏浮层的两套主题变量
+   ------------------------------------------------------------
+   前 13 个是 globe-hud.css 自己定义的令牌（--hud-*，作用域 .globe-hud）；
+   后面 --hud-sfc / --hud-tint / … 是**本文件新增的"桥变量"**，专门给第 3 节用：
+   把该文件里写死的 rgba(255,255,255,…) / rgba(30,64,175,…) 收敛成一组有主题含义的名字。
+   ---- */
+
+/* ---- 2.1 深色玻璃风 ---- */
+:root[data-theme='dark'] .globe-hud {
+  --hud-bg: rgba(14, 22, 38, 0.78);
+  --hud-bg-strong: rgba(14, 22, 38, 0.92);
+  --hud-bg-soft: rgba(14, 22, 38, 0.66);
+  --hud-bg-sticky: rgba(14, 22, 38, 0.97);
+  --hud-border: rgba(148, 178, 220, 0.18);
+  --hud-border-strong: rgba(148, 178, 220, 0.32);
+  --hud-shadow: 0 12px 34px rgba(0, 0, 0, 0.5);
+  --hud-text: #e6edf9;
+  --hud-muted: #9fb0c9;
+  --hud-primary: #3b82f6;
+  --hud-primary-2: #60a5fa;
+  --hud-warn: #f0b45e;
+  --hud-blur: blur(14px) saturate(1.1);
+
+  /* 桥变量（深色值） */
+  --hud-sfc: rgba(255, 255, 255, 0.07);         /* 卡内小控件 / 字段块的浅底 */
+  --hud-sfc-strong: rgba(255, 255, 255, 0.12);  /* 输入区 / 播放按钮等"实"一点的浅底 */
+  --hud-bubble: #1b2537;                        /* 问答气泡（正文承托面，不透明） */
+  --hud-sfc-hover: rgba(255, 255, 255, 0.2);    /* 控件 hover 底 */
+  --hud-wash: rgba(255, 255, 255, 0.08);        /* 卡头 / 面板头的顶部高光 */
+  --hud-tint: rgba(120, 170, 255, 0.1);         /* 极淡主题色底（空态 / 图表底 / 引用） */
+  --hud-tint-2: rgba(120, 170, 255, 0.18);      /* 稍强主题色底（hover / 选中） */
+  --hud-row-active: rgba(120, 170, 255, 0.24);  /* 列表选中行 */
+  --hud-hair: rgba(148, 178, 220, 0.14);        /* 行分隔线 */
+  --hud-zebra: rgba(148, 178, 220, 0.06);       /* 斑马纹 */
+  --hud-scroll: rgba(148, 178, 220, 0.34);      /* 细滚动条 */
+  --hud-scroll-hover: rgba(148, 178, 220, 0.56);
+  --hud-code-bg: rgba(255, 255, 255, 0.1);      /* 行内代码底 */
+  --hud-code-ink: #cfe0ff;
+  --hud-code-border: rgba(148, 178, 220, 0.16);
+  --hud-pre-bg: #0d1626;                        /* 代码块底 */
+  --hud-strong-ink: #eaf1fc;                    /* markdown 加粗字色 */
+  --hud-link: #7cb2ff;
+  --hud-placeholder: #7f90a8;
+  --hud-ok-bg: linear-gradient(90deg, rgba(22, 101, 52, 0.34), rgba(255, 255, 255, 0.05));
+  --hud-ok-border: rgba(74, 222, 128, 0.32);
+  --hud-ok-ink: #7ee2a8;
+  --hud-warnchip-bg: rgba(240, 180, 94, 0.16);  /* 警示胶囊 / 错误态底 */
+  --hud-warnchip-border: rgba(240, 180, 94, 0.34);
+  --hud-area-fill: rgba(96, 165, 250, 0.22);    /* 底部桩号曲线的面积填充（默认深蓝在深底上看不见） */
+  --hud-area-stroke: rgba(96, 165, 250, 0.55);
+  --hud-area-hover: rgba(96, 165, 250, 0.4);
+  --hud-area-active: rgba(240, 180, 94, 0.3);   /* 选中里程段的面积填充 */
+  --hud-dash-a: rgba(148, 178, 220, 0.07);      /* 图片/轮播占位斜纹 */
+  --hud-dash-b: rgba(148, 178, 220, 0.03);
+  --hud-scrim: rgba(2, 6, 14, 0.62);            /* 居中弹框的遮罩 */
+}
+
+/* ---- 2.2 浅色玻璃风（值 = globe-hud.css 现有观感，显式写死） ---- */
+:root[data-theme='light'] .globe-hud {
+  --hud-bg: rgba(255, 255, 255, 0.9);
+  --hud-bg-strong: rgba(255, 255, 255, 0.94);
+  --hud-bg-soft: rgba(255, 255, 255, 0.72);
+  --hud-bg-sticky: rgba(255, 255, 255, 0.97);
+  --hud-border: rgba(30, 64, 175, 0.14);
+  --hud-border-strong: rgba(30, 64, 175, 0.24);
+  --hud-shadow: 0 10px 30px rgba(15, 36, 71, 0.16);
+  --hud-text: #0f2447;
+  --hud-muted: #5b7290;
+  --hud-primary: #1e40af;
+  --hud-primary-2: #3b82f6;
+  --hud-warn: #b45309;
+  --hud-blur: blur(14px) saturate(1.1);
+
+  /* 桥变量（浅色值） */
+  --hud-sfc: rgba(255, 255, 255, 0.7);
+  --hud-sfc-strong: rgba(255, 255, 255, 0.88);
+  --hud-bubble: #ffffff;
+  --hud-sfc-hover: #ffffff;
+  --hud-wash: rgba(255, 255, 255, 0.55);
+  --hud-tint: rgba(30, 64, 175, 0.05);
+  --hud-tint-2: rgba(30, 64, 175, 0.09);
+  --hud-row-active: rgba(30, 64, 175, 0.14);
+  --hud-hair: rgba(30, 64, 175, 0.07);
+  --hud-zebra: rgba(30, 64, 175, 0.035);
+  --hud-scroll: rgba(30, 64, 175, 0.3);
+  --hud-scroll-hover: rgba(30, 64, 175, 0.5);
+  --hud-code-bg: rgba(15, 36, 71, 0.055);
+  --hud-code-ink: #1e3a8a;
+  --hud-code-border: rgba(15, 36, 71, 0.06);
+  --hud-pre-bg: #f7f9fd;
+  --hud-strong-ink: #0f2447;
+  --hud-link: #2563eb;
+  --hud-placeholder: #93a6bf;
+  --hud-ok-bg: linear-gradient(90deg, rgba(240, 253, 244, 0.9), rgba(248, 250, 252, 0.7));
+  --hud-ok-border: rgba(21, 128, 61, 0.24);
+  --hud-ok-ink: #15803d;
+  --hud-warnchip-bg: rgba(180, 83, 9, 0.1);
+  --hud-warnchip-border: rgba(180, 83, 9, 0.3);
+  --hud-area-fill: rgba(30, 64, 175, 0.22);
+  --hud-area-stroke: rgba(30, 64, 175, 0.55);
+  --hud-area-hover: rgba(30, 64, 175, 0.38);
+  --hud-area-active: rgba(180, 83, 9, 0.35);
+  --hud-dash-a: rgba(30, 64, 175, 0.05);
+  --hud-dash-b: rgba(30, 64, 175, 0.02);
+  --hud-scrim: rgba(15, 36, 71, 0.42);
+}
+
+/* ============================================================
+   3. 覆盖 globe-hud.css 里"写死"的颜色（背景 / 文字 / 边框 / 分隔线）
+   ------------------------------------------------------------
+   选择器统一 `:root[data-theme] .globe-hud …`：比原规则多一层，
+   只写一次，值走第 2 节的桥变量（第二个参数是浅色缺省值，万一变量未定义也不会画错）。
+   刻意**没有**覆盖的：数据序列色（图例/折线）、等级色（轻/中/重）、品牌渐变按钮
+   —— 那些是"数据语义色"，见交付报告里的硬编码清单。
+   ---- */
+
+/* 3.1 卡头 / 问答面板头：一层极淡的顶部高光 */
+:root[data-theme] .globe-hud .hud-card-head,
+:root[data-theme] .globe-hud .hud-ask-head {
+  background: linear-gradient(180deg, var(--hud-wash, rgba(255, 255, 255, 0.55)), rgba(255, 255, 255, 0));
+}
+
+/* 3.2 卡内小控件 / 字段块 / 指标块的"浅底"（原来各自写死 0.66~0.86 的白） */
+:root[data-theme] .globe-hud .hud-collapse,
+:root[data-theme] .globe-hud .hud-lang,
+:root[data-theme] .globe-hud .hud-tenant,
+:root[data-theme] .globe-hud .hud-filter,
+:root[data-theme] .globe-hud .hud-metrics-switch,
+:root[data-theme] .globe-hud .hud-mini-tag,
+:root[data-theme] .globe-hud .hud-frame,
+:root[data-theme] .globe-hud .hud-ask-sample,
+:root[data-theme] .globe-hud .hud-modal-close,
+:root[data-theme] .globe-hud .hud-field,
+:root[data-theme] .globe-hud .hud-metric,
+:root[data-theme] .globe-hud .hud-block,
+:root[data-theme] .globe-hud .hud-plan-row,
+:root[data-theme] .globe-hud .hud-legend.is-kpi .hud-legend-item,
+:root[data-theme] .globe-hud .hud-carousel-frame-no {
+  background: var(--hud-sfc, rgba(255, 255, 255, 0.7));
+}
+/* 问答面板头里的关闭按钮是「透明底 + hover 淡底」的设计，不要被上面那组染成实底 */
+:root[data-theme] .globe-hud .hud-ask-head .hud-ask-close {
+  background: transparent;
+}
+
+/* 3.3 选中态控件（帧号 / 播放）要保留"被选中"的视觉，不能被 3.2 / 3.4 抹平
+   —— 这两条写在后面且多一个类，权重更高（.hud-frame.is-active = (0,5,0)） */
+:root[data-theme] .globe-hud .hud-frame.is-active {
+  background: var(--hud-tint-2, rgba(30, 64, 175, 0.08));
+}
+:root[data-theme] .globe-hud .hud-play.is-playing {
+  background: linear-gradient(135deg, var(--hud-primary, #1e40af), var(--hud-primary-2, #3b82f6));
+  border-color: transparent;
+  color: #fff;
+}
+
+/* 3.4 更"实"的浅底：问答输入区外壳 / 播放按钮 */
+:root[data-theme] .globe-hud .hud-play,
+:root[data-theme] .globe-hud .hud-ask-composer {
+  background: var(--hud-sfc-strong, rgba(255, 255, 255, 0.88));
+}
+
+/* 3.5 助手气泡（正文承托面，深色下用不透明深面，避免文字压在透底上读不清） */
+:root[data-theme] .globe-hud .hud-ask-bubble.is-assistant {
+  background: var(--hud-bubble, #ffffff);
+}
+
+/* 3.6 hover 底（原来统一写死 #fff；深色下 #fff 会把文字顶掉） */
+:root[data-theme] .globe-hud .hud-collapse:hover,
+:root[data-theme] .globe-hud .hud-modal-close:hover,
+:root[data-theme] .globe-hud .hud-play:hover,
+:root[data-theme] .globe-hud .hud-ask-sample:hover {
+  background: var(--hud-sfc-hover, #ffffff);
+}
+
+/* 3.7 极淡主题色底：空态 / 图表占位 / 说明条 / 图片底 / 引用块 / 上下文胶囊 */
+:root[data-theme] .globe-hud .hud-ask-context,
+:root[data-theme] .globe-hud .hud-inline-tag,
+:root[data-theme] .globe-hud .hud-callout,
+:root[data-theme] .globe-hud .hud-chart,
+:root[data-theme] .globe-hud .hud-state,
+:root[data-theme] .globe-hud .hud-photo-frame,
+:root[data-theme] .globe-hud .hud-ask-bubble .md-body blockquote {
+  background: var(--hud-tint, rgba(30, 64, 175, 0.05));
+}
+/* 错误态空态有自己的警示底，不能被上一组抹平（多一个类 → 权重更高） */
+:root[data-theme] .globe-hud .hud-state.is-error {
+  border-color: var(--hud-warnchip-border, rgba(180, 83, 9, 0.3));
+  background: var(--hud-warnchip-bg, rgba(180, 83, 9, 0.1));
+  color: var(--hud-warn, #b45309);
+}
+
+/* 3.8 列表行：hover / 选中 / 斑马纹 / 行分隔线 */
+:root[data-theme] .globe-hud .hud-row:hover,
+:root[data-theme] .globe-hud .hud-ask-bubble .md-body thead th {
+  background: var(--hud-tint-2, rgba(30, 64, 175, 0.09));
+}
+:root[data-theme] .globe-hud .hud-row.is-active,
+:root[data-theme] .globe-hud .hud-row.is-active:hover {
+  /* 只覆盖底色；左侧 2px 强调条（box-shadow）留给原规则，RTL 镜像才不会被改坏 */
+  background: var(--hud-row-active, rgba(30, 64, 175, 0.14));
+}
+:root[data-theme] .globe-hud .hud-row:nth-of-type(even),
+:root[data-theme] .globe-hud .hud-ask-bubble .md-body tbody tr:nth-child(even) {
+  background: var(--hud-zebra, rgba(30, 64, 175, 0.035));
+}
+:root[data-theme] .globe-hud .hud-row + .hud-row {
+  border-top: 1px solid var(--hud-hair, rgba(30, 64, 175, 0.07));
+}
+
+/* 3.9 细滚动条（Chromium 走 ::-webkit-，Firefox 走 scrollbar-color） */
+:root[data-theme] .globe-hud .hud-card-body {
+  scrollbar-color: var(--hud-scroll, rgba(30, 64, 175, 0.3)) transparent;
+}
+:root[data-theme] .globe-hud .hud-card-body::-webkit-scrollbar-thumb,
+:root[data-theme] .globe-hud .hud-ask-body::-webkit-scrollbar-thumb,
+:root[data-theme] .globe-hud .hud-modal-body::-webkit-scrollbar-thumb,
+:root[data-theme] .globe-hud .hud-carousel-strip::-webkit-scrollbar-thumb {
+  /* background 是简写，会重置 background-clip，所以下面紧跟一句（与原文件同样的写法） */
+  background: var(--hud-scroll, rgba(30, 64, 175, 0.3));
+  background-clip: content-box;
+}
+:root[data-theme] .globe-hud .hud-card-body::-webkit-scrollbar-thumb:hover,
+:root[data-theme] .globe-hud .hud-ask-body::-webkit-scrollbar-thumb:hover,
+:root[data-theme] .globe-hud .hud-modal-body::-webkit-scrollbar-thumb:hover,
+:root[data-theme] .globe-hud .hud-carousel-strip::-webkit-scrollbar-thumb:hover {
+  background: var(--hud-scroll-hover, rgba(30, 64, 175, 0.5));
+  background-clip: content-box;
+}
+
+/* 3.10 问答里的 markdown 正文（原来按"浅色文档"配色写死） */
+:root[data-theme] .globe-hud .hud-ask-bubble .md-body strong {
+  color: var(--hud-strong-ink, #0f2447);
+}
+:root[data-theme] .globe-hud .hud-ask-bubble .md-body code {
+  background: var(--hud-code-bg, rgba(15, 36, 71, 0.055));
+  border-color: var(--hud-code-border, rgba(15, 36, 71, 0.06));
+  color: var(--hud-code-ink, #1e3a8a);
+}
+:root[data-theme] .globe-hud .hud-ask-bubble .md-body pre {
+  background: var(--hud-pre-bg, #f7f9fd);
+}
+/* 代码块里的 code 必须还原成"透明 + 继承块内字色"，否则会带上行内代码的蓝底蓝字 */
+:root[data-theme] .globe-hud .hud-ask-bubble .md-body pre code {
+  background: transparent;
+  border-color: transparent;
+  color: inherit;
+}
+:root[data-theme] .globe-hud .hud-ask-bubble .md-body a {
+  color: var(--hud-link, #2563eb);
+}
+
+/* 3.11 输入框占位符 / 金额条 / 警示条 / 标签 */
+:root[data-theme] .globe-hud .hud-ask-input::placeholder {
+  color: var(--hud-placeholder, #93a6bf);
+}
+:root[data-theme] .globe-hud .hud-ask-amountrow {
+  border-color: var(--hud-ok-border, rgba(21, 128, 61, 0.24));
+  background: var(--hud-ok-bg, linear-gradient(90deg, rgba(240, 253, 244, 0.9), rgba(248, 250, 252, 0.7)));
+}
+:root[data-theme] .globe-hud .hud-ask-amount-label {
+  color: var(--hud-ok-ink, #15803d);
+}
+:root[data-theme] .globe-hud .hud-ask-warntext,
+:root[data-theme] .globe-hud .hud-tag {
+  border-color: var(--hud-warnchip-border, rgba(180, 83, 9, 0.3));
+  background: var(--hud-warnchip-bg, rgba(180, 83, 9, 0.1));
+}
+:root[data-theme] .globe-hud .hud-ask-warntext {
+  color: var(--hud-warn, #b45309);
+}
+
+/* 3.12 图片 / 轮播占位斜纹 */
+:root[data-theme] .globe-hud .hud-carousel-stage,
+:root[data-theme] .globe-hud .hud-photo {
+  background: repeating-linear-gradient(
+    45deg,
+    var(--hud-dash-a, rgba(30, 64, 175, 0.05)) 0 10px,
+    var(--hud-dash-b, rgba(30, 64, 175, 0.02)) 10px 20px
+  );
+}
+
+/* 3.13 居中弹框的遮罩 */
+:root[data-theme] .globe-hud .hud-modal-mask {
+  background: var(--hud-scrim, rgba(15, 36, 71, 0.42));
+}
+
+/* 3.14 列表里"0 值"的弱化字色（原来写死 #9aa9bd） */
+:root[data-theme] .globe-hud .hud-cell-num.is-zero {
+  color: var(--hud-muted, #9aa9bd);
+}
+
+/* 3.15 底部"按桩号病害曲线"的可点面积：原文件写死深蓝（深底上几乎看不见），
+   而同图的折线与圆点走的是 var(--hud-primary)，这里把它拉回同一套主题色 */
+:root[data-theme] .globe-hud .hud-area {
+  fill: var(--hud-area-fill, rgba(30, 64, 175, 0.22));
+  stroke: var(--hud-area-stroke, rgba(30, 64, 175, 0.55));
+}
+:root[data-theme] .globe-hud .hud-area:hover {
+  fill: var(--hud-area-hover, rgba(30, 64, 175, 0.38));
+}
+/* 选中段是琥珀色（语义色），必须比上面的通用规则更具体，否则会被抹平 */
+:root[data-theme] .globe-hud .hud-area.is-active {
+  fill: var(--hud-area-active, rgba(180, 83, 9, 0.35));
+}
+
+/* ============================================================
+   4. 深色下**只能用 !important** 覆盖的两处（Vue :style 绑定的内联配色）
+   ------------------------------------------------------------
+   CauseCard 把"浮层专用浅色配色"作为 props 传给 CauseRadar / CauseConfidenceBars，
+   组件用 `:style` 写进元素内联样式 —— 内联样式优先级高于任何选择器，**只有 !important 能盖住**。
+   覆盖范围刻意最小：只改"深底上读不清"的网格线 / 标签字色 / 条形图文字与底框，
+   不动数据面的形状、等级色、证据标签的语义色。
+   ---- */
+
+/* 4.1 雷达图：网格 / 轴 / 维度标签 / 数值 */
+:root[data-theme='dark'] .globe-hud .hud-cause-chart svg .grid {
+  stroke: rgba(148, 178, 220, 0.24) !important;
+}
+:root[data-theme='dark'] .globe-hud .hud-cause-chart svg .spoke {
+  stroke: rgba(148, 178, 220, 0.16) !important;
+}
+:root[data-theme='dark'] .globe-hud .hud-cause-chart svg .axis-label {
+  fill: #cbd8ec !important;
+}
+:root[data-theme='dark'] .globe-hud .hud-cause-chart svg .axis-value {
+  fill: #f0a2a2 !important;
+}
+:root[data-theme='dark'] .globe-hud .hud-cause-chart svg .area {
+  fill: rgba(217, 122, 122, 0.16) !important;
+  stroke: #d97a7a !important;
+}
+:root[data-theme='dark'] .globe-hud .hud-cause-chart svg .dot {
+  fill: #d97a7a !important;
+}
+
+/* 4.2 置信度条形图：行文字 / 分类胶囊 / 证据标签 / 空值虚框 */
+:root[data-theme='dark'] .globe-hud .hud-cause-bars .bars .row,
+:root[data-theme='dark'] .globe-hud .hud-cause-bars .bars .name,
+:root[data-theme='dark'] .globe-hud .hud-cause-bars .bars .tail {
+  color: #e6edf9 !important;
+}
+:root[data-theme='dark'] .globe-hud .hud-cause-bars .bars .tail {
+  background: rgba(14, 22, 38, 0.86) !important;   /* 条尾文字要压住进度条，需要自己的底 */
+}
+:root[data-theme='dark'] .globe-hud .hud-cause-bars .bars .cat {
+  color: #9fb0c9 !important;
+  border-color: rgba(148, 178, 220, 0.28) !important;
+}
+:root[data-theme='dark'] .globe-hud .hud-cause-bars .bars .tag {
+  color: #cfe0ff !important;
+  background: rgba(120, 170, 255, 0.16) !important;
+}
+:root[data-theme='dark'] .globe-hud .hud-cause-bars .bars .rule {
+  color: #9fb0c9 !important;
+}
+:root[data-theme='dark'] .globe-hud .hud-cause-bars .bars .emptybox {
+  border-color: rgba(148, 178, 220, 0.3) !important;
+}
+:root[data-theme='dark'] .globe-hud .hud-cause-bars .bars .row.excluded .emptybox {
+  border-color: rgba(148, 178, 220, 0.22) !important;
+  background: repeating-linear-gradient(
+    45deg,
+    rgba(255, 255, 255, 0.03) 0 4px,
+    rgba(255, 255, 255, 0.07) 4px 8px
+  ) !important;
+}
+
+/* ============================================================
+   5. 大屏右上角工具条（时间 / 2D·3D / 后台管理）
+   ------------------------------------------------------------
+   这几个按钮在 views/GlobeView.vue 里，**不属于** .globe-hud，且颜色写死为浅色玻璃。
+   深色下若不处理，会出现"深色卡片 + 三块白色药丸"的割裂感 —— 这里只盖背景/边框/文字，
+   不动布局与尺寸（.globe-mode-btn-active 的品牌渐变保持不变，在深底上同样协调）。
+   ---- */
+:root[data-theme='dark'] .globe-topbar .globe-group,
+:root[data-theme='dark'] .globe-topbar .globe-mode,
+:root[data-theme='dark'] .globe-topbar .globe-admin {
+  background: rgba(14, 22, 38, 0.84);
+  border-color: rgba(148, 178, 220, 0.18);
+  color: #e6edf9;
+  box-shadow: 0 10px 30px rgba(0, 0, 0, 0.5);
+}
+:root[data-theme='dark'] .globe-topbar .globe-clock {
+  color: #e6edf9;
+}
+:root[data-theme='dark'] .globe-topbar .globe-mini {
+  border-color: rgba(148, 178, 220, 0.28);
+  background: rgba(255, 255, 255, 0.08);
+  color: #8fb6ff;
+}
+/* 选中态的 2D/3D 小胶囊有品牌渐变，必须把它还原回来（比 .globe-mini 多一个类，写在后面） */
+:root[data-theme='dark'] .globe-topbar .globe-mini-active {
+  background: linear-gradient(135deg, #1e40af, #3b82f6);
+  border-color: transparent;
+  color: #fff;
+}
+:root[data-theme='dark'] .globe-topbar .globe-mini:hover,
+:root[data-theme='dark'] .globe-topbar .globe-admin:hover {
+  background: rgba(255, 255, 255, 0.16);
+  border-color: #60a5fa;
+}
+:root[data-theme='dark'] .globe-topbar .globe-mode-btn {
+  color: #9fb0c9;
+}
+/* :not(...)：当前选中的那个模式按钮保持品牌渐变，不参与 hover 变色 */
+:root[data-theme='dark'] .globe-topbar .globe-mode-btn:not(.globe-mode-btn-active):hover {
+  color: #e6edf9;
+  background: rgba(120, 170, 255, 0.14);
+}
+
+/* ============================================================
+   6. 后台外壳顶栏（App.vue 的 .topbar）
+   ------------------------------------------------------------
+   App.vue 的样式是 scoped（选择器带 [data-v-…]，权重 (0,2,0)），所以这里多一层
+   .main-area 把权重提到 (0,3,0)，保证盖住；除此之外只改这一条背景色 ——
+   其余外壳样式本来就是 token 驱动的，会随第 1 节一起换肤。
+   ---- */
+:root[data-theme='dark'] .main-area .topbar {
+  background: rgba(19, 28, 46, 0.86);
+}
+
+/* ============================================================
+   7. 卡塔尔演示大屏（/#/qatar，components/qatardemo/）
+   ------------------------------------------------------------
+   那套浮层有**自己的**一份硬编码配色：--qd-* 变量（定义在 .qd-root 上）+ 一批写死的
+   白色面板底。它不会自动跟随全局 token，因此这里补一份深色覆盖（同样不改它的文件）：
+     · --qd-* 六个变量 + 所有"白色面板底"一次性改成深色玻璃
+       （注：--qd-card 在 QatarDemoHud.vue 里其实**从未被引用**，它只是本节的桥变量，
+        真正的白底是硬编码的 #fff / rgba(255,255,255,.9x)，由 7.1 / 7.2 直接盖掉）；
+     · 品牌渐变按钮（linear-gradient(135deg,#1e40af,#3b82f6) + #fff）保持不变 —— 深底上照样好看；
+     · 数据序列色（.qd-c0~c4 / .qd-stake-line / .qd-radar-value 等）与等级色**未覆盖**，
+       见交付报告的「未覆盖硬编码清单」（附对比度估算与建议值）。
+     · **暗色取色口径（2026-09 澄清）**：本节所有暗色值只从两处取 —— 第 1 节的 tokens
+       （--color-card #131c2e / --color-foreground #e6edf9 / --color-muted-foreground #9fb0c9 /
+       --color-border #27324a / --color-muted #1b2438）与第 2.1 节 /globe 的 --hud-*，
+       **逐字复用，不新造一套配色**；等级语义色（青/琥珀/红/绿）沿用主屏深色同样的提亮手法
+       （示例：轻度 #7fe3f0、中度 = --hud-warn #f0b45e、重度/待处理 #ff9b9b、
+       已修复/已核验 = --hud-ok-ink #7ee2a8）。
+     · 浅色 = 卡塔尔原有的白色玻璃观感（hneg 那套 UI 风格），本文件在浅色下**只**提供 7.0 的滚动条变量。
+   浅色下**几乎**不需要覆盖（那边本来就是浅色，且 7.1–7.6 的规则全部带 [data-theme='dark'] 前缀）
+   —— 唯一的例外是 7.0：滚动条**变量接口**必须两套主题各定义一份（见该小节）。
+
+   ★ 2026-09 第二轮（卡塔尔适配收尾）——为什么还要补：
+     7.1 / 7.2 的选择器是「:root + [data-theme] + 类名」，权重 (0,3,0)，
+     比原文件里只有 (0,2,0) 的 :hover / .is-active **高一级**，于是深色下
+       · 列表行 / 示例问句 hover 毫无反馈；
+       · 选中的路段行、病害行、方案卡丢掉蓝色选中底（只剩边框变色）；
+       · 选中的分段按钮 / 帧号连品牌渐变一起被抹平 —— 而它们带 color:#fff，
+         结果是「白字压在深底上」的隐形按钮（本轮修掉的核心 bug）。
+     7.2b 把这些状态按 (0,4,0) 补回来；7.5 / 7.6 补问答输入框（原文件只写了 border 与
+     color，底色来自浏览器 UA）与居中弹框遮罩。
+     本节新增的 --qdb-* 是**本文件自己的桥变量**（b = bridge）：只在深色下定义，
+     浅色时每条规则各自回落到 var() 的兜底值（= 原文件原值），所以浅色观感一行都不会变。
+   ---- */
+/* ---- 7.0 卡塔尔滚动条变量接口（跨任务约定：变量名**逐字一致，勿改名**） ----
+   另一个并行任务会给卡塔尔页的滚动容器写一套精致滚动条，规则里按
+     var(--qd-scroll-track) / var(--qd-scroll-thumb) / var(--qd-scroll-thumb-hover)
+   取值（它自带兜底值，所以这三个变量缺失时不会画错，只是不跟随主题）。
+   分工：**值由本文件提供，滚动条规则不在本文件里**（我不改它的规则，它不改本文件）。
+
+   优先级：浅色这份挂在 `:root .qd-root`（权重 (0,2,0)）；暗色那份挂在
+   `:root[data-theme='dark'] .qd-root`（(0,3,0)，多一个属性选择器）⇒ 暗色永远盖过浅色，
+   与加载顺序无关；`data-theme='light'` 与「属性还没写入」两种情形都落到浅色这一份
+   （与第 1 节 token 的处理口径一致）。
+   色板与主屏 /globe 同源：浅色 = 深蓝 #1e40af 的淡染（对齐 .globe-hud 的浅色
+   --hud-scroll），暗色 = 灰蓝 #94b2dc 的半透明（对齐 .globe-hud 的暗色 --hud-scroll）。
+   **轨道（track）两套主题一律 `transparent`（没有默认底色，只留滑块）** ——
+   与主屏 .globe-hud 的 `::-webkit-scrollbar-track { background: transparent }`
+   以及 `scrollbar-color: … transparent` 口径完全一致。
+   注意 CSS 继承：变量定义在 .qd-root 上，会传给所有后代滚动容器；若将来有人在某个
+   容器上又写了一份同名变量，则以容器上那份为准（那种情况属于对方接管）。 */
+:root .qd-root {
+  --qd-scroll-track: transparent;                    /* 浅色：无轨道底（只留滑块） */
+  --qd-scroll-thumb: rgba(30, 64, 175, 0.3);         /* 浅色：与白卡片协调的淡蓝滑块 */
+  --qd-scroll-thumb-hover: rgba(30, 64, 175, 0.5);   /* 浅色：hover 加深 */
+}
+
+:root[data-theme='dark'] .qd-root {
+  --qd-card: #131c2e;
+  --qd-ink: #e6edf9;
+  --qd-sub: #9fb0c9;
+  --qd-line: #27324a;
+  --qd-accent: #7cb2ff;
+  --qd-accent-2: #60a5fa;
+  /* 第六轮：`--qd-on-accent`（强调色底上的文字）在暗色下必须是**深墨** ——
+     暗色主色是浅蓝 #7cb2ff，配白字对比度不足（选中态"看不清、不显眼"的一半原因在这里）。
+     浅色主题仍是白字（那里主色是深蓝 #1e40af）。 */
+  --qd-on-accent: #0b1120;
+
+  /* ---- 第 7.0 节：演示页「语义色令牌」的深色值（对应 QatarDemoHud.vue 里 .qd-root 那份浅色基准）
+   *
+   * 为什么要有这一段：演示页原先散着 31 处写死的 `#fff` / `rgba(255,255,255,…)`，
+   * 深色下不会变 → 屏幕上一片白块（实测：顶栏按钮 / 图层开关 / 排序 chip / 上色下拉 /
+   * 底图按钮 / 左栏标签条 / 搜索框 共 8 类元素发白）。收敛成令牌后，深色只需要覆盖这 5 行。
+   *
+   * 取值口径：**与本节 7.1 的玻璃面板同源**，不新造颜色 ——
+   *   面板/浮层底 = rgba(14, 22, 38, 0.92)（= 7.1 用的那个）
+   *   控件底      = 同色再提一档亮（rgba(255,255,255,0.08)），保证在面板上能看出"这是个可点的块"
+   */
+  /* ---- 第六轮：控件/卡面**一律实心**（用户："暗色状态下还是有很多接近透明的背景样式"）
+   *
+   * 旧值 `--qd-sfc: rgba(255,255,255,0.08)` / `--qd-sfc-2: 0.10` 是"贴在深色玻璃上的半透明块"，
+   * 结果：顶栏按钮、图层开关、排序 chip、搜索框、上色下拉、设施类别卡……
+   * 在深色下全都透出地图，同一屏里"卡片是实的、控件是透的"，切换观感不一致（用户实测反馈）。
+   *
+   * 新口径：控件面 = 比卡面**亮一档的实色**（#1b2537 vs 卡面 #131c2e），
+   * 层级靠"亮度差 + 1px 描边 + 极浅投影"表达，不靠透明度 —— 深浅两套主题完全同构。
+   * 浮层/卡面也从 92% 半透明改成实色，避免"地图透过卡片"的噪感。 */
+  --qd-sfc: #1b2537;                            /* 控件 / 列表行底（实色，比卡面亮一档） */
+  --qd-sfc-strong: #131c2e;                     /* 卡片 / 浮层底（实色，与地图完全隔开） */
+  --qd-sfc-2: #212c42;                          /* 次级底（hover / 底槽；再亮一档） */
+  --qd-sheen: rgba(255, 255, 255, 0.05);        /* 顶部高光 */
+  --qd-track: #26324a;                          /* 进度 / 比例条底槽（实色） */
+  /* --qd-on-accent 深色下不变（渐变按钮仍是主色底 + 白字） */
+
+  /* ---- --hud-* 桥变量的深色值（浅色基准见 QatarDemoHud.vue 的 .qd-root）
+   * 用途：让本页直接复用的 `ThemeToggle`（没有 .globe-hud 祖先）在深色下不再发白；
+   * 同时把问答球（AskWidget）的文字/描边提到深底上看得清的亮度。 */
+  --hud-sfc: #1b2537;
+  --hud-sfc-hover: #24304a;
+  --hud-border: rgba(148, 178, 220, 0.24);
+  --hud-border-strong: rgba(148, 178, 220, 0.38);
+  --hud-primary: #9cc4ff;
+  --hud-primary-2: #60a5fa;
+
+  /* ---- 第二轮新增的桥变量（深色值；浅色下不定义 → 规则走各自的 var() 兜底） ----
+      取值口径：**只从主屏深色那两套里逐字取**（第 1 节 tokens / 第 2.1 节 --hud-*），不新造颜色：
+        --qdb-hover       = --hud-tint-2        （主屏深色的 hover / 选中淡底）
+        --qdb-tint        = --hud-row-active    （主屏深色的列表选中行底，比 hover 更实）
+        --qdb-input-bg    = --hud-sfc           （主屏深色的输入 / 控件底）
+        --qdb-placeholder = --hud-placeholder   （逐字相同）
+        --qdb-scrim       = --hud-scrim         （逐字相同） */
+  --qdb-hover: rgba(120, 170, 255, 0.18);       /* 列表行 / 示例问句的 hover 底 */
+  --qdb-tint: rgba(120, 170, 255, 0.24);        /* 选中行 / 选中方案卡 / 表格本路段行 */
+  --qdb-input-bg: rgba(255, 255, 255, 0.07);    /* 问答输入框底（原文件没写 background） */
+  --qdb-placeholder: #7f90a8;                   /* 问答输入框占位符 */
+  --qdb-scrim: rgba(2, 6, 14, 0.62);            /* 居中弹框遮罩 */
+
+  /* ---- 滚动条接口（暗色值，配合 7.0 的约定；滑块在深底上可见的浅灰蓝半透明） ---- */
+  --qd-scroll-track: transparent;                /* 暗色：无轨道底（只留滑块） */
+  --qd-scroll-thumb: rgba(148, 178, 220, 0.34);
+  --qd-scroll-thumb-hover: rgba(148, 178, 220, 0.56);
+}
+/* 7.0.1 演示页复用的问答球：深色下文字/描边提亮
+ *   AskWidget 挂在 `.globe-hud.qd-ask-scope` 下，它的 `--hud-primary` 由 `.globe-hud` 自己那份定义，
+ *   `.qd-root` 上的桥变量到不了它（层叠上被更近的定义盖住）。
+ *   实测：`#3b82f6` 在 `rgba(14,22,38,.92)` 底上的亮度差只有 0.25，处于"勉强看得清"的边界。
+ *   这里只调**演示页作用域内**的这个按钮，不动主屏 `/#/globe` 的同类按钮。 */
+:root[data-theme='dark'] .qd-ask-scope .hud-ask-btn {
+  color: #9cc4ff;
+  border-color: rgba(148, 178, 220, 0.42);
+}
+:root[data-theme='dark'] .qd-ask-scope .hud-ask-btn.is-open {
+  color: #ffffff;
+}
+/* 7.1 面板（顶栏 / 左右面板 / 底部卡 / 问答面板 / 路段入口）
+   第六轮：从 `rgba(14,22,38,0.92)` 改成**实色** `#131c2e` —— 用户："暗色下很多接近透明的背景"
+   （92% 不透明虽然看着还行，但地图仍会透过来，和实心卡片混在一屏里观感不统一）。
+   现在卡片/面板/控件三层分别由 `--qd-sfc-strong` / `--qd-sfc` / `--qd-sfc-2` 表达，全部实色。 */
+:root[data-theme='dark'] .qd-map-boot,
+:root[data-theme='dark'] .qd-topbar,
+:root[data-theme='dark'] .qd-panel,
+:root[data-theme='dark'] .qd-card,
+:root[data-theme='dark'] .qd-bottom-grid,
+:root[data-theme='dark'] .qd-ask-panel,
+:root[data-theme='dark'] .qd-segment-entry {
+  background: var(--qd-card, #131c2e);
+}
+/* 7.2 实底控件（列表行 / 方案卡 / 分段按钮 / 弹框 / 图标按钮 / 帧号 / 示例问句） */
+:root[data-theme='dark'] .qd-road-row,
+:root[data-theme='dark'] .qd-defect-row,
+:root[data-theme='dark'] .qd-plan-card,
+:root[data-theme='dark'] .qd-seg-btn,
+:root[data-theme='dark'] .qd-modal,
+:root[data-theme='dark'] .qd-icon-btn,
+:root[data-theme='dark'] .qd-frame-chip,
+:root[data-theme='dark'] .qd-ask-example {
+  background: var(--qd-card, #131c2e);
+}
+/* 7.2b ★ 状态还原（本轮修掉的回归）：7.2 的权重 (0,3,0) 盖过了原文件里 (0,2,0) 的
+   :hover / .is-active，所以必须按「再多一个类 / 伪类」= (0,4,0) 把状态补回来。
+   注意 7.2b 必须写在 7.2 之后（同权重时后者胜），且 .is-active 要写在 :hover 之后
+   —— 与原文件里的先后顺序保持一致，行既被 hover 又选中时以选中态为准。 */
+:root[data-theme='dark'] .qd-road-row:hover,
+:root[data-theme='dark'] .qd-defect-row:hover,
+:root[data-theme='dark'] .qd-ask-example:hover {
+  background: var(--qdb-hover-solid, #24304a);
+}
+:root[data-theme='dark'] .qd-road-row.is-active,
+:root[data-theme='dark'] .qd-defect-row.is-active,
+:root[data-theme='dark'] .qd-plan-card.is-active {
+  /* 只补底色；.is-active 的 border-color / 内阴影仍由原规则负责，此处不重复声明，
+     这样将来改强调色只需要动组件里那一处。
+     第六轮：`--qdb-tint`（24% 透明染）换成**实色** `#2a3752`（= 深底 + 强调色 16% 的等效实色），
+     暗色下不再透出地图。 */
+  background: var(--qdb-tint-solid, #2a3752);
+}
+/* 选中态：与全屏统一口径 —— **实心强调色 + on-accent 文字**（第六轮）
+   原来这里是写死的 `linear-gradient(135deg,#1e40af,#3b82f6)` + `#fff`：
+   ① 渐变填充是全屏唯一的"异类"选中态；② 暗色主色是浅蓝 `#7cb2ff`，配白字对比度不足。
+   现在改成 `--qd-accent` 实心 + `--qd-on-accent`（暗色下是深墨），与其余控件完全一致。 */
+:root[data-theme='dark'] .qd-seg-btn.is-active,
+:root[data-theme='dark'] .qd-frame-chip.is-active {
+  background: var(--qd-accent, #7cb2ff);
+  color: var(--qd-on-accent, #0b1120);
+  border-color: var(--qd-accent, #7cb2ff);
+}
+/* 7.3 弹框头部的浅色渐变底 */
+:root[data-theme='dark'] .qd-modal-head {
+  background: linear-gradient(180deg, #1b2438, #131c2e);
+}
+/* 7.4 病害等级 / 状态胶囊：它们的底色是浅色淡染、文字是深色（#b02020 / #9a6700 / #0b7285 …），
+   在深底上读不清 —— 只把**文字**提亮，底色沿用原文件的淡染（语义色不变） */
+:root[data-theme='dark'] .qd-badge[data-severity='light'] {
+  color: #7fe3f0;
+}
+:root[data-theme='dark'] .qd-badge[data-severity='medium'] {
+  color: #f0b45e;
+}
+:root[data-theme='dark'] .qd-badge[data-severity='severe'],
+:root[data-theme='dark'] .qd-badge.is-status[data-status='pending'] {
+  color: #ff9b9b;
+}
+:root[data-theme='dark'] .qd-badge.is-status[data-status='repaired'],
+:root[data-theme='dark'] .qd-badge.is-status[data-status='verified'] {
+  color: #7ee2a8;
+}
+
+/* 7.5 问答输入框：原文件只声明了 border 与 color，**没有写 background** ⇒ 底色来自浏览器 UA。
+   useTheme.js 会把 <html> 的 color-scheme 设成 dark（原生控件随之变深），但各 Chromium 版本
+   对 UA 表单默认底的实现不完全一致 —— 这里显式给一个深底 + 浅字 + 占位符色，
+   免掉「深色卡片里嵌一块白输入框」的不确定性。
+   （选择器只到 .qd-ask-input，没有 background 的原规则可抢，所以不需要 !important。） */
+:root[data-theme='dark'] .qd-ask-input {
+  background: var(--qdb-input-bg, rgba(255, 255, 255, 0.07));
+  color: var(--qd-ink, #e6edf9);
+}
+:root[data-theme='dark'] .qd-ask-input::placeholder {
+  color: var(--qdb-placeholder, #7f90a8);
+}
+
+/* 7.6 居中弹框遮罩 + 表格里的「本路段」行：
+   原文件写死 rgba(15,36,71,0.32) / rgba(59,130,246,0.08)，在深底上分别几乎等于
+   「没有遮罩」与「看不见的高亮」。只调这两个值，不动弹框本体与表格结构。 */
+:root[data-theme='dark'] .qd-backdrop {
+  background: var(--qdb-scrim, rgba(2, 6, 14, 0.62));
+}
+:root[data-theme='dark'] .qd-table tr.is-own {
+  background: var(--qdb-tint, rgba(120, 170, 255, 0.24));
+}

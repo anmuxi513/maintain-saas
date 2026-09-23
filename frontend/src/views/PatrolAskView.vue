@@ -1,4 +1,4 @@
-<script setup>
+﻿<script setup>
 /* ============================================================
    巡查数据 · 病害问诊（/patrol/ask）
    左栏：病害列表（路段/病种/等级/关键字筛选，点选即问诊）
@@ -10,6 +10,7 @@ import { ref, computed, onMounted, onBeforeUnmount, watch } from 'vue'
 import { useRoute, useRouter } from 'vue-router'
 
 import { API_BASE as API } from '../apiBase'
+import { bizT as t } from '../i18n/business'
 const route = useRoute()
 const router = useRouter()
 
@@ -51,15 +52,15 @@ const LEVELS = [
   { k: 2, name: '中', color: '#f59e0b' },
   { k: 3, name: '重', color: '#dc2626' },
 ]
-const UNKNOWN_LEVEL = { k: -1, name: '未知', color: '#94a3b8' }
+const UNKNOWN_LEVEL = { k: -1, nameKey: 'patrol.levelUnknown', color: '#94a3b8' }
 const levelMeta = (k) => LEVELS.find((l) => l.k === Number(k)) || UNKNOWN_LEVEL
 
 const PRICE_SOURCE = {
-  tenant_case: { label: '本租户案例价', cls: 'badge-success' },
-  tenant: { label: '本租户合同清单', cls: 'badge-running' },
-  public: { label: '公共清单价', cls: 'badge-warning' },
+  tenant_case: { label: t('patrol.priceTenantCase'), cls: 'badge-success' },
+  tenant: { label: t('patrol.priceTenantContract'), cls: 'badge-running' },
+  public: { label: t('patrol.pricePublic'), cls: 'badge-warning' },
 }
-const EVIDENCE_BAND = { strong: '强', medium: '中', weak: '弱', zero: '无依据' }
+const EVIDENCE_BAND = { strong: 'patrol.bandStrong', medium: 'patrol.bandMedium', weak: 'patrol.bandWeak', zero: 'patrol.bandZero' }
 
 /* ============================================================
    1. 租户（默认 hneg，跨页记住）
@@ -92,9 +93,9 @@ function onTenantChange() {
 }
 
 const subNav = [
-  { name: '看板', path: '/patrol' },
-  { name: '热区地图', path: '/patrol/map' },
-  { name: '病害问诊', path: '/patrol/ask' },
+  { key: 'patrol.navBoard', path: '/patrol' },
+  { key: 'patrol.navMap', path: '/patrol/map' },
+  { key: 'patrol.navAsk', path: '/patrol/ask' },
 ]
 const navQuery = computed(() => (tenantCode.value ? { tenant: tenantCode.value } : {}))
 const subNavTo = (p) => ({ path: p, query: navQuery.value })
@@ -160,7 +161,7 @@ async function loadMore() {
   if (listLoading.value) return
   limit.value += PAGE_STEP
   await loadList()
-  showToast(`已加载前 ${int(list.value.length)} 条`)
+  showToast(`t('patrol.askLoadedToast', { n: int(list.value.length) })`)
 }
 function resetList() {
   limit.value = PAGE_STEP
@@ -188,7 +189,14 @@ watch(tenantCode, () => {
 /* ============================================================
    3. 右栏：问诊
    ============================================================ */
-const UNITS = ['平方米', '米', '吨', '处']
+const UNITS = ['平方米', '米', '吨', '处']  // 值仍按后端口径传（不翻），显示走 patrol.unit.* 词条
+/** 单位显示名：值是后端口径（不翻），只有按钮上的字随语言变 */
+const UNIT_KEYS = {
+  平方米: 'patrol.unitSqm',
+  米: 'patrol.unitM',
+  吨: 'patrol.unitTon',
+  处: 'patrol.unitSpot',
+}
 const selected = ref(null)
 const qty = ref(null)
 const unit = ref('平方米')
@@ -230,7 +238,8 @@ const evidenceBasis = computed(() => {
 const evidenceMeta = computed(() => {
   const ev = (result.value && result.value.evidence) || null
   if (!ev) return ''
-  const band = EVIDENCE_BAND[ev.band] || ev.band || ''
+  const bandKey = EVIDENCE_BAND[ev.band]
+  const band = bandKey ? t(bandKey) : (ev.band || '')
   const score = ev.score === null || ev.score === undefined ? '' : ` · 置信度 ${Number(ev.score).toFixed(2)}`
   return `${band}${score}`
 })
@@ -251,7 +260,7 @@ async function doAsk(riskId, withQty) {
   if (withQty) {
     const n = Number(qty.value)
     if (!n || n <= 0) {
-      showToast('请先填写大于 0 的数量，或清空数量按「待现场踏勘」问诊', 'warn')
+      showToast(t('patrol.askQtyWarn'), 'warn')
       return
     }
     body.qty = n
@@ -272,15 +281,15 @@ async function doAsk(riskId, withQty) {
       signal: controller.signal,
     })
     if (data && data.found === false) {
-      notFound.value = data.reason || '未找到该租户的巡查记录'
+      notFound.value = data.reason || t('patrol.askNotFound')
       result.value = null
     } else {
       result.value = data
-      showToast(withQty ? '已按新数量重新问诊' : '问诊完成')
+      showToast(withQty ? t('patrol.askReasked') : t('patrol.askDone'))
     }
   } catch (e) {
     askError.value = e.name === 'AbortError'
-      ? '问诊超时或已取消（本地模型推理超过 180 秒），可重试'
+      ? t('patrol.askTimeout')
       : e.message
   } finally {
     clearTimeout(timer)
@@ -303,7 +312,7 @@ async function copyQuery() {
   if (!text) return
   try {
     await navigator.clipboard.writeText(text)
-    showToast('已复制回显提问')
+    showToast(t('patrol.askCopied'))
   } catch {
     try {
       const ta = document.createElement('textarea')
@@ -312,9 +321,9 @@ async function copyQuery() {
       ta.select()
       document.execCommand('copy')
       ta.remove()
-      showToast('已复制回显提问')
+      showToast(t('patrol.askCopied'))
     } catch {
-      showToast('复制失败，请手动选中复制', 'err')
+      showToast(t('patrol.askCopyFailed'), 'err')
     }
   }
 }
@@ -351,27 +360,27 @@ onBeforeUnmount(() => {
   <div class="qa-page">
     <!-- ==================== 顶部：子导航 + 租户 + 刷新 ==================== -->
     <header class="qa-head card">
-      <nav class="subnav" aria-label="巡查数据子导航">
+      <nav class="subnav" :aria-label="t('patrol.navAria')">
         <router-link
           v-for="n in subNav"
           :key="n.path"
           :to="subNavTo(n.path)"
           class="subnav-link"
           :class="{ active: route.path === n.path }"
-        >{{ n.name }}</router-link>
+        >{{ t(n.key) }}</router-link>
       </nav>
       <div class="head-right">
         <label class="pick">
-          <span class="pick-label">租户</span>
-          <select v-model="tenantCode" class="input sel" aria-label="选择租户" @change="onTenantChange">
+          <span class="pick-label">{{ t('patrol.tenant') }}</span>
+          <select v-model="tenantCode" class="input sel" :aria-label="t('patrol.tenantSelectAria')" @change="onTenantChange">
             <option v-if="!tenants.length" :value="tenantCode">{{ tenantName }}</option>
             <option v-for="t in tenants" :key="t.code" :value="t.code">{{ t.name }}（{{ t.code }}）</option>
           </select>
         </label>
-        <span class="badge badge-src">BVR 巡查数据</span>
-        <span class="badge badge-tech">本地模型 · 数据不出内网</span>
+        <span class="badge badge-src">{{ t('patrol.sourceBadge') }}</span>
+        <span class="badge badge-tech">{{ t('patrol.localModelBadge') }}</span>
         <button class="btn btn-secondary btn-sm" :disabled="listLoading || asking" @click="refreshAll">
-          {{ listLoading || asking ? '刷新中…' : '刷新' }}
+          {{ listLoading || asking ? t('patrol.refreshing') : t('patrol.refresh') }}
         </button>
       </div>
     </header>
@@ -383,34 +392,34 @@ onBeforeUnmount(() => {
       <!-- ---------- 左栏 ---------- -->
       <aside class="qa-side card">
         <div class="side-head">
-          <h2 class="side-title">病害列表</h2>
-          <p class="side-desc muted">共 {{ int(listTotal) }} 条 · 已加载 {{ int(list.length) }} 条</p>
+          <h2 class="side-title">{{ t('patrol.askListTitle') }}</h2>
+          <p class="side-desc muted">{{ t('patrol.askListLoaded', { total: int(listTotal), loaded: int(list.length) }) }}</p>
         </div>
 
         <div class="side-filters">
-          <select v-model="filters.road" class="input sel" aria-label="按路段筛选">
-            <option value="">全部路段</option>
+          <select v-model="filters.road" class="input sel" :aria-label="t('patrol.filterRoadAria')">
+            <option value="">{{ t('patrol.allRoads') }}</option>
             <option v-for="r in roadOptions" :key="r.k" :value="r.k">{{ r.k }}（{{ int(r.n) }}）</option>
           </select>
-          <select v-model="filters.riskType" class="input sel" aria-label="按病种筛选">
-            <option value="">全部病种</option>
+          <select v-model="filters.riskType" class="input sel" :aria-label="t('patrol.filterTypeAria')">
+            <option value="">{{ t('patrol.allTypes') }}</option>
             <option v-for="t in typeOptions" :key="t.k" :value="String(t.k)" :title="`${t.name}（${t.k}）`">{{ t.label }}（{{ int(t.n) }}）</option>
           </select>
-          <select v-model="filters.level" class="input sel" aria-label="按等级筛选">
-            <option value="">全部等级</option>
+          <select v-model="filters.level" class="input sel" :aria-label="t('patrol.filterLevelAria')">
+            <option value="">{{ t('patrol.allLevels') }}</option>
             <option v-for="l in levelOptions" :key="l.k" :value="String(l.k)">{{ l.name }}</option>
           </select>
-          <input v-model="keywordInput" class="input kw" type="text" placeholder="关键字：路段 / 桩号" aria-label="关键字" />
+          <input v-model="keywordInput" class="input kw" type="text" :placeholder="t('patrol.askKeywordPlaceholder')" :aria-label="t('patrol.askKeywordAria')" />
         </div>
 
         <div class="side-scroll">
-          <div v-if="listLoading && !list.length" class="side-hint muted">病害列表加载中…</div>
+          <div v-if="listLoading && !list.length" class="side-hint muted">{{ t('patrol.askListLoading') }}</div>
 
           <div v-else-if="listError" class="state-box err mini" role="alert">
-            <p class="state-title">列表加载失败</p>
+            <p class="state-title">{{ t('patrol.askListFailed') }}</p>
             <p class="state-sub">{{ listError }}</p>
             <button class="btn btn-primary btn-sm" :disabled="listLoading" @click="loadList">
-              {{ listLoading ? '重试中…' : '重试' }}
+              {{ listLoading ? t('patrol.retryingShort') : t('patrol.retryShort') }}
             </button>
           </div>
 
@@ -430,7 +439,7 @@ onBeforeUnmount(() => {
                 <span class="it-road">{{ p.road_name || '未知路段' }}</span>
                 <span class="it-stake mono">{{ p.stake || '无桩号' }}</span>
                 <span class="badge lv" :style="{ background: levelMeta(p.risk_level).color + '22', color: levelMeta(p.risk_level).color }">
-                  {{ levelMeta(p.risk_level).name }}
+                  {{ t(levelMeta(p.risk_level).nameKey) }}
                 </span>
               </span>
               <span class="it-mid">{{ p.type_name || '未映射' }}</span>
@@ -445,8 +454,8 @@ onBeforeUnmount(() => {
               class="btn btn-secondary btn-sm more-btn"
               :disabled="listLoading"
               @click="loadMore"
-            >{{ listLoading ? '加载中…' : `加载更多（还有 ${int(listTotal - list.length)} 条）` }}</button>
-            <p v-else class="side-hint muted">已到列表末尾。</p>
+            >{{ listLoading ? t('patrol.loading') : t('patrol.askMore', { n: int(listTotal - list.length) }) }}</button>
+            <p v-else class="side-hint muted">{{ t('patrol.askListEnd') }}</p>
           </template>
         </div>
       </aside>
@@ -455,12 +464,11 @@ onBeforeUnmount(() => {
       <main class="qa-main card">
         <!-- 未选中 -->
         <div v-if="!selected" class="state-box big">
-          <p class="state-title">选择一条病害开始问诊</p>
+          <p class="state-title">{{ t('patrol.askPickTitle') }}</p>
           <p class="state-sub">
-            从左侧列表点选任意一条巡查病害，系统会把它翻译成养护问题，
-            给出<strong>建议方案 + 预估维修金额</strong>，并回显「它把你的病害理解成了什么」以便核对。<br />
-            也可以从 <router-link :to="{ path: '/patrol', query: navQuery }">巡查看板</router-link> 或
-            <router-link :to="{ path: '/patrol/map', query: navQuery }">热区地图</router-link> 点「问诊」跳转过来。
+            {{ t('patrol.askPickDesc') }}<br />
+            {{ t('patrol.askPickPrefix') }} <router-link :to="{ path: '/patrol', query: navQuery }">{{ t('patrol.askGoBoard') }}</router-link> {{ t('patrol.askPickOr') }}
+            <router-link :to="{ path: '/patrol/map', query: navQuery }">{{ t('patrol.navMap') }}</router-link> {{ t('patrol.askPickSuffix') }}
           </p>
         </div>
 
@@ -470,18 +478,18 @@ onBeforeUnmount(() => {
               <h2 class="ah-title">
                 {{ display.road }} · <span class="mono">{{ display.stake }}</span> · {{ display.type_name }}
                 <span v-if="display.risk_level !== undefined && display.risk_level !== null" class="badge lv" :style="{ background: levelMeta(display.risk_level).color + '22', color: levelMeta(display.risk_level).color }">
-                  {{ levelMeta(display.risk_level).name }}
+                  {{ t(levelMeta(display.risk_level).nameKey) }}
                 </span>
               </h2>
               <p class="ah-sub muted">
                 <span class="mono">{{ display.risk_id }}</span>
                 <template v-if="display.risk_time"> · {{ shortTime(display.risk_time) }}</template>
-                · 处置：{{ display.dispose_name }}
+                · {{ t('patrol.thDispose') }}：{{ display.dispose_name }}
               </p>
             </div>
             <div class="ah-right">
               <button class="btn btn-secondary btn-sm" :disabled="asking" @click="doAsk(display.risk_id, Number(qty) > 0)">
-                {{ asking ? '问诊中…' : '重新问诊' }}
+                {{ asking ? t('patrol.askBusyShort') : t('patrol.askReask') }}
               </button>
             </div>
           </header>
@@ -490,7 +498,7 @@ onBeforeUnmount(() => {
             <!-- 问诊中 -->
             <div v-if="asking" class="asking">
               <div class="typing"><span></span><span></span><span></span></div>
-              <p class="asking-text">问诊中…本地模型正在检索规范库与租户案例并计算造价</p>
+              <p class="asking-text">{{ t('patrol.askBusy') }}</p>
               <p class="asking-hint muted">
                 快速档（L0）通常 2 秒内返回；证据不足触发升档（L3）时可能需要 30 秒以上，请耐心等待，不要关闭页面。
               </p>
@@ -498,68 +506,68 @@ onBeforeUnmount(() => {
 
             <!-- 错误态（可重试） -->
             <div v-else-if="askError" class="state-box err" role="alert">
-              <p class="state-title">问诊失败</p>
+              <p class="state-title">{{ t('patrol.askFailed') }}</p>
               <p class="state-sub">{{ askError }}</p>
               <button class="btn btn-primary btn-sm" :disabled="asking" @click="doAsk(display.risk_id, false)">
-                {{ asking ? '重试中…' : '重试' }}
+                {{ asking ? t('patrol.retryingShort') : t('patrol.retryShort') }}
               </button>
             </div>
 
             <!-- 未找到 -->
             <div v-else-if="notFound" class="state-box err" role="alert">
-              <p class="state-title">未找到该巡查记录</p>
-              <p class="state-sub">{{ notFound }}<br />请确认租户是否为 <span class="mono">{{ tenantCode }}</span>，或从左侧列表重新选择。</p>
-              <button class="btn btn-secondary btn-sm" :disabled="listLoading" @click="loadList">刷新列表</button>
+              <p class="state-title">{{ t('patrol.askRecordMissing') }}</p>
+              <p class="state-sub">{{ notFound }}<br />{{ t('patrol.askConfirmTenant', { tenant: tenantCode }) }}</p>
+              <button class="btn btn-secondary btn-sm" :disabled="listLoading" @click="loadList">{{ t('patrol.askRefreshList') }}</button>
             </div>
 
             <template v-else-if="result">
               <!-- ① 回显区 -->
               <section class="blk">
                 <div class="blk-head">
-                  <h3 class="blk-title">系统把该病害理解为</h3>
-                  <button class="mini-btn" @click="copyQuery">复制提问</button>
+                  <h3 class="blk-title">{{ t('patrol.askEchoLead') }}</h3>
+                  <button class="mini-btn" @click="copyQuery">{{ t('patrol.askCopyPrompt') }}</button>
                 </div>
-                <pre class="echo">{{ result.query || '（服务端未返回回显）' }}</pre>
+                <pre class="echo">{{ result.query || t('patrol.askNoEcho') }}</pre>
               </section>
 
               <!-- ② 映射区 -->
               <section class="blk">
-                <div class="blk-head"><h3 class="blk-title">映射结果</h3></div>
+                <div class="blk-head"><h3 class="blk-title">{{ t('patrol.askMapping') }}</h3></div>
                 <div class="map-grid">
-                  <div class="mg-cell"><span class="mg-k">病种</span><span class="mg-v">{{ (result.mapped || {}).disease_name || (result.mapped || {}).type_name || '—' }}</span></div>
-                  <div class="mg-cell"><span class="mg-k">病害等级</span><span class="mg-v">{{ (result.mapped || {}).level || '—' }}</span></div>
-                  <div class="mg-cell"><span class="mg-k">细目编号</span><span class="mg-v mono">{{ (result.mapped || {}).item_no || '未配置' }}</span></div>
-                  <div class="mg-cell"><span class="mg-k">类别</span><span class="mg-v">{{ (result.mapped || {}).category || '—' }}</span></div>
-                  <div class="mg-cell"><span class="mg-k">病害编码</span><span class="mg-v mono">{{ (result.mapped || {}).disease_code || '—' }}</span></div>
-                  <div class="mg-cell"><span class="mg-k">路段 / 桩号</span><span class="mg-v mono">{{ (result.mapped || {}).road || '—' }} / {{ (result.mapped || {}).stake || '—' }}</span></div>
+                  <div class="mg-cell"><span class="mg-k">{{ t('patrol.thType') }}</span><span class="mg-v">{{ (result.mapped || {}).disease_name || (result.mapped || {}).type_name || '—' }}</span></div>
+                  <div class="mg-cell"><span class="mg-k">{{ t('patrol.askLevel') }}</span><span class="mg-v">{{ (result.mapped || {}).level || '—' }}</span></div>
+                  <div class="mg-cell"><span class="mg-k">{{ t('patrol.askItemNo') }}</span><span class="mg-v mono">{{ (result.mapped || {}).item_no || t('patrol.askNotConfigured') }}</span></div>
+                  <div class="mg-cell"><span class="mg-k">{{ t('patrol.askCategory') }}</span><span class="mg-v">{{ (result.mapped || {}).category || '—' }}</span></div>
+                  <div class="mg-cell"><span class="mg-k">{{ t('patrol.askCode') }}</span><span class="mg-v mono">{{ (result.mapped || {}).disease_code || '—' }}</span></div>
+                  <div class="mg-cell"><span class="mg-k">{{ t('patrol.askRoadStake') }}</span><span class="mg-v mono">{{ (result.mapped || {}).road || '—' }} / {{ (result.mapped || {}).stake || '—' }}</span></div>
                 </div>
               </section>
 
               <!-- ③ 数量补录 -->
               <section class="blk qty-blk">
                 <div class="blk-head">
-                  <h3 class="blk-title">补充数量（可选）</h3>
-                  <span class="muted blk-tip">多数巡查病害没有数量，补上即可算钱</span>
+                  <h3 class="blk-title">{{ t('patrol.askQtyTitle') }}</h3>
+                  <span class="muted blk-tip">{{ t('patrol.askQtyHint') }}</span>
                 </div>
                 <div class="qty-row">
-                  <input v-model.number="qty" class="input qty-input" type="number" min="0" step="0.1" placeholder="数量，例如 40" aria-label="数量" />
-                  <div class="seg-group" role="group" aria-label="单位">
+                  <input v-model.number="qty" class="input qty-input" type="number" min="0" step="0.1" :placeholder="t('patrol.askQtyUnitPlaceholder')" :aria-label="t('patrol.askQtyAria')" />
+                  <div class="seg-group" role="group" :aria-label="t('patrol.askUnitAria')">
                     <button
                       v-for="u in UNITS" :key="u"
                       class="seg-btn" :class="{ on: unit === u }" :disabled="asking"
                       @click="unit = u"
-                    >{{ u }}</button>
+                    >{{ t(UNIT_KEYS[u]) }}</button>
                   </div>
                   <button class="btn btn-primary btn-sm" :disabled="asking" @click="doAsk(display.risk_id, true)">
-                    {{ asking ? '问诊中…' : '重新问诊' }}
+                    {{ asking ? t('patrol.askBusyShort') : t('patrol.askReask') }}
                   </button>
-                  <span class="muted blk-tip">按 单价 × 数量 重算金额</span>
+                  <span class="muted blk-tip">{{ t('patrol.askRecompute') }}</span>
                 </div>
               </section>
 
               <!-- ④ 警告 -->
               <div v-if="(result.warnings || []).length" class="warnbar" role="alert">
-                <strong class="wb-title">⚠ 计价提示</strong>
+                <strong class="wb-title">⚠ {{ t('patrol.askPriceNoteTitle') }}</strong>
                 <ul class="wb-list">
                   <li v-for="(w, i) in result.warnings" :key="i">{{ w }}</li>
                 </ul>
@@ -568,23 +576,23 @@ onBeforeUnmount(() => {
               <!-- ⑤ 答案 -->
               <section class="blk ans-blk">
                 <div class="blk-head">
-                  <h3 class="blk-title">问诊结论</h3>
+                  <h3 class="blk-title">{{ t('patrol.askConclusion') }}</h3>
                   <span class="ans-tags">
                     <span v-if="priceMeta" class="badge" :class="priceMeta.cls">{{ priceMeta.label }}</span>
-                    <span v-else class="badge badge-warning">待现场踏勘</span>
+                    <span v-else class="badge badge-warning">{{ t('patrol.askPending') }}</span>
                   </span>
                 </div>
                 <div class="ans-body"><template v-for="(l, i) in answerLines" :key="i"><span :class="{ 'ans-amt': l.amt, 'ans-quote': l.quote }">{{ l.text }}</span>{{ '\n' }}</template></div>
                 <div class="ans-price">
-                  <span class="ap-k">预估维修金额</span>
-                  <span class="ap-v">{{ result.price_amount || '待现场踏勘（未提供数量或未匹配到单价）' }}</span>
+                  <span class="ap-k">{{ t('patrol.askAmount') }}</span>
+                  <span class="ap-v">{{ result.price_amount || t('patrol.askPendingNote') }}</span>
                 </div>
               </section>
 
               <!-- ⑥ 档位与证据 -->
               <section class="blk">
                 <div class="blk-head">
-                  <h3 class="blk-title">档位与证据</h3>
+                  <h3 class="blk-title">{{ t('patrol.askEvidence') }}</h3>
                   <span class="muted blk-tip">
                     档位 <span class="mono">{{ result.level || '—' }}</span>
                     <template v-if="evidenceMeta"> · 证据 {{ evidenceMeta }}</template>
@@ -594,7 +602,7 @@ onBeforeUnmount(() => {
                 <ul v-if="evidenceBasis.length" class="basis">
                   <li v-for="(b, i) in evidenceBasis" :key="i">{{ b }}</li>
                 </ul>
-                <p v-else class="muted blk-tip">本次未返回证据依据（证据档位为空）。</p>
+                <p v-else class="muted blk-tip">{{ t('patrol.askNoEvidence') }}</p>
               </section>
 
               <p class="advice muted">
@@ -606,9 +614,9 @@ onBeforeUnmount(() => {
 
             <!-- 兜底空态 -->
             <div v-else class="state-box">
-              <p class="state-title">等待问诊</p>
-              <p class="state-sub">点击「重新问诊」开始。</p>
-              <button class="btn btn-primary btn-sm" :disabled="asking" @click="doAsk(display.risk_id, false)">开始问诊</button>
+              <p class="state-title">{{ t('patrol.askIdleTitle') }}</p>
+              <p class="state-sub">{{ t('patrol.askIdleHint') }}</p>
+              <button class="btn btn-primary btn-sm" :disabled="asking" @click="doAsk(display.risk_id, false)">{{ t('patrol.askStart') }}</button>
             </div>
           </div>
         </template>

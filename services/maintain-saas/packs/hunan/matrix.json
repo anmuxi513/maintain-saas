@@ -1,0 +1,19 @@
+{
+  "note": "湖南型归因矩阵（地质敏感；对应提示词 §3.8.3）。只写与内核通用矩阵不同的格子——湖南的特点是把『地质』提到与降雨同级，并降低低温/冻融的相对权重。",
+  "cells": {
+    "横向裂缝": {"rainfall": "弱", "low_temp": "决定", "high_temp": "弱", "freeze_thaw": "中", "holiday_load": "弱", "geology": "中", "humidity": "中"},
+    "纵向裂缝": {"rainfall": "中", "low_temp": "弱", "high_temp": "弱", "freeze_thaw": "弱", "holiday_load": "弱", "geology": "决定", "humidity": "中"},
+    "网状裂缝": {"rainfall": "决定", "high_temp": "中", "freeze_thaw": "中", "holiday_load": "决定", "geology": "中", "humidity": "中"},
+    "龟裂": {"rainfall": "中", "high_temp": "中", "freeze_thaw": "中", "holiday_load": "中", "geology": "中", "humidity": "中"},
+    "车辙": {"rainfall": "弱", "high_temp": "决定", "holiday_load": "决定", "geology": "弱"},
+    "坑槽": {"rainfall": "决定", "freeze_thaw": "决定", "holiday_load": "中", "geology": "中", "humidity": "强"},
+    "唧浆": {"rainfall": "决定", "freeze_thaw": "决定", "holiday_load": "中", "geology": "中", "humidity": "强"},
+    "松散掉粒": {"rainfall": "中", "high_temp": "中", "freeze_thaw": "决定", "geology": "弱", "humidity": "中"},
+    "沉陷": {"rainfall": "中", "freeze_thaw": "弱", "holiday_load": "中", "geology": "决定", "humidity": "中"},
+    "突发塌陷": {"geology": "决定", "rainfall": "极弱", "low_temp": "极弱", "high_temp": "极弱", "freeze_thaw": "极弱", "holiday_load": "极弱"},
+    "井周沉陷": {"geology": "中", "holiday_load": "弱", "rainfall": "极弱"},
+    "拥包": {"rainfall": "中", "high_temp": "中", "freeze_thaw": "中", "holiday_load": "中", "geology": "中"},
+    "泛油": {"high_temp": "决定", "geology": "弱"},
+    "功能性缺陷": {"wind_sand": "极弱", "high_temp": "弱", "holiday_load": "中"}
+  }
+}

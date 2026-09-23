@@ -9,13 +9,15 @@ from pathlib import Path
 
 sys.path.insert(0, str(Path(__file__).resolve().parent.parent))
 
-from fastapi import FastAPI, File, UploadFile, HTTPException
+from fastapi import FastAPI, File, UploadFile, HTTPException, Query
 from fastapi.middleware.cors import CORSMiddleware
 from fastapi.responses import FileResponse, StreamingResponse
+from fastapi.staticfiles import StaticFiles
 from pydantic import BaseModel
 
 from app import db
 from app.services import ask_pipeline
+from app.services import assistant
 from app.services import import_excel
 from app.services import planning
 from app.services import price_store
@@ -50,6 +52,19 @@ try:
     _PATROL_SEED = _patrol.ensure_schema()
 except Exception as _e:  # pragma: no cover
     _PATROL_SEED = {"error": str(_e)}
+
+# 卡塔尔大屏数据层建表（segment_org 管理单位 + pavement_quality 评定指标；幂等，失败不影响启动）
+try:
+    from app.services import cockpit_store as _cockpit_store
+    _COCKPIT_SEED = _cockpit_store.ensure_schema()
+except Exception as _e:  # pragma: no cover
+    _COCKPIT_SEED = {"error": str(_e)}
+
+# 静态资源（卡塔尔 CCTV 快照等）：No-Auth，供 `/api/v1/qa/facility/links` 的
+# stream_url（`/static/qa-cctv/xxx.jpg`）直接取图。只挂载目录，不影响既有接口。
+_STATIC_DIR = Path(__file__).resolve().parent / "static"
+if _STATIC_DIR.is_dir():
+    app.mount("/static", StaticFiles(directory=str(_STATIC_DIR)), name="static")
 
 # 导入任务暂存（开发期内存态；生产切 Celery/DB）
 _import_tasks: dict = {}
@@ -137,17 +152,125 @@ def ask(req: AskRequest):
 @app.post("/api/v1/ask/stream")
 def ask_stream(req: AskRequest):
     """SSE 流式提问：先发 search 事件，再逐段发 token 事件，最后发 done 事件。
-    生成器内部异常（例如本地 Ollama 也挂了）会转成**可读的 SSE 事件**再收尾，避免断流。"""
+    生成器内部异常（例如本地 Ollama 也挂了）会转成**可读的 SSE 事件**再收尾，避免断流。
+
+    ★ 心跳：检索 + 首 token 之间可能出现几十秒静默（本地模型更久），
+    期间每 15s 发一个 `: ping` 注释帧，避免被网关（默认 60s read timeout）掐断。
+    注释帧符合 SSE 规范，前端解析器会自然忽略（不产生 token/done 事件）。
+    """
+    import queue as _queue
+    import threading as _threading
 
     def event_stream():
-        try:
-            for ev in ask_pipeline.ask_stream(req.query, req.tenant_id, mode=req.mode,
-                                              provider=req.llm_provider):
-                yield _sse(ev)
-        except Exception as exc:  # noqa: BLE001
-            for ev in _stream_error_events(exc):
-                yield _sse(ev)
-    return StreamingResponse(event_stream(), media_type="text/event-stream")
+        q: "_queue.Queue" = _queue.Queue()
+
+        def _worker():
+            try:
+                for ev in ask_pipeline.ask_stream(req.query, req.tenant_id, mode=req.mode,
+                                                  provider=req.llm_provider):
+                    q.put(_sse(ev))
+            except Exception as exc:  # noqa: BLE001
+                for ev in _stream_error_events(exc):
+                    q.put(_sse(ev))
+            finally:
+                q.put(None)
+
+        _threading.Thread(target=_worker, daemon=True).start()
+        while True:
+            try:
+                item = q.get(timeout=15)
+            except _queue.Empty:
+                yield ": ping\n\n"
+                continue
+            if item is None:
+                break
+            yield item
+    return StreamingResponse(event_stream(), media_type="text/event-stream",
+                             headers={"Cache-Control": "no-cache", "X-Accel-Buffering": "no"})
+
+
+# ============================================================
+# 通用智能问答（**直连 DeepSeek**，最简版）
+#   POST /api/v1/assistant/stream   SSE：token × N → done（失败 → error 事件）
+#   POST /api/v1/assistant/chat     非流式（脚本化验证用）：{answer, model, latency_s, usage}
+#
+# ★ 与上面的 /api/v1/ask* 养护管线**完全独立**：不检索、不取数、不注入、不做意图路由；
+#   **不回退本地模型**（本地 qwen3 太弱），未配置 Key 时在**建立流之前**就返回可读错误。
+#   金额不由模型编：系统提示（assistant.SYSTEM_PROMPT）已要求价格/工期只能给区间并注明
+#   "仅供参考、需现场核实"，不得给出精确到元的确定金额。
+# ============================================================
+
+class AssistantRequest(BaseModel):
+    query: str
+    history: list = []          # [{role: user|assistant, content}] 既往对话（可选，仅取最近 10 条）
+    system_prompt: str = ""     # 覆盖默认系统提示（可选，留空用 assistant.SYSTEM_PROMPT）
+
+
+@app.post("/api/v1/assistant/stream")
+def assistant_stream(req: AssistantRequest):
+    """SSE 流式通用问答（DeepSeek 直连）。
+
+    事件序列：`token`（增量文本，多次）→ `done`（answer/model/latency_s/first_token_ms/tokens/usage）；
+    失败只发 `error` 事件（可读文案），**不抛裸异常、不 500**。
+    未配置 CODER_API_KEY → **建流之前**返回 400 + 可读 detail（前端显示错误态而非 network error）。
+    心跳：与 ask_stream 一致，每 15s 一个 `: ping` 注释帧，避免长回答被网关掐断。
+    """
+    import queue as _queue
+    import threading as _threading
+
+    if not assistant.is_ready():
+        raise HTTPException(status_code=400, detail=assistant.unavailable_message())
+
+    def event_stream():
+        q: "_queue.Queue" = _queue.Queue()
+
+        def _worker():
+            try:
+                for ev in assistant.stream(req.query, req.history):
+                    q.put(_sse(ev))
+            except Exception as exc:  # noqa: BLE001 —— 兜底转可读事件，绝不 500
+                import logging
+                logging.getLogger("app.assistant").warning("assistant/stream 异常：%s", exc)
+                q.put(_sse({"event": "error", "data": {
+                    "message": f"服务内部错误：{type(exc).__name__}: {exc}".replace("\n", " ")[:300],
+                    "code": "internal"}}))
+            finally:
+                q.put(None)
+
+        _threading.Thread(target=_worker, daemon=True).start()
+        while True:
+            try:
+                item = q.get(timeout=15)
+            except _queue.Empty:
+                yield ": ping\n\n"
+                continue
+            if item is None:
+                break
+            yield item
+
+    return StreamingResponse(event_stream(), media_type="text/event-stream",
+                             headers={"Cache-Control": "no-cache", "X-Accel-Buffering": "no"})
+
+
+@app.post("/api/v1/assistant/chat")
+def assistant_chat(req: AssistantRequest):
+    """非流式通用问答（便于脚本化验证）：{answer, model, latency_s, usage}
+    失败 → 400（Key/入参问题）或 502（上游失败）+ 可读 detail，同样不抛裸 500。"""
+    res = assistant.chat(req.query, req.history)
+    if not res.get("ok"):
+        code = res.get("code") or "api_error"
+        status = 400 if code in ("no_api_key", "empty_query") else 502
+        raise HTTPException(status_code=status, detail=res.get("error") or "云端问答失败")
+    return {
+        "answer": res["answer"],
+        "model": res["model"],
+        "latency_s": res["latency_s"],
+        "usage": res.get("usage") or {},
+        "finish_reason": res.get("finish_reason", ""),
+        "provider": "deepseek",
+        "fallback": False,
+        "history_items": res.get("history_items", 0),
+    }
 
 
 @app.post("/api/v1/auth/register")
@@ -790,13 +913,27 @@ def risk_points(level: int | None = None, limit: int = 200):
 # ============================================================
 # 病害成因分析（Cause Analysis）· 见 docs/成因分析-实施方案.md
 #   GET  /api/v1/cause/segments   列出可分析路段（按病害点数）
-#   POST /api/v1/cause/analyze    单路段分析（程序特征 + LLM 结构化归因）
+#   POST /api/v1/cause/analyze    单路段分析（区域判定 + 程序特征 + LLM 结构化归因 + 程序注入可视化）
+#                                 传 risk_id 则为**单条病害**口径（该点位 + 所属桩号区段上下文）
 #   POST /api/v1/cause/batch      批量分析（后台线程 + 任务查询）
 #   GET  /api/v1/cause/batch/{task_id}
 #   GET  /api/v1/cause/results    历史结果列表
-#   GET  /api/v1/cause/result     单条完整结果（含六段自然语言）
+#   GET  /api/v1/cause/result     单条完整结果（含十段自然语言）
+#   GET  /api/v1/cause/packs      已加载的补充包 + 内核纯净度自检     ← v3 P0
+#   GET  /api/v1/cause/region     区域判定预览（第零步，不调 LLM）    ← v3 P0
+#   POST /api/v1/cause/pack-bind  租户 ↔ 补充包绑定/解绑              ← v3 P0
 # ============================================================
 _cause_tasks: dict = {}
+
+
+def _require_tenant(tenant_code: str) -> None:
+    """租户必须存在：未知租户直接 400（**不再为它自动创建空集合**，避免被刷垃圾集合）"""
+    from app import db as _db
+    if not _db.get_tenant(tenant_code):
+        raise HTTPException(
+            status_code=400,
+            detail=f"租户不存在：{tenant_code}（不会为未知租户创建向量集合；"
+                   f"可用 GET /api/v1/auth/tenants 查询现有租户）")
 
 
 class CauseAnalyzeRequest(BaseModel):
@@ -804,6 +941,7 @@ class CauseAnalyzeRequest(BaseModel):
     segment_id: str = ""          # 形如 "S20|S20_K224"；也可用 road_name + stake 指定
     road_name: str = ""
     stake: str = ""
+    risk_id: str = ""              # 第 2 条：单条病害模式（传了就按"该点位 + 所属区段上下文"分析）
     provider: str = "deepseek"     # deepseek（推荐）| local（兜底，慢约 18 倍）
     save: bool = True
 
@@ -819,6 +957,7 @@ class CauseBatchRequest(BaseModel):
 @app.get("/api/v1/cause/segments")
 def cause_segments(tenant_code: str, min_points: int = 30, limit: int = 50):
     """列出可分析路段（按路面病害点数排序；已排除交安设施等范围外点位）"""
+    _require_tenant(tenant_code)
     from app.services import cause_features as cf
     pts = cf.load_points(tenant_code)
     segs = cf.aggregate_segments(pts, min_points=min_points)
@@ -831,26 +970,46 @@ def cause_segments(tenant_code: str, min_points: int = 30, limit: int = 50):
     }
 
 
-def _cause_run(tenant_code: str, segment: dict, provider: str, save: bool) -> dict:
+def _cause_run(tenant_code: str, segment: dict, provider: str, save: bool,
+               target_point: dict | None = None) -> dict:
     from app.services import cause_analysis as ca
     from app.services import cause_features as cf
-    feat = cf.build_features(tenant_code, segment)
+    feat = cf.build_features(tenant_code, segment, target_point=target_point)
     payload = ca.analyze(feat, provider=provider, save=save)
     try:
         feats = cf.digest(feat)          # 程序算的指标摘要（前端展示，可核验）
     except Exception:
         feats = {}
-    return {"segment_id": feat["segment_id"], "payload": payload, "features": feats}
+    return {"segment_id": feat["segment_id"], "payload": payload, "features": feats,
+            "analysis_unit": feat.get("analysis_unit") or {}}
 
 
 @app.post("/api/v1/cause/analyze")
 def cause_analyze(req: CauseAnalyzeRequest):
-    """单路段成因分析：程序算全部指标 → LLM 只做归因表述（严格 JSON + 校验重试）"""
+    """单路段/单条病害成因分析：程序算全部指标 → LLM 只做归因表述（严格 JSON + 校验重试）。
+
+    传了 `risk_id`（第 2 条）时走**单点模式**：特征集 = 该点位 + 其所属桩号区段（作为上下文），
+    仍走同一套内核与补充包；结果落库的 segment_id 用 `道路|桩号|risk:<risk_id>`，
+    与区段级结果**互不覆盖**。risk_id 必须属于本租户，跨租户传入一律 404（不读别的租户的病害）。
+    """
     from app.services import cause_features as cf
     from app.services import cause_store as cs
 
     cs.ensure_schema()
+    _require_tenant(req.tenant_code)
     pts = cf.load_points(req.tenant_code)
+
+    if req.risk_id:                      # ---- 单点模式 ----
+        try:
+            seg, target = cf.build_risk_segment(req.tenant_code, req.risk_id, points=pts)
+        except LookupError as e:
+            # 不存在 / 不属于本租户 / 非路面病害：一律 404（不泄露"该 risk_id 在别处存在"）
+            raise HTTPException(status_code=404, detail=str(e))
+        try:
+            return _cause_run(req.tenant_code, seg, req.provider, req.save, target_point=target)
+        except Exception as e:  # noqa: BLE001
+            raise HTTPException(status_code=500, detail=f"成因分析失败：{type(e).__name__}: {e}")
+
     segs = cf.aggregate_segments(pts, min_points=1)
     seg = None
     if req.segment_id:
@@ -866,49 +1025,103 @@ def cause_analyze(req: CauseAnalyzeRequest):
         raise HTTPException(status_code=500, detail=f"成因分析失败：{type(e).__name__}: {e}")
 
 
+def _cause_batch_worker(task_id: str) -> None:
+    """批量后台执行：**任务落库、按 cursor 断点续跑**（进程重启后可用 /resume 继续）"""
+    from app.services import cause_features as cf
+    from app.services import cause_store as cs
+    t = cs.get_task(task_id) or {}
+    tenant = t.get("tenant_code", "")
+    provider = t.get("provider", "deepseek")
+    min_points = int(t.get("min_points") or 30)
+    limit_n = int(t.get("limit_n") or 0)
+    items = list(t.get("items") or [])
+    cursor = int(t.get("cursor") or 0)
+    try:
+        pts = cf.load_points(tenant)
+        segs = cf.aggregate_segments(pts, min_points=min_points)
+        if limit_n > 0:
+            segs = segs[:limit_n]
+        cs.update_task(task_id, status="running", error="")
+        for i in range(cursor, len(segs)):
+            s = segs[i]
+            try:
+                r = _cause_run(tenant, s, provider, True)
+                hyps = r["payload"].get("cause_hypotheses") or [{}]
+                m = r["payload"].get("_meta") or {}
+                items.append({
+                    "segment_id": r["segment_id"],
+                    "top_cause": (hyps[0] or {}).get("cause"),
+                    "top_confidence": (hyps[0] or {}).get("confidence"),
+                    "provider": m.get("provider"), "degraded": m.get("degraded"),
+                })
+                cs.update_task(task_id, done=len(items), cursor=i + 1,
+                               items=json.dumps(items, ensure_ascii=False))
+            except Exception as e:  # noqa: BLE001 —— 单段失败不中断整批
+                items.append({"segment_id": s["segment_id"], "error": f"{type(e).__name__}: {e}"})
+                cs.update_task(task_id, failed=int(t.get("failed") or 0) + 1, cursor=i + 1,
+                               items=json.dumps(items, ensure_ascii=False))
+        cs.update_task(task_id, status="success", done=len(items), cursor=len(segs))
+    except Exception as e:  # noqa: BLE001
+        cs.update_task(task_id, status="failed", error=f"{type(e).__name__}: {e}")
+
+
 @app.post("/api/v1/cause/batch")
 def cause_batch(req: CauseBatchRequest):
-    """批量分析（后台线程执行；单批上限 3 个路段，deepseek 下约 15s/段）"""
+    """批量分析（后台线程 + **任务落库**；limit=0 表示全量，deepseek 约 19s/段）
+
+    断点续跑：POST /api/v1/cause/batch/{task_id}/resume 从上次 cursor 继续（进程重启后仍可用）。
+    """
     import threading
 
     from app.services import cause_features as cf
     from app.services import cause_store as cs
 
     cs.ensure_schema()
+    _require_tenant(req.tenant_code)
     task_id = str(uuid.uuid4())[:8]
-    n = max(1, min(int(req.limit), 3))
-    _cause_tasks[task_id] = {"status": "running", "total": n, "done": 0,
-                             "items": [], "created_at": time.time()}
-
-    def _worker():
-        try:
-            pts = cf.load_points(req.tenant_code)
-            segs = cf.aggregate_segments(pts, min_points=req.min_points)[:n]
-            for s in segs:
-                r = _cause_run(req.tenant_code, s, req.provider, req.save)
-                m = r["payload"].get("_meta") or {}
-                _cause_tasks[task_id]["items"].append({
-                    "segment_id": r["segment_id"],
-                    "top_cause": ((r["payload"].get("cause_hypotheses") or [{}])[0].get("cause")),
-                    "top_confidence": ((r["payload"].get("cause_hypotheses") or [{}])[0].get("confidence")),
-                    "provider": m.get("provider"), "degraded": m.get("degraded"),
-                })
-                _cause_tasks[task_id]["done"] += 1
-            _cause_tasks[task_id]["status"] = "success"
-        except Exception as e:  # noqa: BLE001
-            _cause_tasks[task_id]["status"] = "failed"
-            _cause_tasks[task_id]["error"] = f"{type(e).__name__}: {e}"
-
-    threading.Thread(target=_worker, daemon=True).start()
-    return _cause_tasks[task_id] | {"task_id": task_id}
+    pts = cf.load_points(req.tenant_code)
+    segs = cf.aggregate_segments(pts, min_points=req.min_points)
+    limit_n = int(req.limit or 0)
+    total = len(segs) if limit_n <= 0 else min(limit_n, len(segs))
+    cs.create_task(task_id, req.tenant_code, total, limit_n, req.min_points, req.provider)
+    threading.Thread(target=_cause_batch_worker, args=(task_id,), daemon=True).start()
+    return {"task_id": task_id, "status": "running", "total": total,
+            "note": "limit=0 为全量；可用 GET /api/v1/cause/batch/{task_id} 查进度，/resume 续跑"}
 
 
 @app.get("/api/v1/cause/batch/{task_id}")
 def cause_batch_status(task_id: str):
-    t = _cause_tasks.get(task_id)
+    """任务进度（落库，重启不丢）"""
+    from app.services import cause_store as cs
+    t = cs.get_task(task_id)
     if not t:
         raise HTTPException(status_code=404, detail="任务不存在")
-    return t | {"task_id": task_id}
+    return t
+
+
+@app.post("/api/v1/cause/batch/{task_id}/resume")
+def cause_batch_resume(task_id: str):
+    """断点续跑：从 cursor 继续未完成的路段"""
+    import threading
+
+    from app.services import cause_store as cs
+    t = cs.get_task(task_id)
+    if not t:
+        raise HTTPException(status_code=404, detail="任务不存在")
+    if t.get("status") == "running":
+        return t | {"note": "任务仍在运行，无需续跑"}
+    cs.update_task(task_id, status="running", error="")
+    threading.Thread(target=_cause_batch_worker, args=(task_id,), daemon=True).start()
+    return {"task_id": task_id, "status": "running", "cursor": t.get("cursor"),
+            "done": t.get("done"), "total": t.get("total")}
+
+
+@app.get("/api/v1/cause/tasks")
+def cause_tasks(tenant_code: str = "", limit: int = 20):
+    """批量任务列表（落库留痕）"""
+    from app.services import cause_store as cs
+    cs.ensure_schema()
+    return {"tasks": cs.list_tasks(tenant_code or None, limit=max(1, min(limit, 100)))}
 
 
 @app.get("/api/v1/cause/results")
@@ -921,10 +1134,610 @@ def cause_results(tenant_code: str, limit: int = 50):
 
 
 @app.get("/api/v1/cause/result")
-def cause_result(tenant_code: str, segment_id: str):
-    """单条完整结果（payload + 六段自然语言）"""
+def cause_result(tenant_code: str, segment_id: str = "", risk_id: str = ""):
+    """单条完整结果（payload + 十段自然语言；取不到当前版本时回退最新一行）。
+
+    · 原有区段查询行为不变：`segment_id=道路|桩号`。
+    · 兼容第 2 条的**单点模式** id 形式 `道路|桩号|risk:<risk_id>`：可直接传该 id，
+      也可传 `risk_id` + `road_name`/`stake`（服务端按唯一口径拼 id，避免前端各拼一套）。
+    """
+    from app.services import cause_features as cf
     from app.services import cause_store as cs
+    if not segment_id and risk_id:
+        try:
+            pts = cf.load_points(tenant_code)
+            seg, _t = cf.build_risk_segment(tenant_code, risk_id, points=pts)
+        except LookupError:
+            seg = None
+        if seg is None:
+            raise HTTPException(status_code=404,
+                                detail=f"该租户下不存在病害点位 risk_id={risk_id}")
+        segment_id = seg["segment_id"]
+    if not segment_id:
+        raise HTTPException(status_code=400, detail="请提供 segment_id 或 risk_id")
     r = cs.get_result(tenant_code, segment_id)
     if not r:
         raise HTTPException(status_code=404, detail="无该路段的分析结果，请先调用 /api/v1/cause/analyze")
     return r
+
+
+# ------------------------------------------------------------
+# 补充包与区域判定（v3 P0）：packs 清单 / 区域画像预览 / 租户绑定
+#   GET  /api/v1/cause/packs        已加载的包 + 内核纯净度自检
+#   GET  /api/v1/cause/region       某路段的区域判定结果（不调 LLM，秒回）
+#   POST /api/v1/cause/pack-bind    租户 ↔ 补充包绑定/解绑（"加包不改代码"的落地入口）
+# ------------------------------------------------------------
+
+@app.get("/api/v1/cause/packs")
+def cause_packs():
+    """包清单（含搜索目录、内核版本、纯净度违例）"""
+    from app.services import cause_pack as cp
+    return cp.registry_summary()
+
+
+class CausePackBindRequest(BaseModel):
+    tenant_code: str
+    pack_id: str
+    action: str = "bind"          # bind | unbind
+    priority: int = 100
+    note: str = ""
+
+
+@app.post("/api/v1/cause/pack-bind")
+def cause_pack_bind(req: CausePackBindRequest):
+    """租户绑定/解绑地区补充包（下次分析即生效；不需改任何代码）"""
+    from app.services import cause_store as cs
+    cs.ensure_schema()
+    if req.action == "unbind":
+        n = cs.unbind_pack(req.tenant_code, req.pack_id)
+        return {"tenant_code": req.tenant_code, "pack_id": req.pack_id,
+                "action": "unbind", "removed": n, "bindings": cs.list_bindings(req.tenant_code)}
+    cs.bind_pack(req.tenant_code, req.pack_id, priority=req.priority, note=req.note)
+    return {"tenant_code": req.tenant_code, "pack_id": req.pack_id,
+            "action": "bind", "bindings": cs.list_bindings(req.tenant_code)}
+
+
+@app.get("/api/v1/cause/region")
+def cause_region_preview(tenant_code: str, segment_id: str = "", road_name: str = "", stake: str = ""):
+    """区域判定预览（第零步）：程序算指标 → 判定气候区/叠加特征/范式，不调 LLM。"""
+    from app.services import cause_features as cf
+    from app.services import cause_pack as cp
+    from app.services import cause_region as cr
+    from app.services import cause_store as cs
+    cs.ensure_schema()
+    _require_tenant(tenant_code)
+    pts = cf.load_points(tenant_code)
+    segs = cf.aggregate_segments(pts, min_points=10)
+    seg = next((s for s in segs if s["segment_id"] == segment_id), None)
+    if seg is None and road_name and stake:
+        seg = next((s for s in segs if s["road_name"] == road_name and s["stake"] == stake), None)
+    if seg is None:
+        raise HTTPException(status_code=404, detail="未找到该路段（可用 /api/v1/cause/segments 查询）")
+    feat = cf.build_features(tenant_code, seg, points=pts)
+    reg = cp.Registry()
+    packs, rejected = cp.select(reg, {"climate_type": []}, cs.tenant_packs(tenant_code))
+    merged = cp.merge(packs)
+    region = cr.detect(feat.get("region_metrics") or {}, packs, merged,
+                       data_availability=feat.get("data_availability"),
+                       data_source=(feat.get("weather_context") or {}).get("data_source", "real"))
+    region["packs_rejected"] = rejected
+    return {"tenant_code": tenant_code, "segment_id": seg["segment_id"],
+            "region_profile": region, "region_metrics": feat.get("region_metrics"),
+            "data_availability": feat.get("data_availability"),
+            "packs": [p.label() for p in packs]}
+
+
+# ============================================================
+# 卡塔尔养护决策大屏（cockpit）· 只读聚合 + 程序计算的指标 / 方案 / 曲线
+#   GET /api/v1/cockpit/i18n                数据字段多语言词典（zh/en/ar；不传 lang 给三语全量）
+#   GET /api/v1/cockpit/overview            顶部汇总（总病害/未修复/路段数/平均 PCI）
+#   GET /api/v1/cockpit/segments            路段列表（名称/管理单位/长度/未修复数/PCI）
+#   GET /api/v1/cockpit/segment             路段详情（桩号范围/单位/长度/严重程度分类/图片序列/PQI·PCI·RQI）
+#   GET /api/v1/cockpit/diseases            病害落图（bbox / segment / status / level）
+#   GET /api/v1/cockpit/disease             单点病害详情（全字段 + 所属路段上下文）
+#   GET /api/v1/cockpit/segment/trend       历史病害 × 温度/降雨/交通量（按日）
+#   GET /api/v1/cockpit/segment/plans       百米桩切分方案列表（字段仅 slice_id/plan_name/amount）
+#   GET /api/v1/cockpit/slice               切分详情 + 未来 3 年 PQI/PCI 衰减
+#   GET /api/v1/cockpit/disease/prediction  单点未来 1 年：不修复 / 经济型 / 性能型
+#   GET /api/v1/cockpit/stake-curve         按桩号的病害数量曲线（每点带经纬度，供地图联动）
+#   GET /api/v1/cockpit/heat                路段级热力（0~1，3D/2D 路网上色用）
+#   ★ 金额 / 指标 / 曲线**全部由程序计算**（price.py + pavement_quality + decay + plan_catalog），
+#     不经过 LLM；返回统一带 data_source（mock/derived）与 model_version。
+#   ★ 多语言：上列端点（除 segment/trend 外）支持 `?lang=zh|en|ar`——不传 = 旧行为（逐字段不变）；
+#     传了就本地化 `disease_name` / `level_name` 并保留原值到 `disease_name_zh` / `level_name_zh`，
+#     顶层回显 `lang`。词表唯一权威在 app/services/i18n_dict.py。
+# ============================================================
+COCKPIT_DEFAULT_TENANT = "qa-demo"
+COCKPIT_MODEL_VERSION = "cockpit-v1.0"
+
+
+def _cockpit() -> object:
+    from app.services import cockpit_store as ck
+    return ck
+
+
+def _cockpit_prepare(tenant_code: str):
+    """租户校验 + 建表 + 取聚合索引（所有 cockpit 端点的统一前置）"""
+    _require_tenant(tenant_code)
+    ck = _cockpit()
+    ck.ensure_schema()
+    return ck
+
+
+@app.get("/api/v1/cockpit/i18n")
+def cockpit_i18n(lang: str = ""):
+    """数据字段多语言词典（病害码 / 病种中文字面 / 严重等级 三语）。
+
+    - `?lang=zh|en|ar` → 该语言单语视图（`codes` / `names` / `levels` + `meta`）；
+    - 不传（或传非法值）→ **三语全量视图**，用于审计"哪些码、多少条、覆盖了哪些中文字面"。
+
+    词典是**租户无关**的公共受控词表（病害码 ↔ 中文名的唯一权威是 `disease_map`），
+    因此**不接 `tenant_code`、不做租户校验**——前端可在登录前/多租户切换时先取它。
+    """
+    from app.services import i18n_dict as _i18n
+    return _i18n.dump(_i18n.normalize_lang(lang) or None)
+
+
+@app.get("/api/v1/cockpit/overview")
+def cockpit_overview(tenant_code: str = COCKPIT_DEFAULT_TENANT, refresh: int = 0,
+                     lang: str = "", road_name: str = ""):
+    """顶部汇总；`road_name` 非空时把口径收敛到该路（大屏默认只看所选路线）"""
+    ck = _cockpit_prepare(tenant_code)
+    out = ck.overview(tenant_code, refresh_quality=bool(refresh), road_name=road_name)
+    out["cockpit_model_version"] = COCKPIT_MODEL_VERSION
+    return ck.localize(out, lang)
+
+
+@app.get("/api/v1/cockpit/segments")
+def cockpit_segments(tenant_code: str = COCKPIT_DEFAULT_TENANT, refresh: int = 0,
+                     lang: str = "", road_name: str = ""):
+    ck = _cockpit_prepare(tenant_code)
+    out = ck.segments(tenant_code, refresh_quality=bool(refresh), road_name=road_name)
+    out["cockpit_model_version"] = COCKPIT_MODEL_VERSION
+    return ck.localize(out, lang)
+
+
+@app.get("/api/v1/cockpit/segment")
+def cockpit_segment(tenant_code: str = COCKPIT_DEFAULT_TENANT, segment_id: str = "",
+                    refresh: int = 0, lang: str = ""):
+    """路段详情；segment_id 即道路名（同时兼容 road_name 传参）"""
+    ck = _cockpit_prepare(tenant_code)
+    seg_id = segment_id
+    out = ck.segment_detail(tenant_code, seg_id, refresh_quality=bool(refresh))
+    if out is None:
+        opts = [s["segment_id"] for s in ck.segments(tenant_code)["segments"]]
+        raise HTTPException(status_code=404,
+                            detail=f"未找到路段：{seg_id}（可用 segment_id={opts}）")
+    out["cockpit_model_version"] = COCKPIT_MODEL_VERSION
+    return ck.localize(out, lang)
+
+
+@app.get("/api/v1/cockpit/diseases")
+def cockpit_diseases(tenant_code: str = COCKPIT_DEFAULT_TENANT, segment_id: str = "",
+                     bbox: str = "", status: str = "", level: int | None = None,
+                     disease_code: str = "", limit: int = 2000, offset: int = 0,
+                     lang: str = ""):
+    """病害落图（轻量点）。bbox=`minLon,minLat,maxLon,maxLat`；status=pending|repaired"""
+    ck = _cockpit_prepare(tenant_code)
+    out = ck.diseases(tenant_code, segment_id=segment_id, bbox=bbox, status=status,
+                      level=level, disease_code=disease_code, limit=limit, offset=offset)
+    out["cockpit_model_version"] = COCKPIT_MODEL_VERSION
+    return ck.localize(out, lang)
+
+
+@app.get("/api/v1/cockpit/disease")
+def cockpit_disease(tenant_code: str = COCKPIT_DEFAULT_TENANT, risk_id: str = "",
+                    lang: str = ""):
+    ck = _cockpit_prepare(tenant_code)
+    out = ck.disease_detail(tenant_code, risk_id)
+    if out is None:
+        raise HTTPException(status_code=404, detail=f"未找到病害点位：{risk_id}")
+    out["cockpit_model_version"] = COCKPIT_MODEL_VERSION
+    return ck.localize(out, lang)
+
+
+@app.get("/api/v1/cockpit/segment/trend")
+def cockpit_segment_trend(tenant_code: str = COCKPIT_DEFAULT_TENANT, segment_id: str = "",
+                          days: int = 365, end_day: str = ""):
+    ck = _cockpit_prepare(tenant_code)
+    out = ck.segment_trend(tenant_code, segment_id=segment_id, days=days, end_day=end_day)
+    out["cockpit_model_version"] = COCKPIT_MODEL_VERSION
+    return out
+
+
+@app.get("/api/v1/cockpit/segment/plans")
+def cockpit_segment_plans(tenant_code: str = COCKPIT_DEFAULT_TENANT, segment_id: str = "",
+                          plan_class: str = "economic", refresh: int = 0, lang: str = ""):
+    """百米桩方案列表（轻量：**不传 lang 时**字段仅 slice_id / plan_name / amount）"""
+    ck = _cockpit_prepare(tenant_code)
+    out = ck.segment_plans(tenant_code, segment_id, plan_class=plan_class,
+                           refresh_quality=bool(refresh), lang=lang)
+    if out is None:
+        raise HTTPException(status_code=404, detail=f"未找到路段：{segment_id}")
+    out["cockpit_model_version"] = COCKPIT_MODEL_VERSION
+    return ck.localize(out, lang)
+
+
+@app.get("/api/v1/cockpit/slice")
+def cockpit_slice(tenant_code: str = COCKPIT_DEFAULT_TENANT, slice_id: str = "",
+                  horizon_months: int = 36, lang: str = ""):
+    """切分详情：桩号范围 + 病害统计 + 两档方案明细 + 未来 N 个月（默认 3 年）PQI/PCI 衰减"""
+    ck = _cockpit_prepare(tenant_code)
+    out = ck.slice_detail(tenant_code, slice_id, horizon_months=horizon_months)
+    if out is None:
+        raise HTTPException(status_code=404,
+                            detail=f"未找到切片：{slice_id}（形如 `Doha Corniche#0003`，"
+                                   f"可用 /api/v1/cockpit/segment/plans 取列表）")
+    out["cockpit_model_version"] = COCKPIT_MODEL_VERSION
+    return ck.localize(out, lang)
+
+
+@app.get("/api/v1/cockpit/disease/prediction")
+def cockpit_disease_prediction(tenant_code: str = COCKPIT_DEFAULT_TENANT, risk_id: str = "",
+                               months: int = 12, lang: str = ""):
+    """单点未来 1 年：none / economic / performance 三组曲线（含 assumptions）"""
+    ck = _cockpit_prepare(tenant_code)
+    out = ck.disease_prediction(tenant_code, risk_id, months=months)
+    if out is None:
+        raise HTTPException(status_code=404, detail=f"未找到病害点位：{risk_id}")
+    out["cockpit_model_version"] = COCKPIT_MODEL_VERSION
+    return ck.localize(out, lang)
+
+
+@app.get("/api/v1/cockpit/stake-curve")
+def cockpit_stake_curve(tenant_code: str = COCKPIT_DEFAULT_TENANT, segment_id: str = "",
+                        lang: str = ""):
+    ck = _cockpit_prepare(tenant_code)
+    out = ck.stake_curve(tenant_code, segment_id=segment_id, lang=lang)
+    out["cockpit_model_version"] = COCKPIT_MODEL_VERSION
+    return ck.localize(out, lang)
+
+
+@app.get("/api/v1/cockpit/heat")
+def cockpit_heat(tenant_code: str = COCKPIT_DEFAULT_TENANT, refresh: int = 0, lang: str = "",
+                 road_name: str = ""):
+    ck = _cockpit_prepare(tenant_code)
+    out = ck.heat(tenant_code, refresh_quality=bool(refresh), lang=lang, road_name=road_name)
+    out["cockpit_model_version"] = COCKPIT_MODEL_VERSION
+    return ck.localize(out, lang)
+
+
+@app.get("/api/v1/cockpit/km-bands")
+def cockpit_km_bands(tenant_code: str = COCKPIT_DEFAULT_TENANT, road_name: str = "",
+                     date: str = "", lang: str = ""):
+    """公里段路网层（2D 色带数据源）：最新评定月、方向去重后的公里段 + 实测 PCI/PQI/RQI。
+
+    与 `/heat`（路段级热值）不同：这一层的粒度是**公里**，位置由该公里内病害点质心推出，
+    色带按**实测 PCI 分档**上色（≥95 绿 / 85~95 黄 / <85 红）。
+    """
+    ck = _cockpit_prepare(tenant_code)
+    out = ck.km_bands(tenant_code, road_name, assess_date=date)
+    out["cockpit_model_version"] = COCKPIT_MODEL_VERSION
+    return ck.localize(out, lang)
+
+
+@app.get("/api/v1/cockpit/km-band")
+def cockpit_km_band(tenant_code: str = COCKPIT_DEFAULT_TENANT, road_name: str = "",
+                    band: str = "", date: str = "", lang: str = ""):
+    """单公里段详情：实测 PCI/PQI/RQI（逐条上下行记录）+ 段内病害构成 + 段内病害点列表"""
+    ck = _cockpit_prepare(tenant_code)
+    out = ck.km_band_detail(tenant_code, road_name, band=band, assess_date=date)
+    if out is None:
+        raise HTTPException(status_code=404,
+                            detail=f"未找到公里段：{band}（road_name={road_name} 无公里段评定数据）")
+    out["cockpit_model_version"] = COCKPIT_MODEL_VERSION
+    return ck.localize(out, lang)
+
+
+# ============================================================
+# 卡塔尔养护决策大屏 · 阶段 7（`docs/卡塔尔大屏-API契约-阶段7.md`，16 个接口）
+#   取数一律在 app/services/qa_store.py（只读 qa_* 表，三语走 qa_dict_i18n）
+#   公共约定：tenant_code 必填（缺 → 422；未知 → 404）、lang 缺省 zh、列表 {total, items}
+#   路径前缀 `/api/v1/qa/` 为新增，**不改动任何既有接口**。
+# ============================================================
+QA_DEFAULT_TENANT = "qa-demo"
+
+
+def _qa():
+    from app.services import qa_store as qa
+    return qa
+
+
+def _qa_prepare(tenant_code: str):
+    """租户校验：未知租户 → **404**（契约通用约定；注意与既有 `_require_tenant` 的 400 不同）
+
+    契约第 14 行明确"未知 `tenant_code` → 404"，而既有 `_require_tenant` 沿用 400，
+    故本组接口用独立的前置校验，不动既有函数。
+    """
+    from app import db as _db
+    if not _db.get_tenant(tenant_code):
+        raise HTTPException(
+            status_code=404,
+            detail=f"租户不存在：{tenant_code}（可用 GET /api/v1/auth/tenants 查询现有租户）")
+    return _qa()
+
+
+def _qa_404(exc):
+    """取数层 `QANotFound` → 404（未知工单号/方案码/设备码/病害号）"""
+    raise HTTPException(status_code=404, detail=str(exc))
+
+
+@app.get("/api/v1/qa/road-condition")
+def qa_road_condition(tenant_code: str, road_name: str = "", grade: str = "",
+                      lang: str = "", limit: int = 50, offset: int = 0):
+    """① 三套路况评估列表（病害数量 / 实测 PCI / LCMS 12 病种）+ 综合分与等级"""
+    qa = _qa_prepare(tenant_code)
+    return qa.road_condition(tenant_code, road_name=road_name, grade=grade, lang=lang,
+                             limit=limit, offset=offset)
+
+
+@app.get("/api/v1/qa/maintenance-history")
+def qa_maintenance_history(tenant_code: str, road_name: str = "", order_type: str = "",
+                           status: str = "", from_: str = Query("", alias="from"),
+                           to: str = "", lang: str = "", limit: int = 50, offset: int = 0):
+    """② 养护历史（病害修复 + 整体养护）；`from`/`to` 按计划日期 YYYY-MM-DD 过滤"""
+    qa = _qa_prepare(tenant_code)
+    return qa.maintenance_history(tenant_code, road_name=road_name, order_type=order_type,
+                                  status=status, date_from=from_, date_to=to, lang=lang,
+                                  limit=limit, offset=offset)
+
+
+@app.get("/api/v1/qa/maintenance-order")
+def qa_maintenance_order(tenant_code: str, order_no: str, lang: str = ""):
+    """③ 单工单详情：流转 + 病害明细 + 造价 + 工具/器械/材料/人力四类资源"""
+    qa = _qa_prepare(tenant_code)
+    try:
+        return qa.maintenance_order(tenant_code, order_no=order_no, lang=lang)
+    except qa.QANotFound as e:
+        _qa_404(e)
+
+
+@app.get("/api/v1/qa/plan-resources")
+def qa_plan_resources(tenant_code: str, plan_code: str, lang: str = ""):
+    """④ 单方案资源投入（四类）+ 造价分类；`unit_cost = Σ(qty × unit_rate)`"""
+    qa = _qa_prepare(tenant_code)
+    try:
+        return qa.plan_resources(tenant_code, plan_code=plan_code, lang=lang)
+    except qa.QANotFound as e:
+        _qa_404(e)
+
+
+@app.get("/api/v1/qa/plan-cost")
+def qa_plan_cost(tenant_code: str, disease_code: str = "", lang: str = ""):
+    """⑤ 三型方案对比（经济型 / 性能型 / 长远型）"""
+    qa = _qa_prepare(tenant_code)
+    return qa.plan_cost(tenant_code, disease_code=disease_code, lang=lang)
+
+
+@app.get("/api/v1/qa/facility/inventory")
+def qa_facility_inventory(tenant_code: str, category: str = "", sub_category: str = "",
+                          road_name: str = "", lang: str = "", limit: int = 50,
+                          offset: int = 0):
+    """⑥ 设施盘点（Ashghal 资产台账 1296 条）"""
+    qa = _qa_prepare(tenant_code)
+    return qa.facility_inventory(tenant_code, category=category,
+                                 sub_category=sub_category, road_name=road_name, lang=lang,
+                                 limit=limit, offset=offset)
+
+
+@app.get("/api/v1/qa/facility/status")
+def qa_facility_status(tenant_code: str, road_name: str = "", status: str = "",
+                       device_type: str = "", lang: str = "", limit: int = 50,
+                       offset: int = 0):
+    """⑦ 设施状态监控（438 台设备；status_dist 恒含 normal/warning/fault/offline）"""
+    qa = _qa_prepare(tenant_code)
+    return qa.facility_status(tenant_code, road_name=road_name, status=status,
+                              device_type=device_type, lang=lang, limit=limit, offset=offset)
+
+
+@app.get("/api/v1/qa/facility/links")
+def qa_facility_links(tenant_code: str, device_type: str = "", lang: str = ""):
+    """⑧ 特殊设施数据链接集合（9 类设备；CCTV/PTZ 带 stream_url，车牌带最近 20 条）"""
+    qa = _qa_prepare(tenant_code)
+    return qa.facility_links(tenant_code, device_type=device_type, lang=lang)
+
+
+@app.get("/api/v1/qa/facility/device")
+def qa_facility_device(tenant_code: str, device_code: str, lang: str = ""):
+    """⑨ 单设备台账 + 遥测序列 + 事件 + 车牌"""
+    qa = _qa_prepare(tenant_code)
+    try:
+        return qa.facility_device(tenant_code, device_code=device_code, lang=lang)
+    except qa.QANotFound as e:
+        _qa_404(e)
+
+
+@app.get("/api/v1/qa/cause/features")
+def qa_cause_features(tenant_code: str, segment_code: str = "", road_name: str = "",
+                      lang: str = "", limit: int = 50, offset: int = 0):
+    """⑩ 成因 6 轴（雷达图数据源；axes 恒 6 条、顺序固定）"""
+    qa = _qa_prepare(tenant_code)
+    return qa.cause_features(tenant_code, segment_code=segment_code, road_name=road_name,
+                             lang=lang, limit=limit, offset=offset)
+
+
+@app.get("/api/v1/qa/cause/datasets")
+def qa_cause_datasets(tenant_code: str, road_name: str = "", lang: str = ""):
+    """⑪ 成因 6 类数据集概览（来源表 / 行数 / 时间窗 / 统计 / 样本）"""
+    qa = _qa_prepare(tenant_code)
+    return qa.cause_datasets(tenant_code, road_name=road_name, lang=lang)
+
+
+@app.get("/api/v1/qa/predict")
+def qa_predict(tenant_code: str, segment_code: str = "", road_name: str = "",
+               lang: str = "", limit: int = 50, offset: int = 0):
+    """⑫ 4 情景 × 37 月路况预测曲线（按段分页）"""
+    qa = _qa_prepare(tenant_code)
+    return qa.predict(tenant_code, segment_code=segment_code, road_name=road_name,
+                      lang=lang, limit=limit, offset=offset)
+
+
+@app.get("/api/v1/qa/predict/alerts")
+def qa_predict_alerts(tenant_code: str, road_name: str = "", alert_level: str = "",
+                      alert_type: str = "", lang: str = "", limit: int = 50,
+                      offset: int = 0):
+    """⑬ 预测预警清单（跌破阈值 / 快速劣化 + 推荐方案）"""
+    qa = _qa_prepare(tenant_code)
+    return qa.predict_alerts(tenant_code, road_name=road_name, alert_level=alert_level,
+                             alert_type=alert_type, lang=lang, limit=limit, offset=offset)
+
+
+@app.get("/api/v1/qa/disease-evolution")
+def qa_disease_evolution(tenant_code: str, risk_id: str = "", road_name: str = "",
+                         lang: str = "", limit: int = 50, offset: int = 0):
+    """⑭ 未修复病害演化链（`risk_id` 给定但不存在 → 404）"""
+    qa = _qa_prepare(tenant_code)
+    try:
+        return qa.disease_evolution(tenant_code, risk_id=risk_id, road_name=road_name,
+                                    lang=lang, limit=limit, offset=offset)
+    except qa.QANotFound as e:
+        _qa_404(e)
+
+
+@app.get("/api/v1/qa/road-segments")
+def qa_road_segments(tenant_code: str, road_name: str = "", lang: str = "", limit: int = 2000):
+    """⑮ 地球屏路网层：真几何（WGS84 `[经度, 纬度]`）+ 路况 + 分路汇总"""
+    qa = _qa_prepare(tenant_code)
+    return qa.road_segments(tenant_code, road_name=road_name, lang=lang, limit=limit)
+
+
+@app.get("/api/v1/qa/facility/points")
+def qa_facility_points(tenant_code: str, device_type: str = "", lang: str = "",
+                       limit: int = 1000):
+    """⑯ 地球屏设施/设备点层（438 台，含经纬度与状态）"""
+    qa = _qa_prepare(tenant_code)
+    return qa.facility_points(tenant_code, device_type=device_type, lang=lang, limit=limit)
+
+
+# ============================================================
+# 卡塔尔 **演示大屏**（独立路由 `/#/qatar`）· P2 的 8 个接口
+#   需求：`docs/卡塔尔演示大屏-需求分析.md`
+#   与上面 16 个"平台业务屏"接口并列、互不影响；取数同样只读 qa_* 表。
+#   全部支持 `?lang=zh|en|ar`（缺省 zh），未知租户 → 404。
+# ============================================================
+
+
+@app.get("/api/v1/qa/dashboard")
+def qa_dashboard(tenant_code: str, lang: str = ""):
+    """⑰ 演示大屏首屏：stats 六卡 + 等级分布 + 按路汇总（一次请求拿全）"""
+    qa = _qa_prepare(tenant_code)
+    return qa.dashboard(tenant_code, lang=lang)
+
+
+@app.get("/api/v1/qa/road-list")
+def qa_road_list(tenant_code: str, granularity: str = "road",
+                 road_name: str = "", lang: str = "", limit: int = 2000, offset: int = 0):
+    """⑱ 路段列表：`granularity=road` 8 条路 / `=segment` 1,020 段（下钻用）"""
+    qa = _qa_prepare(tenant_code)
+    return qa.road_list(tenant_code, granularity=granularity, road_name=road_name,
+                        lang=lang, limit=limit, offset=offset)
+
+
+@app.get("/api/v1/qa/defect-detail")
+def qa_defect_detail(tenant_code: str, risk_id: str, lang: str = ""):
+    """⑲ 病害详情一屏：字段 + 图片轮播 + 成因雷达 + 置信度 + 文字成因 + 三型方案 + 演化"""
+    qa = _qa_prepare(tenant_code)
+    try:
+        return qa.defect_detail(tenant_code, risk_id=risk_id, lang=lang)
+    except qa.QANotFound as e:
+        _qa_404(e)
+
+
+@app.get("/api/v1/qa/segment-detail")
+def qa_segment_detail(tenant_code: str, segment_code: str, lang: str = ""):
+    """⑳ 路段详情一屏：三值(PQI/PCI/RQI) + 四套打分 + 严重度分布 + 轨迹轮播 + 百米桩方案"""
+    qa = _qa_prepare(tenant_code)
+    try:
+        return qa.segment_detail(tenant_code, segment_code=segment_code, lang=lang)
+    except qa.QANotFound as e:
+        _qa_404(e)
+
+
+@app.get("/api/v1/qa/segment-trend")
+def qa_segment_trend(tenant_code: str, segment_code: str = "",
+                     road_name: str = "", months: int = 12, lang: str = ""):
+    """㉑ 历史病害 × 月均高温/低温/降雨/交通量（同一时间轴，用于三图联动）"""
+    qa = _qa_prepare(tenant_code)
+    return qa.segment_trend(tenant_code, segment_code=segment_code, road_name=road_name,
+                            months=months, lang=lang)
+
+
+@app.get("/api/v1/qa/slice-plans")
+def qa_slice_plans(tenant_code: str, road_name: str = "", lang: str = "",
+                   limit: int = 500, offset: int = 0):
+    """㉒ 路段级养护方案 **按百米桩切分**（每条含方案、造价、资源、工期）"""
+    qa = _qa_prepare(tenant_code)
+    return qa.slice_plans(tenant_code, road_name=road_name, lang=lang,
+                          limit=limit, offset=offset)
+
+
+@app.get("/api/v1/qa/stake-curve")
+def qa_stake_curve(tenant_code: str, road_name: str = "", lang: str = ""):
+    """㉓ 底部桩号病害曲线（按「道路 + 百米桩」聚合，带经纬度供点击联动地球屏）"""
+    qa = _qa_prepare(tenant_code)
+    return qa.stake_curve(tenant_code, road_name=road_name, lang=lang)
+
+
+@app.get("/api/v1/qa/ref-dict")
+def qa_ref_dict(tenant_code: str, domain: str = "", lang: str = ""):
+    """㉔ 参考词典（8 个域：病种/等级/成因轴/行政区/设施类/特殊类型/服务方/方案类）"""
+    qa = _qa_prepare(tenant_code)
+    return qa.ref_dict(tenant_code, domain=domain, lang=lang)
+
+
+@app.get("/api/v1/qa/manual-list")
+def qa_manual_list(tenant_code: str, road_name: str = "", severity: str = "",
+                   defect_type: str = "", ai_defect_code: str = "", q: str = "", lang: str = "",
+                   limit: int = 50, offset: int = 0):
+    """㉕ 人工巡检清单（`qa_manual_inspection` 339 条，带经纬度/资产/缺陷类型/严重度）
+
+    演示大屏左栏「病害功能 → 人工巡检数据管理」用它，同时喂地图上的 `manual:` 点位层。
+    `ai_defect_code` 为 **AI 视觉复核**病种过滤（`qa_manual_photo` 逐张分析的汇总）。
+    """
+    qa = _qa_prepare(tenant_code)
+    return qa.manual_list(tenant_code, road_name=road_name, severity=severity,
+                          defect_type=defect_type, ai_defect_code=ai_defect_code, q=q, lang=lang,
+                          limit=limit, offset=offset)
+
+
+@app.get("/api/v1/qa/manual-detail")
+def qa_manual_detail(tenant_code: str, object_id: str, lang: str = ""):
+    """㉖ 单条人工巡检详情（居中弹框：资产/缺陷/严重度/SLA/尺寸/位置/备注
+
+    + **现场照片墙**（`photos`，逐张带 AI 视觉结论）
+    + **源文件匹配元数据**（`match`，来自 `_MATCH_INFO.txt`）
+    + **成因雷达与三型方案**（`analysis`，与 AI 病害详情同一套复用口径））
+    """
+    qa = _qa_prepare(tenant_code)
+    try:
+        return qa.manual_detail(tenant_code, object_id=object_id, lang=lang)
+    except qa.QANotFound as e:
+        _qa_404(e)
+
+
+@app.get("/api/v1/qa/facility-summary")
+def qa_facility_summary(tenant_code: str, category: str = "", lang: str = ""):
+    """㉗ 设施类别卡（演示大屏左栏「设施功能」两列卡片：类别名 + 数量 + 提供方）"""
+    qa = _qa_prepare(tenant_code)
+    return qa.facility_summary(tenant_code, category=category, lang=lang)
+
+
+@app.get("/api/v1/qa/facility-metrics")
+def qa_facility_metrics(tenant_code: str, device_code: str = "", device_type: str = "",
+                        lang: str = ""):
+    """㉘ 设施详情：亮 / 灭 / 亮灯率 / 故障 四个 KPI + 满灭次数统计（kWh）+ 能耗序列"""
+    qa = _qa_prepare(tenant_code)
+    try:
+        return qa.facility_metrics(tenant_code, device_code=device_code,
+                                   device_type=device_type, lang=lang)
+    except qa.QANotFound as e:
+        _qa_404(e)
+
+
+@app.get("/api/v1/qa/lcms-radar")
+def qa_lcms_radar(tenant_code: str, road_name: str = "", segment_code: str = "",
+                  lang: str = "", top: int = 6):
+    """㉙ LCMS 雷达（6 轴 = LCMS 病种占比）+ 该范围 LCMS 评分/加权/密度"""
+    qa = _qa_prepare(tenant_code)
+    return qa.lcms_radar(tenant_code, road_name=road_name, segment_code=segment_code,
+                         lang=lang, top=top)

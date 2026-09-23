@@ -18,20 +18,78 @@ from __future__ import annotations
 
 import math
 import statistics
+from collections import defaultdict
 from datetime import date, timedelta
 
 from app import db
 from app.services import cause_dict
+from app.services import cause_holiday
+from app.services import cause_region
 from app.services import cause_store
 
 # 分析窗口内用于滞后扫描的气象变量（名称 → 取值函数说明）
+# v3 补充：昼夜温差 / 湿度 / 露点 / 路表温度 / 风沙（无数据时整列为 0，不会伪造显著性）
 WEATHER_VARS = ("rainfall_mm", "rain_streak", "rain_streak_mm", "tmin", "tmax",
-                "temp_drop_24h", "is_freeze_thaw", "is_hot", "is_heavy_rain", "holiday_load")
+                "temp_drop_24h", "is_freeze_thaw", "is_hot", "is_heavy_rain", "holiday_load",
+                "diurnal_range", "humidity_avg", "road_temp_max", "wind_speed", "is_dust_day")
 # 显著相关的最低门槛（样本 n>=30 时 |r|>=0.2 作为"弱显著"下限）
 R_SIG = 0.20
 MIN_SAMPLES = 30
 MAX_LAG = 30
 PATCH_TOL_M = 20.0
+
+# 区域判定指标缓存：{(tenant, data_source): metrics}
+_HIST_METRICS: dict[tuple, dict] = {}
+
+
+def region_metrics_history(tenant: str, data_source: str = "mock") -> dict:
+    """区域判定（第零步）所需的年指标 —— **必须用全量历史气象序列**算，
+    不能用路段窗口（通常不足 1 年，会把"年降雨/年冻融次数"算成半年值）。"""
+    key = (tenant, data_source)
+    if key not in _HIST_METRICS:
+        try:
+            rows = cause_store.weather_series(tenant, None, None, data_source)
+        except Exception:  # noqa: BLE001
+            rows = []
+        _HIST_METRICS[key] = cause_region.metrics_from_weather(rows)
+    return _HIST_METRICS[key]
+
+
+def traffic_summary(rows: list[dict], hot_days: set) -> dict:
+    """分时段车流摘要 + **高温时段 × 重载时段的重叠分析**（v3 §3.4.6(7) 干旱区关键判据）"""
+    if not rows:
+        return {}
+    day_vol: dict = defaultdict(int)
+    vol_total = heavy_total = heavy_hot = heavy_cool = night_heavy = 0.0
+    for r in rows:
+        d = r["day"] if isinstance(r["day"], date) else date.fromisoformat(str(r["day"])[:10])
+        hour = int(r.get("hour") or 0)
+        vol = int(r.get("volume") or 0)
+        hv = vol * float(r.get("heavy_ratio") or 0)
+        day_vol[d] += vol
+        vol_total += vol
+        heavy_total += hv
+        if d in hot_days:
+            if 11 <= hour <= 16:
+                heavy_hot += hv
+            elif hour <= 6:
+                heavy_cool += hv
+        if hour <= 6 or hour >= 22:
+            night_heavy += hv
+    overlap = ("高温时段（11~16 时）与重载通行的重叠被压缩，重载更多落在夜间/清晨 → "
+               "不可用『白天高温 + 全天重载』简单叠加，须按时变重叠分析"
+               if heavy_cool > heavy_hot else
+               "高温时段仍有显著重载通行 → 存在高温—重载耦合窗口")
+    return {
+        "days": len(day_vol),
+        "avg_daily_volume": int(vol_total / max(1, len(day_vol))),
+        "avg_heavy_share": round(heavy_total / vol_total, 3) if vol_total else 0.0,
+        "night_heavy_share": round(night_heavy / heavy_total, 3) if heavy_total else 0.0,
+        "hot_days": len(hot_days),
+        "heavy_volume_hot_hours": int(heavy_hot),
+        "heavy_volume_cool_hours": int(heavy_cool),
+        "overlap_note": overlap,
+    }
 
 
 # ---------------- 桩号 / 经纬度 ----------------
@@ -92,34 +150,175 @@ def haversine_m(lat1, lon1, lat2, lon2) -> float:
 # ---------------- 取数与聚合 ----------------
 
 _POINT_SQL_PG = """
-    select p.road_name, p.stake, p.risk_time, p.dispose_type, p.longitude, p.latitude,
-           p.risk_level, coalesce(m.disease_name, p.children_risk_type::text) as dname
+    select p.risk_id, p.road_name, p.stake, p.risk_time, p.dispose_type, p.longitude, p.latitude,
+           p.risk_level, coalesce(m.disease_name, cast(p.children_risk_type as text)) as dname
     from patrol_risk_point p
-    left join bvr_risk_type_map m on m.risk_type = p.children_risk_type::text
+    left join bvr_risk_type_map m on m.risk_type = cast(p.children_risk_type as text)
     where p.tenant_code = %s
 """
 
 
+def _to_point(d: dict) -> dict:
+    """数据库行 → 点位字典（形态/范围/补丁标记一次性算好，供聚合与单点模式共用）"""
+    rt = d.get("risk_time")
+    d["day"] = (rt.date() if hasattr(rt, "date") else date.fromisoformat(str(rt)[:10]))
+    d["morph"] = cause_dict.morph_of(d.get("dname"))
+    d["scope"] = cause_dict.scope_of(d.get("dname"))
+    d["is_patch"] = cause_dict.is_patch(d.get("dname"))
+    d["risk_id"] = str(d.get("risk_id") or "")
+    return d
+
+
 def load_points(tenant: str, limit: int = 0) -> list[dict]:
-    """取租户全部病害点位（含字典名/处置/经纬度/时间）"""
+    """取租户全部病害点位（含字典名/处置/经纬度/时间/risk_id）"""
     conn = db.get_conn()
     try:
         cur = db.dict_cursor(conn)
         sql = _POINT_SQL_PG + (" order by p.risk_time limit %s" if limit else "")
         cur.execute(sql.replace("%s", "%s" if db.is_pg() else "?"),
                     (tenant, limit) if limit else (tenant,))
-        rows = []
-        for r in cur.fetchall():
-            d = dict(r)
-            rt = d.get("risk_time")
-            d["day"] = (rt.date() if hasattr(rt, "date") else date.fromisoformat(str(rt)[:10]))
-            d["morph"] = cause_dict.morph_of(d.get("dname"))
-            d["scope"] = cause_dict.scope_of(d.get("dname"))
-            d["is_patch"] = cause_dict.is_patch(d.get("dname"))
-            rows.append(d)
-        return rows
+        return [_to_point(dict(r)) for r in cur.fetchall()]
     finally:
         conn.close()
+
+
+# ---------------------------------------------------------------- 单点模式（第 2 条）
+#
+# 目的：大屏点**单条病害**时也能拿到该病害的成因分析（不再只能拿到"所属桩号区段"的）。
+#
+# 设计取舍
+#   · **不新写分析逻辑**：特征集仍是 `build_features` 的产物（区段上下文），
+#     只是在上面追加"目标点位"这一块程序算出的事实，随后走的仍是同一套内核与补充包
+#     （cause_pack / cause_validate / cause_visual），提示词模板也只多一段说明。
+#   · **结果互不覆盖**：单点模式的 segment_id 用 `道路|桩号|risk:<risk_id>`，
+#     与区段级的 `道路|桩号` 是两条不同的记录，落库时不会互相覆盖。
+#   · **租户隔离是红线**：取目标点位时 SQL 同时限定 `tenant_code` 与 `risk_id`；
+#     即便调用方拿到别的租户的 risk_id，也一定查不到（当 404 处理，绝不跨租户读数）。
+
+#: 单点模式的 segment_id 形式（与区段级可区分）
+RISK_ID_SEP = "|risk:"
+
+
+def risk_segment_id(road_name: str, stake: str, risk_id: str) -> str:
+    """单点模式的分析单元 id：`道路|桩号|risk:<risk_id>`"""
+    return f"{road_name or '未知道路'}|{stake or '无桩号'}{RISK_ID_SEP}{risk_id}"
+
+
+def is_risk_segment_id(segment_id: str) -> bool:
+    """判断一个 segment_id 是否是单点模式（前端/接口用它区分口径）"""
+    return RISK_ID_SEP in str(segment_id or "")
+
+
+def risk_id_of(segment_id: str) -> str:
+    """从单点模式的 segment_id 取回 risk_id（不是单点模式则返回空串）"""
+    s = str(segment_id or "")
+    return s.split(RISK_ID_SEP, 1)[1] if RISK_ID_SEP in s else ""
+
+
+def find_risk_point(tenant: str, risk_id: str, points: list[dict] | None = None) -> dict | None:
+    """按 (tenant_code, risk_id) 取单条病害点位。
+
+    ★ 租户隔离：SQL 里**同时**限定 tenant_code 与 risk_id。跨租户传入同一个 risk_id
+    必然查不到（返回 None → 接口 404），绝不会读到别的租户的病害。
+    """
+    rid = str(risk_id or "").strip()
+    if not rid:
+        return None
+    if points is not None:      # 已加载的点位表（调用方保证来自本租户）
+        return next((p for p in points if str(p.get("risk_id") or "") == rid), None)
+    conn = db.get_conn()
+    try:
+        cur = db.dict_cursor(conn)
+        sql = _POINT_SQL_PG + " and p.risk_id = %s"
+        cur.execute(sql.replace("%s", "%s" if db.is_pg() else "?"), (tenant, rid))
+        row = cur.fetchone()
+        return _to_point(dict(row)) if row else None
+    finally:
+        conn.close()
+
+
+def _nearest_patch_m(seg_pts: list[dict], target: dict) -> float:
+    """目标点位到区段内最近"补丁/修补痕迹"点位的球面距离（米）；无痕迹返回 -1"""
+    lat, lon = target.get("latitude"), target.get("longitude")
+    if lat is None or lon is None:
+        return -1.0
+    d = [haversine_m(float(lat), float(lon), float(p["latitude"]), float(p["longitude"]))
+         for p in seg_pts
+         if p.get("is_patch") and p.get("latitude") is not None and p.get("longitude") is not None]
+    return round(min(d), 1) if d else -1.0
+
+
+def build_risk_segment(tenant: str, risk_id: str,
+                       points: list[dict] | None = None) -> tuple[dict, dict]:
+    """构造"单条病害"分析单元：目标点位 + 其所属桩号区段（作为上下文）。
+
+    返回 (segment, target)；segment 可直接交给 `build_features`（其 segment_id 已是新形式）。
+    取不到目标点位（不存在 / 不属于该租户 / 不是路面病害因而没有桩号区段）→ 抛 LookupError，
+    接口层按 404 处理。
+    """
+    pts = points if points is not None else load_points(tenant)
+    rid = str(risk_id or "").strip()
+    target = next((p for p in pts if str(p.get("risk_id") or "") == rid), None)
+    if target is None:
+        raise LookupError(f"该租户下不存在病害点位 risk_id={rid}（跨租户不可见）")
+    if target["scope"] != cause_dict.SCOPE_ROAD:
+        raise LookupError(f"点位 risk_id={rid} 不是路面病害（形态 {target.get('dname')}），"
+                          f"没有可用的桩号区段上下文")
+    road = str(target.get("road_name") or "未知道路")
+    stake = str(target.get("stake") or "无桩号")
+    segs = aggregate_segments(pts, min_points=1)
+    ctx = next((s for s in segs if s["road_name"] == road and s["stake"] == stake), None)
+    if ctx is None:      # 理论不可达（aggregate_segments 必含该点），兜底成"单点区段"
+        ctx = {"segment_id": f"{road}|{stake}", "road_name": road, "stake": stake,
+               "stake_kind": "point", "stake_start_m": None, "stake_end_m": None,
+               "points": 1, "by_morph": {}, "patch_points": 0, "dispose_points": 0,
+               "level_heavy": 0, "active_days": 1, "first_day": target["day"],
+               "last_day": target["day"], "centroid": None}
+    seg = dict(ctx)
+    seg["context_segment_id"] = ctx["segment_id"]      # 上下文（区段级）单元 id
+    seg["segment_id"] = risk_segment_id(road, stake, rid)
+    seg["analysis_unit"] = "risk"
+    seg["risk_id"] = rid
+    return seg, target
+
+
+def risk_context(seg_pts: list[dict], target: dict, context_segment_id: str) -> dict:
+    """单点模式的"目标病害"事实块（**全部程序计算**，不含推断）。
+
+    只回答"这一条病害本身是什么、在区段里处于什么位置"，
+    成因归因仍由同一套内核/补充包依据**区段上下文 + 本块事实**完成，不在这里下结论。
+    """
+    ordered = sorted(seg_pts, key=lambda p: (p["day"], str(p.get("risk_id") or "")))
+    rid = str(target.get("risk_id") or "")
+    rank = next((i + 1 for i, p in enumerate(ordered)
+                 if str(p.get("risk_id") or "") == rid), None)
+    same_morph = sum(1 for p in ordered if p.get("morph") == target.get("morph"))
+    days = [p["day"] for p in ordered]
+    return {
+        "context_segment_id": context_segment_id,
+        "risk_id": rid,
+        "disease_name": target.get("dname") or "",
+        "morph": target.get("morph") or "",
+        "risk_level": target.get("risk_level"),
+        "dispose_type": target.get("dispose_type") or "",
+        "day": target["day"].isoformat(),
+        "latitude": target.get("latitude"), "longitude": target.get("longitude"),
+        "is_patch": bool(target.get("is_patch")),
+        "rank_in_context": rank, "context_points": len(ordered),
+        "same_morph_in_context": same_morph,
+        "same_morph_share": round(same_morph / len(ordered), 3) if ordered else None,
+        "days_from_context_first": (target["day"] - days[0]).days if days else None,
+        "days_from_context_last": (target["day"] - days[-1]).days if days else None,
+        "nearest_patch_m": _nearest_patch_m(seg_pts, target),
+        "note": ("目标病害点位自身属性由程序取值；成因判定仍基于其所属桩号区段的聚合特征"
+                 "（判据所需样本量由区段提供）"),
+    }
+
+
+def risk_label(stake: str) -> str:
+    """单点模式的分析单元中文口径（写进结果与自然语言）"""
+    return f"单条病害（含所属区段 {stake or '无桩号'} 上下文）"
+
 
 
 def aggregate_segments(points: list[dict], min_points: int = 30) -> list[dict]:
@@ -413,8 +612,14 @@ def digest(feat: dict) -> dict:
 
 def build_features(tenant: str, segment: dict, points: list[dict] | None = None,
                    weather: list[dict] | None = None, holidays: dict | None = None,
-                   data_source: str = "mock") -> dict:
-    """单个路段的完整特征包（供 WP3 组 prompt）"""
+                   data_source: str = "mock", target_point: dict | None = None) -> dict:
+    """单个路段（或单条病害）的完整特征包（供 WP3 组 prompt）。
+
+    `target_point` 仅在**单点模式**下传入（segment 由 `build_risk_segment` 构造）：
+    此时特征集 = 目标点位本身 + 其所属桩号区段（作为上下文），
+    统计/滞后扫描等仍按区段算（单点只有一个日期，无法做滞后扫描），
+    额外追加 `analysis_unit` 与 `risk_context` 两块**程序算的事实**。
+    """
     pts = points if points is not None else load_points(tenant)
     seg_pts = segment_points(pts, segment["road_name"], segment["stake"])
     start, end = segment["first_day"], segment["last_day"]
@@ -425,6 +630,33 @@ def build_features(tenant: str, segment: dict, points: list[dict] | None = None,
 
     w = weather if weather is not None else cause_store.weather_series(tenant, start, end, data_source)
     hd = holidays if holidays is not None else cause_store.holiday_map(start, end, data_source)
+    # 包日历覆盖（真日历年：免费通行/禁行/调休补班）优先于库里的 mock 日历；
+    # 包声明了某年日历 → **该年以包为准**（清掉该年库里与之冲突的假期，避免"端午/端午节"这类重复）
+    try:
+        from app.services import cause_pack as _cp
+        _reg = _cp.default_registry()
+        _packs, _ = _cp.select(_reg, {"climate_type": []}, cause_store.tenant_packs(tenant))
+        _merged = _cp.merge(_packs)
+        _cal = _cp.holiday_overlay(_merged)
+        if _cal:
+            _years = {iso[:4] for iso in _cal}
+            hd = {iso: row for iso, row in hd.items()
+                  if iso[:4] not in _years or iso in _cal}
+            for _iso, _row in _cal.items():
+                base = dict(hd.get(_iso) or {})
+                base.update(_row)
+                hd[_iso] = base
+    except Exception:  # noqa: BLE001 —— 包异常不得影响特征计算
+        pass
+    # ---- v3 扩展数据（mock 或真实，靠 data_source 区分）：市州归属 / 地质属性 / 管网档案 / 分时段车流 ----
+    city = cause_store.segment_city_of(tenant, segment["road_name"], segment["stake"]) or {}
+    geo = cause_store.geology_for(tenant, city.get("city_code", "")) or {}
+    util = cause_store.utility_for(tenant, segment["road_name"], segment["stake"])
+    traffic_rows = cause_store.traffic_window(tenant, start, end)
+    hot_days = {(x["day"] if isinstance(x["day"], date) else date.fromisoformat(str(x["day"])[:10]))
+                for x in w if float(x.get("road_temp_max") or 0) > 70}
+    traffic = traffic_summary(traffic_rows, hot_days)
+
     tags = []
     for x in w:
         d = x["day"] if isinstance(x["day"], date) else date.fromisoformat(str(x["day"])[:10])
@@ -433,8 +665,15 @@ def build_features(tenant: str, segment: dict, points: list[dict] | None = None,
         tags.append({"day": d, **{k: x.get(k) for k in
                                   ("rainfall_mm", "rain_streak", "rain_streak_mm", "tmin", "tmax",
                                    "temp_drop_24h", "is_heavy_rain", "is_extreme_rain", "season",
-                                   "p85_mm", "p90_mm", "p95_mm", "p99_mm")},
+                                   "p85_mm", "p90_mm", "p95_mm", "p99_mm",
+                                   # v3 扩展列（无则为 None → 滞后扫描按 0 处理，不会伪造显著）
+                                   "humidity_avg", "humidity_night", "dew_point", "road_temp_max",
+                                   "diurnal_range", "wind_speed", "evaporation_mm",
+                                   "cum_rain_30d", "cum_evap_30d")},
                      "is_freeze_thaw": bool(x.get("is_freeze_thaw")), "is_hot": bool(x.get("is_hot")),
+                     "is_dew": bool(x.get("is_dew")), "is_dust_day": bool(x.get("is_dust_day")),
+                     "is_extreme_hot": bool(x.get("is_extreme_hot")),
+                     "is_large_diurnal": bool(x.get("is_large_diurnal")),
                      "holiday_load": load, "is_holiday": bool(h.get("is_holiday")),
                      "traffic_level": h.get("traffic_level"), "holiday_name": h.get("holiday_name")})
     timeline = {t["day"]: t for t in tags}
@@ -473,6 +712,17 @@ def build_features(tenant: str, segment: dict, points: list[dict] | None = None,
             "tmin_min": min((t["tmin"] for t in tags if t["tmin"] is not None), default=None),
             "tmax_max": max((t["tmax"] for t in tags if t["tmax"] is not None), default=None),
             "holiday_days": sum(1 for t in tags if t["is_holiday"]),
+            # v3 扩展指标（窗口内；无数据则为 0/None → 判据按缺失处理）
+            "humidity_avg": round(sum(float(t["humidity_avg"]) for t in tags
+                                      if t.get("humidity_avg") is not None)
+                                  / max(1, sum(1 for t in tags if t.get("humidity_avg") is not None)), 1)
+            if any(t.get("humidity_avg") is not None for t in tags) else None,
+            "dew_days": sum(1 for t in tags if t.get("is_dew")),
+            "dust_days": sum(1 for t in tags if t.get("is_dust_day")),
+            "road_temp_extreme_days": sum(1 for t in tags if t.get("is_extreme_hot")),
+            "large_diurnal_days": sum(1 for t in tags if t.get("is_large_diurnal")),
+            "max_cum_rain_30d": max((float(t.get("cum_rain_30d") or 0) for t in tags), default=0.0),
+            "max_cum_evap_30d": max((float(t.get("cum_evap_30d") or 0) for t in tags), default=0.0),
             "thresholds": {"p85": tags[0].get("p85_mm") if tags else None,
                            "p90": tags[0].get("p90_mm") if tags else None,
                            "p95": tags[0].get("p95_mm") if tags else None,
@@ -491,18 +741,52 @@ def build_features(tenant: str, segment: dict, points: list[dict] | None = None,
         "threshold_sensitivity": threshold_sensitivity(days, y_aligned, tags),
         "time_quality": time_quality(counts, n),
     }
-    # 数据可用性（提示词 §5.1 data_availability）
+    # 数据可用性（v3 §5.1：分区必需项逐一声明，缺失必须置 false 而不是假定有值）
+    tmax_ok = feat["weather_context"]["tmax_max"] is not None
+    tmin_ok = feat["weather_context"]["tmin_min"] is not None
     feat["data_availability"] = {
-        "disease": True,
+        # —— v3 要求的 11 项 ——
         "rainfall": feat["weather_context"]["rain_days"] > 0,
-        "temperature": feat["weather_context"]["tmin_min"] is not None,
+        "temperature": tmin_ok,
+        "diurnal_range": (tmax_ok and tmin_ok),
+        "humidity": any(x.get("humidity_avg") is not None for x in w),
+        "wind_sand": any(x.get("is_dust_day") is not None for x in w),
+        "soil_chemistry": (geo.get("soil_salt_pct") is not None or geo.get("soil_sulfate_pct") is not None),
+        "groundwater": geo.get("groundwater_depth_m") is not None,
         "holiday": feat["weather_context"]["holiday_days"] > 0,
         "maintenance": feat["maintenance"]["has_maintenance_history"],
+        "utility_records": bool(util),
+        "geology": bool(geo.get("soil_type") or geo.get("karst_degree") or geo.get("goaf_note")),
+        # —— 台账/扩展侧补充项 ——
+        "disease": True,
         "geometry": any(p.get("latitude") is not None for p in seg_pts),
         "direction_lane": False,      # 台账无方向/车道字段（已知缺口）
+        "hourly_traffic": bool(traffic_rows),
         "data_source": data_source,
         "missing_note": "",
     }
+    # 节假日三窗口与效应方向（v3 §3.4.6：方向由数据判定，不得预设为"加剧"）
+    feat["holiday_analysis"] = cause_holiday.analyze(
+        days, counts, timeline,
+        list(hd.values()) if isinstance(hd, dict) else list(hd or []))
+    # 区域判定所需的年指标（v3 第零步：由**全量历史**气象算，不由模型猜）+ 地质属性
+    rm = dict(region_metrics_history(tenant, data_source))
+    for k, v in (("soil_type", geo.get("soil_type")), ("free_swell_rate_pct", geo.get("free_swell_rate_pct")),
+                 ("liquid_limit_pct", geo.get("liquid_limit_pct")),
+                 ("groundwater_depth_m", geo.get("groundwater_depth_m")),
+                 ("soil_salt_pct", geo.get("soil_salt_pct")),
+                 ("soil_sulfate_pct", geo.get("soil_sulfate_pct")),
+                 ("soil_chloride_ratio", geo.get("soil_chloride_ratio"))):
+        if v not in (None, ""):
+            rm[k] = v
+    feat["region_metrics"] = rm
+    feat["city"] = city
+    feat["geology"] = geo
+    feat["utility"] = util
+    feat["traffic"] = traffic
+    if util:
+        feat["maintenance"]["utility_related"] = True
+        feat["maintenance"]["utility_kinds"] = sorted({str(u.get("kind")) for u in util})
     notes = []
     if feat["time_quality"]["verdict"] == "batch":
         notes.append("病害时间呈批次分布（Top3 天占 "
@@ -516,5 +800,30 @@ def build_features(tenant: str, segment: dict, points: list[dict] | None = None,
         notes.append("气象与节假日为 mock 数据（data_source=mock），结论仅用于链路演示")
     if feat["disease"]["total"] < 30:
         notes.append("路段样本量偏小，结论仅供参考")
+    for k, label in (("humidity", "湿度/结露"), ("wind_sand", "风沙"), ("soil_chemistry", "土壤化学"),
+                     ("groundwater", "地下水位"), ("utility_records", "管网与渗漏档案"),
+                     ("hourly_traffic", "分时段车流")):
+        if not feat["data_availability"].get(k):
+            notes.append(f"缺 {label} 数据 → 相关判据无法加载（该项按缺失处理，不得补 0）")
+    if not feat["data_availability"].get("direction_lane"):
+        notes.append("台账无方向/车道字段 → 无法做同向对比与车道级归因")
     feat["data_availability"]["missing_note"] = "；".join(notes)
+    # 分析单元口径（第 2 条）：区段模式 = 桩号区段；单点模式 = 单条病害（含所属区段上下文）。
+    # 两种模式共用同一套内核与补充包，只是"分析单元"的说明与目标点位事实块不同。
+    if segment.get("analysis_unit") == "risk":
+        feat["analysis_unit"] = {
+            "mode": "risk",
+            "label": risk_label(segment.get("stake")),
+            "risk_id": str(segment.get("risk_id") or ""),
+            "context_segment_id": segment.get("context_segment_id") or "",
+        }
+        feat["risk_context"] = risk_context(seg_pts, target_point or {},
+                                            segment.get("context_segment_id") or "")
+    else:
+        feat["analysis_unit"] = {
+            "mode": "segment",
+            "label": f"桩号区段 {segment.get('stake') or ''}".strip(),
+            "risk_id": "",
+            "context_segment_id": segment.get("segment_id") or "",
+        }
     return feat

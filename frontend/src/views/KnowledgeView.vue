@@ -2,6 +2,8 @@
 import { API_BASE } from '../apiBase'
 import { ref, onMounted, onBeforeUnmount, watch } from 'vue'
 import { useTenantStore } from '../stores/tenant'
+// 业务词条（中/EN/ع）；只翻界面文案，租户名/编码/集合名/后端错误明细等数据原样保留
+import { bizT as t } from '../i18n/business'
 
 const tenant = useTenantStore()
 
@@ -32,13 +34,13 @@ async function downloadTemplate() {
     const url = URL.createObjectURL(blob)
     const a = document.createElement('a')
     a.href = url
-    a.download = '台账导入模板.xlsx'
+    a.download = t('kb.templateFilename')
     document.body.appendChild(a)
     a.click()
     a.remove()
     URL.revokeObjectURL(url)
   } catch (e) {
-    error.value = `模板下载失败：${e.message}`
+    error.value = t('kb.err.templateDownload', { msg: e.message })
   }
 }
 
@@ -52,11 +54,11 @@ function onFileChange(e) {
 /* ---- 上传导入（导入到当前选中租户）---- */
 async function upload() {
   if (!file.value) {
-    error.value = '请先选择 Excel 文件'
+    error.value = t('kb.err.chooseFirst')
     return
   }
   if (!tenant.current) {
-    error.value = '请先在左侧选择目标租户'
+    error.value = t('kb.err.selectTenant')
     return
   }
   const tenantId = tenant.current.code ?? tenant.current.id
@@ -76,7 +78,7 @@ async function upload() {
     }
     result.value = await resp.json()
   } catch (e) {
-    error.value = `导入失败：${e.message}`
+    error.value = t('kb.err.import', { msg: e.message })
   } finally {
     uploading.value = false
   }
@@ -86,11 +88,11 @@ async function upload() {
 async function register() {
   actionError.value = ''
   if (!regName.value.trim() || !regCode.value.trim()) {
-    actionError.value = '请填写租户名称与编码'
+    actionError.value = t('kb.err.fillNameCode')
     return
   }
   if (!/^[A-Za-z0-9_-]+$/.test(regCode.value.trim())) {
-    actionError.value = '租户编码仅允许英文/数字/下划线/横线'
+    actionError.value = t('kb.err.codePattern')
     return
   }
   regBusy.value = true
@@ -117,7 +119,7 @@ function cancelEdit() {
 async function saveEdit() {
   actionError.value = ''
   if (!editName.value.trim()) {
-    actionError.value = '租户名称不能为空'
+    actionError.value = t('kb.err.nameRequired')
     return
   }
   editBusy.value = true
@@ -170,63 +172,63 @@ watch(result, (r) => {
     <section class="card kb-col tenant-col" aria-labelledby="kb-tenant-title">
       <div class="col-head">
         <div>
-          <h2 id="kb-tenant-title">租户管理</h2>
+          <h2 id="kb-tenant-title">{{ t('kb.tenantTitle') }}</h2>
           <p class="muted col-desc">
-            每个租户独立向量集合（<code class="mono">collection_tenant_{code}</code>），数据完全隔离。点击选中，右侧台账导入写入该租户。
+            {{ t('kb.tenantDescBefore') }}<code class="mono">collection_tenant_{code}</code>{{ t('kb.tenantDescAfter') }}
           </p>
         </div>
-        <span class="badge badge-running mono">{{ tenant.tenants.length }} 个</span>
+        <span class="badge badge-running mono">{{ t('kb.nTenants', { n: tenant.tenants.length }) }}</span>
       </div>
 
       <!-- 租户列表（内部滚动） -->
       <div class="tenant-list-scroll">
         <div
-          v-for="t in tenant.tenants"
-          :key="t.id"
+          v-for="tt in tenant.tenants"
+          :key="tt.id"
           class="tenant-item"
-          :class="{ active: tenant.current && tenant.current.id === t.id }"
-          @click="tenant.select(t)"
+          :class="{ active: tenant.current && tenant.current.id === tt.id }"
+          @click="tenant.select(tt)"
         >
-          <span class="tenant-avatar" aria-hidden="true">{{ (t.name || '租户').slice(0, 1) }}</span>
+          <span class="tenant-avatar" aria-hidden="true">{{ (tt.name || t('kb.tenantFallback')).slice(0, 1) }}</span>
           <span class="tenant-info">
-            <template v-if="editId === t.id">
+            <template v-if="editId === tt.id">
               <input v-model="editName" class="input mono edit-input" type="text" @keydown.enter="saveEdit" @keydown.esc="cancelEdit" @click.stop />
               <span class="edit-actions">
-                <button class="mini-btn ok" :disabled="editBusy" @click.stop="saveEdit">保存</button>
-                <button class="mini-btn" @click.stop="cancelEdit">取消</button>
+                <button class="mini-btn ok" :disabled="editBusy" @click.stop="saveEdit">{{ t('kb.save') }}</button>
+                <button class="mini-btn" @click.stop="cancelEdit">{{ t('kb.cancel') }}</button>
               </span>
             </template>
             <template v-else>
-              <span class="tenant-name">{{ t.name }}</span>
-              <span class="tenant-code mono">{{ t.code }} · {{ t.collection }}</span>
-              <span class="tenant-meta mono">id={{ t.id }} · {{ t.status === 1 ? '正常' : '禁用' }}</span>
+              <span class="tenant-name">{{ tt.name }}</span>
+              <span class="tenant-code mono">{{ tt.code }} · {{ tt.collection }}</span>
+              <span class="tenant-meta mono">{{ t('kb.tenantMeta', { id: tt.id, status: tt.status === 1 ? t('kb.statusActive') : t('kb.statusDisabled') }) }}</span>
             </template>
           </span>
-          <span class="tenant-ops" v-if="editId !== t.id" @click.stop>
-            <button class="op-btn" title="改名" @click="startEdit(t)">
+          <span class="tenant-ops" v-if="editId !== tt.id" @click.stop>
+            <button class="op-btn" :title="t('kb.rename')" @click="startEdit(tt)">
               <svg width="13" height="13" viewBox="0 0 24 24" fill="none" aria-hidden="true">
                 <path d="M17 3a2.8 2.8 0 1 1 4 4L7.5 20.5 2 22l1.5-5.5L17 3z" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round" />
               </svg>
             </button>
-            <button class="op-btn danger" title="删除" @click="askDelete(t)">
+            <button class="op-btn danger" :title="t('kb.delete')" @click="askDelete(tt)">
               <svg width="13" height="13" viewBox="0 0 24 24" fill="none" aria-hidden="true">
                 <path d="M3 6h18M8 6V4a2 2 0 0 1 2-2h4a2 2 0 0 1 2 2v2m3 0v14a2 2 0 0 1-2 2H7a2 2 0 0 1-2-2V6" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round" />
               </svg>
             </button>
           </span>
-          <svg v-if="tenant.current && tenant.current.id === t.id && editId !== t.id" width="14" height="14" viewBox="0 0 24 24" fill="none" aria-hidden="true" class="tenant-check">
+          <svg v-if="tenant.current && tenant.current.id === tt.id && editId !== tt.id" width="14" height="14" viewBox="0 0 24 24" fill="none" aria-hidden="true" class="tenant-check">
             <path d="M5 13l4 4L19 7" stroke="#16a34a" stroke-width="2.4" stroke-linecap="round" stroke-linejoin="round" />
           </svg>
         </div>
-        <p v-if="!tenant.tenants.length" class="muted tenant-empty">暂无租户，请在下方新增第一个租户</p>
+        <p v-if="!tenant.tenants.length" class="muted tenant-empty">{{ t('kb.tenantEmpty') }}</p>
       </div>
 
       <!-- 删除确认 -->
       <div v-if="delId" class="confirm-bar" role="alertdialog">
-        <p class="confirm-text">删除租户将同时清除其向量集合（含全部台账案例），且不可恢复。确认删除该租户？</p>
+        <p class="confirm-text">{{ t('kb.confirmDeleteText') }}</p>
         <div class="confirm-actions">
-          <button class="btn btn-danger btn-sm" @click="confirmDelete">确认删除</button>
-          <button class="btn btn-secondary btn-sm" @click="cancelDelete">取消</button>
+          <button class="btn btn-danger btn-sm" @click="confirmDelete">{{ t('kb.confirmDelete') }}</button>
+          <button class="btn btn-secondary btn-sm" @click="cancelDelete">{{ t('kb.cancel') }}</button>
         </div>
       </div>
 
@@ -234,19 +236,19 @@ watch(result, (r) => {
 
       <!-- 新增表单 -->
       <div class="reg-form">
-        <h3 class="reg-title">新增租户</h3>
+        <h3 class="reg-title">{{ t('kb.addTenant') }}</h3>
         <div class="reg-fields">
           <label class="field">
-            <span class="field-label">租户名称</span>
-            <input v-model="regName" class="input" type="text" placeholder="如：市政集团三分公司" />
+            <span class="field-label">{{ t('kb.tenantName') }}</span>
+            <input v-model="regName" class="input" type="text" :placeholder="t('kb.namePlaceholder')" />
           </label>
           <label class="field">
-            <span class="field-label">租户编码</span>
-            <input v-model="regCode" class="input mono" type="text" placeholder="如：muni3（英文/数字）" />
+            <span class="field-label">{{ t('kb.tenantCode') }}</span>
+            <input v-model="regCode" class="input mono" type="text" :placeholder="t('kb.codePlaceholder')" />
           </label>
         </div>
         <button class="btn btn-primary" :disabled="regBusy" @click="register">
-          {{ regBusy ? '新增中…' : '新增租户' }}
+          {{ regBusy ? t('kb.adding') : t('kb.addTenant') }}
         </button>
       </div>
     </section>
@@ -255,12 +257,13 @@ watch(result, (r) => {
     <section class="card kb-col import-col" aria-labelledby="kb-import-title">
       <div class="col-head">
         <div>
-          <h2 id="kb-import-title">Excel 台账导入</h2>
+          <h2 id="kb-import-title">{{ t('kb.importTitle') }}</h2>
           <p class="muted col-desc">
-            上传历史养护台账（.xlsx），自动清洗并向量化写入<strong>当前选中租户</strong>集合；之后提问即可引用该租户历史造价案例。
+            {{ t('kb.importDescBefore') }}<strong>{{ t('kb.importDescStrong') }}</strong>{{ t('kb.importDescAfter') }}
           </p>
         </div>
-        <span class="badge badge-running mono">导入到：{{ tenant.current?.name || '未选择' }}</span>
+        <!-- 租户名是数据（后端原样），单独一个文本节点，不与界面文案拼成一句 -->
+        <span class="badge badge-running mono">{{ t('kb.importToLabel') }}<span>{{ tenant.current?.name || t('kb.notSelected') }}</span></span>
       </div>
 
       <div class="import-scroll">
@@ -268,27 +271,27 @@ watch(result, (r) => {
           <svg width="30" height="30" viewBox="0 0 24 24" fill="none" aria-hidden="true">
             <path d="M12 16V4m0 0l-4 4m4-4l4 4M4 16v3a2 2 0 0 0 2 2h12a2 2 0 0 0 2-2v-3" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" />
           </svg>
-          <p class="drop-title">{{ file ? file.name : '选择 Excel 台账文件' }}</p>
-          <p class="drop-sub muted">{{ file ? `${(file.size / 1024).toFixed(1)} KB` : '支持 .xlsx / .xls，列结构见下方模板' }}</p>
+          <p class="drop-title">{{ file ? file.name : t('kb.dropTitle') }}</p>
+          <p class="drop-sub muted">{{ file ? `${(file.size / 1024).toFixed(1)} KB` : t('kb.dropSub') }}</p>
           <div class="drop-actions">
             <label class="btn btn-secondary btn-sm">
-              选择文件
+              {{ t('kb.chooseFile') }}
               <input type="file" accept=".xlsx,.xls" class="file-input" @change="onFileChange" />
             </label>
             <button class="btn btn-primary btn-sm" :disabled="uploading || !file" @click="upload">
-              {{ uploading ? '导入中…' : '开始导入' }}
+              {{ uploading ? t('kb.importing') : t('kb.startImport') }}
             </button>
           </div>
         </div>
         <div v-else class="empty-tenant">
-          请先在左侧「租户管理」选择或新增一个租户，再导入台账。
+          {{ t('kb.emptyTenant') }}
         </div>
 
         <button class="link-btn" @click="downloadTemplate">
           <svg width="14" height="14" viewBox="0 0 24 24" fill="none" aria-hidden="true">
             <path d="M12 4v12m0 0l-4-4m4 4l4-4M4 20h16" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" />
           </svg>
-          下载 Excel 导入模板
+          {{ t('kb.downloadTemplate') }}
         </button>
 
         <div v-if="result" class="result-box" role="status">
@@ -297,12 +300,12 @@ watch(result, (r) => {
               <circle cx="12" cy="12" r="10" stroke="#16a34a" stroke-width="1.8" />
               <path d="M8 12l3 3 5-6" stroke="#16a34a" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" />
             </svg>
-            <span>导入完成：成功 {{ result.success_rows }} / {{ result.total }} 行</span>
+            <span>{{ t('kb.importDone', { ok: result.success_rows, total: result.total }) }}</span>
           </div>
           <div v-if="result.failed_rows" class="result-errors">
             <p v-for="(err, i) in result.errors" :key="i" class="err-line">{{ err }}</p>
           </div>
-          <p class="muted result-note">集合：{{ result.collection }} · 可前往「病害问答」引用本租户案例提问</p>
+          <p class="muted result-note">{{ t('kb.resultNote', { collection: result.collection }) }}</p>
         </div>
         <div v-if="error" class="result-box error" role="alert">
           <p>{{ error }}</p>

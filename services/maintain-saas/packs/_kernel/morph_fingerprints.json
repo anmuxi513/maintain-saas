@@ -1,0 +1,28 @@
+{
+  "version": "1.0.0",
+  "note": "形态指纹库：病害类型 → 形态特征 + 高概率成因方向。key 与 cause_dict.py 的 12 形态一致，另含 v3 新增形态。matrix_axis 用于可视化雷达的『机理吻合』项计分。",
+  "morphs": {
+    "横向裂缝": {"shape": "垂直行车方向、间距规律、常贯穿全幅", "directions": ["半刚性基层温缩/干缩反射裂缝", "低温开裂", "昼夜温差疲劳"], "matrix_axis": "low_temp"},
+    "纵向裂缝": {"shape": "沿行车方向、多见于轮迹带或车道边缘", "directions": ["路基不均匀沉降", "纵向施工缝", "路基压实不足", "特殊土胀缩"], "matrix_axis": "geology"},
+    "自上而下裂缝": {"shape": "表面纵向细裂缝、沿轮迹带、深度浅", "directions": ["高温+重载+老化（干旱高温区特有）"], "matrix_axis": "high_temp"},
+    "块状裂缝": {"shape": "近似矩形块、边界较规则", "directions": ["面层收缩", "基层开裂反射", "大温差温度疲劳"], "matrix_axis": "diurnal_range"},
+    "网状裂缝": {"shape": "细密交错、区域化、多与轮迹带重合", "directions": ["面层疲劳", "基层强度不足", "结构承载力不足"], "matrix_axis": "holiday_load"},
+    "龟裂": {"shape": "细碎龟纹状、面积性分布", "directions": ["面层材料老化", "基层强度不足", "疲劳破坏"], "matrix_axis": "high_temp"},
+    "车辙": {"shape": "轮迹带下凹、纵向带状", "directions": ["重载渠化交通", "高温稳定性不足", "基层变形"], "matrix_axis": "high_temp"},
+    "拥包": {"shape": "局部隆起、连续波浪状推移", "directions": ["交叉口/环岛制动剪切", "高温软化+水平力", "冻胀"], "matrix_axis": "holiday_load"},
+    "坑槽": {"shape": "局部凹陷、边缘规则或不规则", "directions": ["水损害（渗水后唧浆）", "修补料脱落", "局部强度不足"], "matrix_axis": "rainfall"},
+    "唧浆": {"shape": "板缝或裂缝处冒出泥浆、湿润痕迹", "directions": ["水损害", "基层含水率过高", "冻融"], "matrix_axis": "rainfall"},
+    "松散掉粒": {"shape": "表面集料剥落、粗糙麻面", "directions": ["沥青老化", "集料与沥青粘附性差", "冻融", "施工温度不足"], "matrix_axis": "freeze_thaw"},
+    "沉陷": {"shape": "大面积下凹、伴随积水", "directions": ["路基压实不足", "地下空洞", "排水不良", "盐类溶解", "软土固结"], "matrix_axis": "geology"},
+    "泛油": {"shape": "表面油亮、反光", "directions": ["沥青含量偏高", "高温", "配合比问题"], "matrix_axis": "high_temp"},
+    "突发塌陷": {"shape": "路面突然下沉成洞、边缘破碎", "directions": ["特殊土溶解空洞", "管网渗漏", "岩溶土洞", "采空塌陷"], "matrix_axis": "geology"},
+    "盐蚀酥松": {"shape": "表层粉化、泛白、集料散落", "directions": ["盐结晶撑胀", "毛细水上升（盐渍区特有）"], "matrix_axis": "geology"},
+    "井周沉陷": {"shape": "井盖周围环状下凹、周边碎裂", "directions": ["管线回填沉降", "刚度突变（城市道路高发）"], "matrix_axis": "geology"},
+    "功能性缺陷": {"shape": "无结构损坏但影响使用", "directions": ["抗滑不足（磨蚀/沙尘覆盖）", "平整度劣化", "标线磨损"], "matrix_axis": "wind_sand"}
+  },
+  "combination_rules": [
+    {"combo": ["纵向裂缝", "车辙", "沉陷"], "points_to": "路基问题", "note": "三者同时出现时指向路基的置信度远高于任一单独出现"},
+    {"combo": ["突发塌陷", "井周沉陷"], "points_to": "特殊土溶解或管网渗漏", "note": "需结合管网改造史"},
+    {"combo": ["横向裂缝", "块状裂缝"], "points_to": "温度疲劳（大温差区）", "note": "干旱区全年型，不可用冬季低温判据"}
+  ]
+}

@@ -1,0 +1,99 @@
+{
+  "version": "1.0.0",
+  "note": "环境与荷载变量的判定要点（内核通用口径）。阈值与滞后窗口可被地区包覆盖。",
+  "variables": {
+    "rainfall": {
+      "name": "降雨",
+      "axis": "rainfall",
+      "metrics": ["降雨量", "降雨日数", "连续降雨日数", "连续期累计降雨量"],
+      "points": "湿润区关注滞后效应（7~21 天）；干旱区改用事件型分析（单次 ≥20mm 起算），不用分位数",
+      "expected_lag_days": [7, 21],
+      "drives": ["坑槽", "唧浆", "松散掉粒", "网状裂缝"]
+    },
+    "low_temp": {
+      "name": "低温/骤降",
+      "axis": "low_temp",
+      "metrics": ["日最低温", "24h 降温幅度", "低温持续天数"],
+      "points": "24h 降温 > 8℃ 为骤降事件，驱动温缩开裂；横向裂缝与该事件的吻合是强证据",
+      "expected_lag_days": [0, 15],
+      "drives": ["横向裂缝"]
+    },
+    "high_temp": {
+      "name": "高温",
+      "axis": "high_temp",
+      "metrics": ["气温 > 32℃ 天数", "路表温度 > 70℃ 天数（干旱区核心）"],
+      "points": "驱动车辙、泛油、自上而下裂缝；降雨降低路表温度，故高温与车辙应呈正相关、与降雨常呈负相关",
+      "expected_lag_days": [0, 15],
+      "drives": ["车辙", "泛油", "自上而下裂缝", "网状裂缝"]
+    },
+    "diurnal_range": {
+      "name": "昼夜温差",
+      "axis": "diurnal_range",
+      "metrics": ["日温差", "显著温差日(>20℃)", "强温差日(>25℃)", "累计大温差日数"],
+      "points": "干旱区温度裂缝的主因是昼夜反复循环（全年型、无明显季节性），不可用冬季低温判据识别",
+      "expected_lag_days": [0, 30],
+      "drives": ["横向裂缝", "块状裂缝"]
+    },
+    "humidity": {
+      "name": "湿度/水汽",
+      "axis": "humidity",
+      "metrics": ["平均/夜间相对湿度", "露点", "结露日", "年相对湿度"],
+      "points": "存在『无降雨但发生水损害』情形：干旱区看结露，全年型高湿区看水汽运移；水损害特征与降雨无相关时不得直接排除水损害",
+      "expected_lag_days": [0, 21],
+      "drives": ["坑槽", "唧浆", "松散掉粒"]
+    },
+    "freeze_thaw": {
+      "name": "冻融/除冰盐",
+      "axis": "freeze_thaw",
+      "metrics": ["冻融循环日数", "春融期窗口", "除冰盐使用记录"],
+      "points": "驱动唧浆、翻浆、松散、坑槽；破坏常在融雪期集中显现，具有明确时间窗口",
+      "expected_lag_days": [0, 30],
+      "drives": ["坑槽", "唧浆", "松散掉粒"]
+    },
+    "holiday_load": {
+      "name": "节假日/荷载",
+      "axis": "holiday_load",
+      "metrics": ["假期天数", "是否免费通行", "假期车流等级", "车型构成", "分时段车流"],
+      "points": "三类效应（总量激增型/结构改变型/规则改变型）；方向不得预设为『加剧』——货运停摆期（春节、斋月）荷载型病害可能放缓；须控制季节与天气共线性",
+      "expected_lag_days": [0, 7],
+      "drives": ["车辙", "网状裂缝", "拥包"]
+    },
+    "geology": {
+      "name": "地质",
+      "axis": "geology",
+      "metrics": ["特殊土/盐渍/岩溶/采空/软土分布", "地下水位", "土壤化学", "管网与施工档案"],
+      "points": "两个区域均必需，权重不同（干旱盐渍区可高于气候；湿润多雨区仅次于降雨）。突发塌陷类病害必须同时核对岩溶发育资料与采矿档案",
+      "expected_lag_days": [],
+      "drives": ["突发塌陷", "沉陷", "纵向裂缝", "井周沉陷", "盐蚀酥松"]
+    },
+    "wind_sand": {
+      "name": "风沙",
+      "axis": "wind_sand",
+      "metrics": ["沙尘日数", "风速", "沙埋记录", "雨水口/边沟淤堵"],
+      "points": "干旱区必需；三条影响路径：表层磨蚀、沙埋淤堵、磨料入缝加速裂缝扩展",
+      "expected_lag_days": [0, 30],
+      "drives": ["功能性缺陷", "松散掉粒"]
+    }
+  },
+  "matrix": {
+    "note": "归因矩阵（湿润区通用口径）：决定=该变量为主要驱动；支持地区包用 patch 覆盖单元格",
+    "cells": {
+      "横向裂缝": {"low_temp": "决定", "rainfall": "弱", "high_temp": "弱", "freeze_thaw": "中", "holiday_load": "弱", "geology": "中"},
+      "纵向裂缝": {"low_temp": "弱", "rainfall": "弱", "high_temp": "弱", "freeze_thaw": "弱", "holiday_load": "弱", "geology": "中"},
+      "网状裂缝": {"rainfall": "中", "freeze_thaw": "中", "high_temp": "中", "holiday_load": "决定", "geology": "中"},
+      "龟裂": {"rainfall": "弱", "high_temp": "中", "freeze_thaw": "中", "holiday_load": "中", "geology": "中"},
+      "车辙": {"high_temp": "决定", "holiday_load": "决定", "rainfall": "弱", "geology": "弱"},
+      "坑槽": {"rainfall": "决定", "freeze_thaw": "决定", "holiday_load": "中", "geology": "中"},
+      "唧浆": {"rainfall": "决定", "freeze_thaw": "决定", "holiday_load": "中", "geology": "中"},
+      "松散掉粒": {"rainfall": "中", "high_temp": "中", "freeze_thaw": "决定", "wind_sand": "中"},
+      "沉陷": {"rainfall": "中", "freeze_thaw": "中", "holiday_load": "中", "geology": "决定"},
+      "拥包": {"rainfall": "中", "high_temp": "中", "freeze_thaw": "中", "holiday_load": "决定"},
+      "泛油": {"high_temp": "决定", "geology": "弱"},
+      "突发塌陷": {"geology": "决定", "rainfall": "弱", "holiday_load": "极弱"},
+      "盐蚀酥松": {"geology": "决定", "humidity": "中", "wind_sand": "中"},
+      "井周沉陷": {"geology": "决定", "holiday_load": "弱"},
+      "功能性缺陷": {"wind_sand": "决定", "high_temp": "低"}
+    }
+  },
+  "strength_scale": {"决定": 1.0, "强": 0.8, "中": 0.5, "弱": 0.2, "极弱": 0.05, "低": 0.1}
+}

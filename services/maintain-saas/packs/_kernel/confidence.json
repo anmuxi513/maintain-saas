@@ -1,0 +1,31 @@
+{
+  "version": "1.0.0",
+  "levels": {
+    "高": "病害形态与该成因高度吻合，且环境/地质/荷载/养护数据中至少两类给出显著支撑，无数据矛盾",
+    "中": "病害形态吻合，一类数据给出支撑，或存在数据缺失但无矛盾",
+    "低": "仅有病害形态支撑，或存在数据矛盾、共线性未排除",
+    "无法判断": "关键数据缺失，或多种成因可能性相当且无法区分"
+  },
+  "order": {"无法判断": 0, "低": 1, "中": 2, "高": 3},
+  "score_rule": {
+    "note": "可视化条形图分值：按等级给基线，再按证据标签数微调（程序计算，保证可复现）",
+    "base": {"高": 0.80, "中": 0.60, "低": 0.40},
+    "per_tag": 0.05,
+    "cap": 0.95,
+    "floor": 0.05
+  },
+  "evidence_tags": [
+    {"id": "morph", "name": "病害形态", "from": "program:disease.by_morph"},
+    {"id": "temporal", "name": "时间响应", "from": "program:lag_scan/event_alignment"},
+    {"id": "spatial", "name": "空间分布", "from": "program:segment_aggregation"},
+    {"id": "rain_lag", "name": "降雨滞后", "from": "program:lag_scan(rainfall)"},
+    {"id": "maintenance", "name": "养护记录", "from": "program:maintenance"},
+    {"id": "geology", "name": "地质资料", "from": "pack:geology/overlays"},
+    {"id": "load_rhythm", "name": "荷载节律", "from": "program:holiday_load/coupling"}
+  ],
+  "rules": [
+    "『高』必须至少两类证据标签（并在可视化条形图中逐条列出，供读者核验）",
+    "证据不足时必须给出『无法判断』并列出还需补充的数据",
+    "程序按证据类别数给出置信度上限，LLM 不得超出（低证据不得配高置信度）"
+  ]
+}

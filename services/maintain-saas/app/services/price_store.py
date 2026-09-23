@@ -1016,6 +1016,11 @@ def estimate(query: str, tenant_code: str | None = None, quantity: float | None 
     2) 租户未命中/无清单 → 公共清单命中 → source='public'（fallback 标记是否发生了回退）
     3) 都不命中 → matched=False（金额留空 → 回答"待现场踏勘后确定"）
     返回在原 estimate 结果上附加 source / list_name / fallback。
+
+    口径说明：**降级链**（本租户历史案例 → 本租户清单 → 公共清单回退 → 空）只在这里，
+    租户隔离也只在这里（一律按 `tenant_code` 取清单，公共清单固定 `__public__`）；
+    "文本 → 病害码/等级 → 档位细目"的口径在 `disease_treatment`（唯一权威），
+    由被调用的 `PriceService.estimate` 执行——本函数只决定"用哪份清单"，不参与映射。
     """
     tenant_r = None
     tenant_name = ""

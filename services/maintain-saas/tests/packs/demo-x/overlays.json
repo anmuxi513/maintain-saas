@@ -1,0 +1,10 @@
+{
+  "overlays": [
+    {
+      "id": "demo_agg",
+      "name": "演示区骨料碱活性",
+      "when": {"soil_chloride_ratio": {"min": 1}},
+      "impact": "集料反应导致面层开裂（虚构特征，仅用于验证包可扩展叠加特征）"
+    }
+  ]
+}

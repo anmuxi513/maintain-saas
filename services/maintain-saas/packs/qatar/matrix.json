@@ -1,0 +1,25 @@
+{
+  "note": "卡塔尔型归因矩阵（对应 §3.8.2 干旱高温沙漠区；干旱区范式）。内核矩阵为**湿润区口径**，本区必须整行覆盖（不只写差异）。强度口径：决定＝§3.8.2『主控成因判断』所指向的变量；强＝该表加粗列；中/弱＝表内非加粗值；极弱＝本区不适用或与气候完全无关（年冻融 0 次、冬季无低温冻融判据、突发塌陷与荷载无关）。§3.8.2 的『养护／管网』列并入 geology 轴（内核 geology 轴的度量已含『管网与施工档案』）。形态名与 app/services/cause_dict.py 的 MORPHS 一致。",
+  "cells": {
+    "横向裂缝":   {"rainfall": "弱",   "low_temp": "极弱", "high_temp": "中",   "diurnal_range": "决定", "humidity": "弱",   "freeze_thaw": "极弱", "holiday_load": "弱",   "wind_sand": "弱",   "geology": "弱"},
+    "纵向裂缝":   {"rainfall": "弱",   "low_temp": "极弱", "high_temp": "弱",   "diurnal_range": "弱",   "humidity": "弱",   "freeze_thaw": "极弱", "holiday_load": "弱",   "wind_sand": "弱",   "geology": "决定"},
+    "自上而下裂缝": {"rainfall": "弱",   "low_temp": "极弱", "high_temp": "决定", "diurnal_range": "中",   "humidity": "弱",   "freeze_thaw": "极弱", "holiday_load": "弱",   "wind_sand": "弱",   "geology": "弱"},
+    "块状裂缝":   {"rainfall": "弱",   "low_temp": "极弱", "high_temp": "中",   "diurnal_range": "决定", "humidity": "弱",   "freeze_thaw": "极弱", "holiday_load": "弱",   "wind_sand": "弱",   "geology": "中"},
+    "网状裂缝":   {"rainfall": "弱",   "low_temp": "极弱", "high_temp": "决定", "diurnal_range": "中",   "humidity": "弱",   "freeze_thaw": "极弱", "holiday_load": "强",   "wind_sand": "弱",   "geology": "中"},
+    "龟裂":       {"rainfall": "弱",   "low_temp": "极弱", "high_temp": "中",   "diurnal_range": "中",   "humidity": "弱",   "freeze_thaw": "极弱", "holiday_load": "中",   "wind_sand": "中",   "geology": "中"},
+    "车辙":       {"rainfall": "弱",   "low_temp": "极弱", "high_temp": "决定", "diurnal_range": "中",   "humidity": "弱",   "freeze_thaw": "极弱", "holiday_load": "强",   "wind_sand": "弱",   "geology": "弱"},
+    "坑槽":       {"rainfall": "中",   "low_temp": "极弱", "high_temp": "弱",   "diurnal_range": "弱",   "humidity": "中",   "freeze_thaw": "极弱", "holiday_load": "中",   "wind_sand": "弱",   "geology": "强"},
+    "唧浆":       {"rainfall": "中",   "low_temp": "极弱", "high_temp": "弱",   "diurnal_range": "弱",   "humidity": "中",   "freeze_thaw": "极弱", "holiday_load": "中",   "wind_sand": "弱",   "geology": "强"},
+    "松散掉粒":   {"rainfall": "弱",   "low_temp": "极弱", "high_temp": "中",   "diurnal_range": "中",   "humidity": "弱",   "freeze_thaw": "极弱", "holiday_load": "弱",   "wind_sand": "中",   "geology": "中"},
+    "沉陷":       {"rainfall": "中",   "low_temp": "极弱", "high_temp": "弱",   "diurnal_range": "弱",   "humidity": "弱",   "freeze_thaw": "极弱", "holiday_load": "弱",   "wind_sand": "弱",   "geology": "决定"},
+    "拥包":       {"rainfall": "弱",   "low_temp": "极弱", "high_temp": "强",   "diurnal_range": "中",   "humidity": "弱",   "freeze_thaw": "极弱", "holiday_load": "决定", "wind_sand": "弱",   "geology": "弱"},
+    "泛油":       {"rainfall": "弱",   "low_temp": "极弱", "high_temp": "决定", "diurnal_range": "弱",   "humidity": "弱",   "freeze_thaw": "极弱", "holiday_load": "弱",   "wind_sand": "弱",   "geology": "弱"},
+    "突发塌陷":   {"rainfall": "极弱", "low_temp": "极弱", "high_temp": "极弱", "diurnal_range": "极弱", "humidity": "极弱", "freeze_thaw": "极弱", "holiday_load": "极弱", "wind_sand": "极弱", "geology": "决定"},
+    "盐蚀酥松":   {"rainfall": "弱",   "low_temp": "极弱", "high_temp": "中",   "diurnal_range": "弱",   "humidity": "中",   "freeze_thaw": "极弱", "holiday_load": "弱",   "wind_sand": "中",   "geology": "决定"},
+    "井周沉陷":   {"rainfall": "极弱", "low_temp": "极弱", "high_temp": "极弱", "diurnal_range": "极弱", "humidity": "极弱", "freeze_thaw": "极弱", "holiday_load": "弱",   "wind_sand": "极弱", "geology": "中"},
+    "功能性缺陷": {"rainfall": "弱",   "low_temp": "极弱", "high_temp": "弱",   "diurnal_range": "弱",   "humidity": "弱",   "freeze_thaw": "极弱", "holiday_load": "弱",   "wind_sand": "决定", "geology": "弱"}
+  },
+  "alignment_note": "逐格依据（§3.8.2）：横向裂缝＝温度疲劳裂缝（全年型）→ diurnal_range 决定；自上而下裂缝＝高温＋重载＋老化，但本区路网较新故荷载不单列 → high_temp 决定；块状裂缝＝温度疲劳／基层收缩反射 → diurnal_range 决定、geology 中；网状裂缝＝高温＋重载疲劳 → high_temp 决定、holiday_load 强；车辙＝高温＋重载渠化，但按 §2.1.3 荷载优先级列第 5（且 MOI 货车禁行使高温—重载重叠时段被压缩）→ high_temp 决定、holiday_load 强；泛油＝高温＋沥青含量偏高；拥包／搓板＝**交叉口制动剪切**（荷载为第一嫌疑，高温软化是放大条件）→ holiday_load 决定、high_temp 强；突发塌陷＝Sabkha 溶解／管网渗漏 → geology 决定；沉陷＝盐类溶解／湿陷／路基 → geology 决定；井周沉陷＝管线回填沉降（管线并入 geology 度量，强度按 §2.1.3『与气候无关』取中、气候轴一律极弱）；坑槽／唧浆＝暴雨入渗／结露／管网渗漏 → geology 强（管网与排水）、rainfall 中（事件型）、humidity 中；盐蚀酥松＝盐结晶＋毛细上升 → geology 决定；松散掉粒＝老化＋紫外线＋风沙磨蚀（老化权重按 §2.1.3 下调）；功能性缺陷（含抗滑不足）＝沙尘磨蚀／覆盖 → wind_sand 决定。",
+  "divergence_note": "与 §3.8.2 表的一处口径差异：**突发塌陷的 rainfall 取『极弱』**（本区年雨日 <10，降雨须用事件型分析、气候相关不显著；真正的致灾水源是**持续流动的淡水**——管网渗漏、灌溉、暴雨入渗，而非降雨量本身），§3.8.2 原表该格为『中』。本包按干旱盐渍区范式从严，判定时优先管网渗漏排查与排水检查，不得用『与降雨相关』作为 Sabkha 溶解的成立条件。",
+  "unlisted_note": "§3.8.2 未列形态（自行补充，依据 §3.5.1／§3.5.3／§3.5.4 与 §2.1.4）：纵向裂缝＝路基不均匀沉降／湿陷性土／回填沉降 → geology 决定；龟裂＝面层材料老化与基层强度不足（本区路网较新，故各轴均取中及以下）。"
+}

@@ -1,0 +1,27 @@
+{
+  "id": "_kernel",
+  "name": "成因分析内核（通用判据）",
+  "kind": "kernel",
+  "version": "3.0.0",
+  "kernel_compat": ">=3.0 <4",
+  "priority": 0,
+  "maintainer": "研发组",
+  "summary": "不含任何地区专有内容的通用归因判据：区域判定阈值、形态指纹、变量判据、判据矩阵、置信度分级、耦合机制、可视化契约、叙述片段。",
+  "files": {
+    "regions": "regions.json",
+    "morph_fingerprints": "morph_fingerprints.json",
+    "variable_rules": "variable_rules.json",
+    "confidence": "confidence.json",
+    "couplings": "couplings.json",
+    "visualization": "visualization.json",
+    "narrative": "narrative.md"
+  },
+  "purity": {
+    "note": "内核纯净度检查：只查**地区专名**（省/市/国/地名）。通用地质术语（岩溶/膨胀土/红黏土/采空区/Sabkha 等）属内核通用词表，允许出现在内核中；地区专有的分布、阈值、日历必须放包。",
+    "targets": ["app/services/cause_analysis.py", "app/services/cause_features.py", "app/services/cause_region.py"],
+    "forbidden_words": ["湖南", "卡塔尔", "郴州", "娄底", "张家界", "常德", "益阳", "岳阳", "长沙",
+                        "株洲", "湘潭", "邵阳", "永州", "湘西", "洞庭湖", "华南", "江南", "华北", "东北"],
+    "allow_context": ["packs/", "tests/", "scripts/"]
+  },
+  "changelog": ["2026-09-17 v3.0.0：首版内核包（从 cause_analysis.py 内联判据抽出 + v3 区域判定/可视化契约）"]
+}

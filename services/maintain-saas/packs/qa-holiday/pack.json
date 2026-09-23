@@ -1,0 +1,19 @@
+{
+  "id": "qa-holiday",
+  "name": "卡塔尔节假日与荷载节律",
+  "kind": "calendar",
+  "version": "2026.1",
+  "kernel_compat": ">=3.0 <4",
+  "priority": 50,
+  "maintainer": "研发组",
+  "summary": "卡塔尔节假日日历（伊斯兰历，每年提前约 10~11 天）、周五/周六周制、货车禁行时段与夏季休假季节律。",
+  "applies_when": {"country": "QA"},
+  "requires_data": [],
+  "files": {
+    "holidays": "holidays.json",
+    "narrative": "narrative.md"
+  },
+  "changelog": [
+    "2026.1（2026-09-17）：2026/2027 估算日历 + MOI 货车禁行三时段 + 周五六周制"
+  ]
+}

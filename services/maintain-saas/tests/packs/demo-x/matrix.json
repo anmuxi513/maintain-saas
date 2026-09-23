@@ -1,0 +1,7 @@
+{
+  "cells": {
+    "横向裂缝": {"low_temp": "弱", "diurnal_range": "决定", "geology": "中"},
+    "块状裂缝": {"diurnal_range": "决定", "low_temp": "极弱"},
+    "坑槽": {"rainfall": "中", "geology": "强", "holiday_load": "弱"}
+  }
+}

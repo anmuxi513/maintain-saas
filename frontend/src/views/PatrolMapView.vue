@@ -11,6 +11,7 @@ import { ref, computed, onMounted, onBeforeUnmount, watch } from 'vue'
 import { useRoute, useRouter } from 'vue-router'
 
 import { API_BASE as API } from '../apiBase'
+import { bizT as t } from '../i18n/business'
 const route = useRoute()
 const router = useRouter()
 
@@ -49,11 +50,11 @@ const num = (n, d = 4) => (n === null || n === undefined || n === '' ? '—' : N
 const shortTime = (t) => (t ? String(t).replace('T', ' ').slice(0, 16) : '—')
 
 const LEVELS = [
-  { k: 1, name: '轻', color: '#16a34a' },
-  { k: 2, name: '中', color: '#f59e0b' },
-  { k: 3, name: '重', color: '#dc2626' },
+  { k: 1, nameKey: 'patrol.levelLight', color: '#16a34a' },
+  { k: 2, nameKey: 'patrol.levelMedium', color: '#f59e0b' },
+  { k: 3, nameKey: 'patrol.levelHeavy', color: '#dc2626' },
 ]
-const UNKNOWN_LEVEL = { k: -1, name: '未知', color: '#94a3b8' }
+const UNKNOWN_LEVEL = { k: -1, nameKey: 'patrol.levelUnknown', color: '#94a3b8' }
 const levelMeta = (k) => LEVELS.find((l) => l.k === Number(k)) || UNKNOWN_LEVEL
 
 /* ============================================================
@@ -87,9 +88,9 @@ function onTenantChange() {
 }
 
 const subNav = [
-  { name: '看板', path: '/patrol' },
-  { name: '热区地图', path: '/patrol/map' },
-  { name: '病害问诊', path: '/patrol/ask' },
+  { key: 'patrol.navBoard', path: '/patrol' },
+  { key: 'patrol.navMap', path: '/patrol/map' },
+  { key: 'patrol.navAsk', path: '/patrol/ask' },
 ]
 const navQuery = computed(() => (tenantCode.value ? { tenant: tenantCode.value } : {}))
 const subNavTo = (p) => ({ path: p, query: navQuery.value })
@@ -160,7 +161,7 @@ const noCoordCount = computed(() => points.value.length - withCoord.value.length
 
 async function refreshAll() {
   await Promise.all([loadTenants(), loadOverview(), loadPoints()])
-  if (!error.value) showToast('已刷新热区地图数据')
+  if (!error.value) showToast(t('patrol.mapToastRefreshed'))
 }
 watch(filters, () => loadPoints(), { deep: true })
 watch(tenantCode, () => {
@@ -238,7 +239,7 @@ const plotted = computed(() => {
 const aspectNote = computed(() => {
   const P = proj.value
   if (!P) return ''
-  return `经度跨度 ${P.spanLon.toFixed(3)}° / 纬度跨度 ${P.spanLat.toFixed(3)}°（已按 cos(纬度) 修正，等比例不拉伸，画布留白为等比例所致）`
+  return t('patrol.mapAspectNote', { lon: P.spanLon.toFixed(3), lat: P.spanLat.toFixed(3) })
 })
 
 /* 经纬网格 */
@@ -276,7 +277,13 @@ const hoverTip = computed(() => {
   return {
     x: Math.min(Math.max(hit.x, 96), cw.value - 96),
     y: Math.max(hit.y - 8, 30),
-    text: `${p.road_name || '未知路段'} · ${p.stake || '无桩号'} · ${p.type_name || '未映射'} · L${levelMeta(p.risk_level).name} · ${shortTime(p.risk_time)}`,
+    text: [
+      p.road_name || t('patrol.unknownRoad'),
+      p.stake || t('patrol.noStake'),
+      p.type_name || t('patrol.unmapped'),
+      `L${t(levelMeta(p.risk_level).nameKey)}`,
+      shortTime(p.risk_time),
+    ].join(' · '),
   }
 })
 function selectPoint(row) {
@@ -309,63 +316,63 @@ onBeforeUnmount(() => {
     <!-- ==================== 顶部：子导航 + 租户 + 筛选 ==================== -->
     <header class="mm-head card">
       <div class="head-row">
-        <nav class="subnav" aria-label="巡查数据子导航">
+        <nav class="subnav" :aria-label="t('patrol.navAria')">
           <router-link
             v-for="n in subNav"
             :key="n.path"
             :to="subNavTo(n.path)"
             class="subnav-link"
             :class="{ active: route.path === n.path }"
-          >{{ n.name }}</router-link>
+          >{{ t(n.key) }}</router-link>
         </nav>
         <div class="head-right">
           <label class="pick">
-            <span class="pick-label">租户</span>
-            <select v-model="tenantCode" class="input sel" aria-label="选择租户" @change="onTenantChange">
+            <span class="pick-label">{{ t('patrol.tenant') }}</span>
+            <select v-model="tenantCode" class="input sel" :aria-label="t('patrol.tenantSelectAria')" @change="onTenantChange">
               <option v-if="!tenants.length" :value="tenantCode">{{ tenantName }}</option>
               <option v-for="t in tenants" :key="t.code" :value="t.code">{{ t.name }}（{{ t.code }}）</option>
             </select>
           </label>
-          <span class="badge badge-src">BVR 巡查数据</span>
+          <span class="badge badge-src">{{ t('patrol.sourceBadge') }}</span>
           <button class="btn btn-secondary btn-sm" :disabled="loading" @click="refreshAll">
-            {{ loading ? '刷新中…' : '刷新' }}
+            {{ loading ? t('patrol.refreshing') : t('patrol.refresh') }}
           </button>
         </div>
       </div>
 
       <div class="filter-row">
         <label class="pick">
-          <span class="pick-label">路段</span>
-          <select v-model="filters.road" class="input sel" aria-label="按路段筛选">
-            <option value="">全部路段</option>
+          <span class="pick-label">{{ t('patrol.thRoad') }}</span>
+          <select v-model="filters.road" class="input sel" :aria-label="t('patrol.filterRoadAria')">
+            <option value="">{{ t('patrol.allRoads') }}</option>
             <option v-for="r in roadOptions" :key="r.k" :value="r.k">{{ r.k }}（{{ int(r.n) }}）</option>
           </select>
         </label>
         <label class="pick">
-          <span class="pick-label">等级</span>
-          <select v-model="filters.level" class="input sel" aria-label="按等级筛选">
-            <option value="">全部等级</option>
-            <option v-for="l in levelOptions" :key="l.k" :value="String(l.k)">{{ l.name }}</option>
+          <span class="pick-label">{{ t('patrol.filterLevel') }}</span>
+          <select v-model="filters.level" class="input sel" :aria-label="t('patrol.filterLevelAria')">
+            <option value="">{{ t('patrol.allLevels') }}</option>
+            <option v-for="l in levelOptions" :key="l.k" :value="String(l.k)">{{ t(l.nameKey) }}</option>
           </select>
         </label>
         <label class="pick">
-          <span class="pick-label">病种</span>
-          <select v-model="filters.riskType" class="input sel wide" aria-label="按病种筛选">
-            <option value="">全部病种</option>
+          <span class="pick-label">{{ t('patrol.thType') }}</span>
+          <select v-model="filters.riskType" class="input sel wide" :aria-label="t('patrol.filterTypeAria')">
+            <option value="">{{ t('patrol.allTypes') }}</option>
             <option v-for="t in typeOptions" :key="t.k" :value="String(t.k)" :title="`${t.name}（${t.k}）`">{{ t.label }}（{{ int(t.n) }}）</option>
           </select>
         </label>
         <label class="pick">
-          <span class="pick-label">取点数</span>
-          <select v-model.number="filters.limit" class="input sel" aria-label="取点数">
+          <span class="pick-label">{{ t('patrol.mapLimit') }}</span>
+          <select v-model.number="filters.limit" class="input sel" :aria-label="t('patrol.mapLimit')">
             <option v-for="l in LINE_LIMITS" :key="l" :value="l">{{ l }}</option>
           </select>
         </label>
-        <span class="filter-note muted">数据量大，仅显示前 {{ filters.limit }} 点</span>
+        <span class="filter-note muted">{{ t('patrol.mapLargeNote', { n: filters.limit }) }}</span>
         <span class="filter-gap"></span>
         <span class="count muted">
-          符合条件 <strong>{{ int(total) }}</strong> 条 · 已取 <strong>{{ int(points.length) }}</strong> 点
-          <template v-if="noCoordCount"> · <span class="warn-text">已过滤 {{ int(noCoordCount) }} 条无坐标记录</span></template>
+          {{ t('patrol.mapMatched', { total: int(total), taken: int(points.length) }) }}
+          <template v-if="noCoordCount"> · <span class="warn-text">{{ t('patrol.mapFilteredNoCoord', { n: int(noCoordCount) }) }}</span></template>
         </span>
       </div>
     </header>
@@ -377,46 +384,46 @@ onBeforeUnmount(() => {
       <section class="mm-map card">
         <div class="map-head">
           <div class="map-legend">
-            <span class="lg-title">等级：</span>
+            <span class="lg-title">{{ t('patrol.mapLegendTitle') }}</span>
             <span v-for="l in LEVELS" :key="l.k" class="lg-item">
-              <span class="dot" :style="{ background: l.color }"></span>{{ l.name }}
+              <span class="dot" :style="{ background: l.color }"></span>{{ t(l.nameKey) }}
             </span>
             <span v-if="levelOptions.some((l) => l.k === -1)" class="lg-item">
-              <span class="dot" :style="{ background: UNKNOWN_LEVEL.color }"></span>未知
+              <span class="dot" :style="{ background: UNKNOWN_LEVEL.color }"></span>{{ t(UNKNOWN_LEVEL.nameKey) }}
             </span>
           </div>
           <span class="map-note muted" :title="aspectNote">
-            {{ plotted.length ? '点位按经纬度等比例投影（悬停看详情，点击开抽屉）' : '' }}
+            {{ plotted.length ? t('patrol.mapHint') : '' }}
           </span>
         </div>
 
         <div ref="canvasEl" class="map-canvas">
           <!-- 加载态 -->
-          <div v-if="loading && !plotted.length" class="map-state muted">点位加载中…</div>
+          <div v-if="loading && !plotted.length" class="map-state muted">{{ t('patrol.mapLoading') }}</div>
 
           <!-- 错误态 -->
           <div v-else-if="error" class="state-box err" role="alert">
-            <p class="state-title">点位加载失败</p>
+            <p class="state-title">{{ t('patrol.mapLoadFailed') }}</p>
             <p class="state-sub">{{ error }}</p>
             <button class="btn btn-primary btn-sm" :disabled="loading" @click="refreshAll">
-              {{ loading ? '重试中…' : '重试' }}
+              {{ loading ? t('patrol.retryingShort') : t('patrol.retryShort') }}
             </button>
           </div>
 
           <!-- 空态 -->
           <div v-else-if="!plotted.length" class="state-box">
-            <p class="state-title">没有可绘制的点位</p>
+            <p class="state-title">{{ t('patrol.mapEmptyTitle') }}</p>
             <p class="state-sub">
-              <template v-if="total === 0">当前筛选条件下没有病害记录，可放宽 路段 / 等级 / 病种 条件。</template>
-              <template v-else>{{ int(total) }} 条记录全部缺少经纬度，无法在地图上定位。</template>
+              <template v-if="total === 0">{{ t('patrol.mapEmptyNoRecord') }}</template>
+              <template v-else>{{ t('patrol.mapEmptyNoCoord', { n: int(total) }) }}</template>
             </p>
             <button class="btn btn-secondary btn-sm" :disabled="loading" @click="loadPoints">
-              {{ loading ? '加载中…' : '重新加载' }}
+              {{ loading ? t('patrol.loading') : t('patrol.reload') }}
             </button>
           </div>
 
           <!-- 自绘地图 -->
-          <svg v-else class="map-svg" :width="cw" :height="ch" role="img" aria-label="巡查病害点位分布图（等比例经纬度投影）">
+          <svg v-else class="map-svg" :width="cw" :height="ch" role="img" :aria-label="t('patrol.mapCanvasAria')">
             <rect x="0" y="0" :width="cw" :height="ch" class="map-bg" />
 
             <!-- 经纬网格 -->
@@ -453,7 +460,7 @@ onBeforeUnmount(() => {
 
           <div v-if="hoverTip" class="tt" :style="{ left: hoverTip.x + 'px', top: hoverTip.y + 'px' }">{{ hoverTip.text }}</div>
 
-          <div v-if="loading && plotted.length" class="map-mask">加载中…</div>
+          <div v-if="loading && plotted.length" class="map-mask">{{ t('patrol.loading') }}</div>
         </div>
 
         <p class="map-foot muted">
@@ -465,8 +472,8 @@ onBeforeUnmount(() => {
       <!-- 右侧抽屉 -->
       <aside v-if="selected" class="mm-drawer card">
         <div class="dw-head">
-          <h3 class="dw-title">病害详情</h3>
-          <button class="op-btn" title="关闭" aria-label="关闭抽屉" @click="closeDrawer">
+          <h3 class="dw-title">{{ t('patrol.detailTitle') }}</h3>
+          <button class="op-btn" :title="t('patrol.close')" :aria-label="t('patrol.drawerCloseAria')" @click="closeDrawer">
             <svg width="14" height="14" viewBox="0 0 24 24" fill="none" aria-hidden="true">
               <path d="M6 6l12 12M18 6L6 18" stroke="currentColor" stroke-width="2" stroke-linecap="round" />
             </svg>
@@ -475,30 +482,30 @@ onBeforeUnmount(() => {
 
         <div class="dw-scroll">
           <dl class="dw-grid">
-            <div class="dw-line"><dt>路段</dt><dd>{{ selected.road_name || '—' }}</dd></div>
-            <div class="dw-line"><dt>桩号</dt><dd class="mono">{{ selected.stake || '—' }}</dd></div>
-            <div class="dw-line"><dt>病种</dt><dd>{{ selected.type_name || '未映射' }}</dd></div>
+            <div class="dw-line"><dt>{{ t('patrol.thRoad') }}</dt><dd>{{ selected.road_name || '—' }}</dd></div>
+            <div class="dw-line"><dt>{{ t('patrol.thStake') }}</dt><dd class="mono">{{ selected.stake || '—' }}</dd></div>
+            <div class="dw-line"><dt>{{ t('patrol.thType') }}</dt><dd>{{ selected.type_name || '未映射' }}</dd></div>
             <div class="dw-line">
-              <dt>等级</dt>
+              <dt>{{ t('patrol.filterLevel') }}</dt>
               <dd>
                 <span class="badge lv" :style="{ background: levelMeta(selected.risk_level).color + '22', color: levelMeta(selected.risk_level).color }">
-                  {{ levelMeta(selected.risk_level).name }}
+                  {{ t(levelMeta(selected.risk_level).nameKey) }}
                 </span>
               </dd>
             </div>
-            <div class="dw-line"><dt>处置</dt><dd>{{ selected.dispose_name || '未标注' }}</dd></div>
-            <div class="dw-line"><dt>时间</dt><dd class="mono">{{ shortTime(selected.risk_time) }}</dd></div>
-            <div class="dw-line"><dt>经度</dt><dd class="mono">{{ num(selected.longitude, 6) }}</dd></div>
-            <div class="dw-line"><dt>纬度</dt><dd class="mono">{{ num(selected.latitude, 6) }}</dd></div>
-            <div class="dw-line"><dt>病害 ID</dt><dd class="mono small">{{ selected.risk_id }}</dd></div>
+            <div class="dw-line"><dt>{{ t('patrol.thDispose') }}</dt><dd>{{ selected.dispose_name || '未标注' }}</dd></div>
+            <div class="dw-line"><dt>{{ t('patrol.thTime') }}</dt><dd class="mono">{{ shortTime(selected.risk_time) }}</dd></div>
+            <div class="dw-line"><dt>{{ t('patrol.lon') }}</dt><dd class="mono">{{ num(selected.longitude, 6) }}</dd></div>
+            <div class="dw-line"><dt>{{ t('patrol.lat') }}</dt><dd class="mono">{{ num(selected.latitude, 6) }}</dd></div>
+            <div class="dw-line"><dt>{{ t('patrol.riskId') }}</dt><dd class="mono small">{{ selected.risk_id }}</dd></div>
           </dl>
 
-          <div class="dw-sub">实拍图</div>
+          <div class="dw-sub">{{ t('patrol.photoTitle') }}</div>
           <div class="dw-img">
             <img
               v-if="selected.image_url && !imgError[selected.risk_id]"
               :src="selected.image_url"
-              :alt="`${selected.road_name} ${selected.stake} ${selected.type_name} 实拍图`"
+              :alt="t('patrol.photoAlt', { road: selected.road_name, stake: selected.stake, type: selected.type_name })"
               loading="lazy"
               referrerpolicy="no-referrer"
               @error="markImgError(selected.risk_id)"
@@ -508,22 +515,22 @@ onBeforeUnmount(() => {
                 <rect x="3" y="4" width="18" height="16" rx="2" stroke="currentColor" stroke-width="1.6" />
                 <path d="M3 16l4.5-4.5L12 16l3-3 6 6" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" />
               </svg>
-              <span>{{ selected.image_url ? '图片加载失败（可能是外链过期或无网络）' : '该记录没有实拍图' }}</span>
+              <span>{{ selected.image_url ? t('patrol.photoFailed') : t('patrol.photoNone') }}</span>
             </div>
           </div>
           <a
             v-if="selected.image_url && !imgError[selected.risk_id]"
             class="dw-link" :href="selected.image_url" target="_blank" rel="noopener noreferrer"
-          >在新窗口查看原图</a>
+          >{{ t('patrol.photoOpen') }}</a>
 
-          <button class="btn btn-primary btn-sm dw-ask" @click="askSelected">问诊该病害</button>
-          <p class="dw-hint muted">问诊会带上该记录的路段、桩号与病种，跳转到「病害问诊」页。</p>
+          <button class="btn btn-primary btn-sm dw-ask" @click="askSelected">{{ t('patrol.askThis') }}</button>
+          <p class="dw-hint muted">{{ t('patrol.askThisHint') }}</p>
         </div>
       </aside>
     </div>
 
     <p class="page-foot muted">
-      数据来源：BVR 巡查库（租户 <span class="mono">{{ tenantCode }}</span> · {{ tenantName }}）· 地图为等比例经纬度散点自绘，非真实底图。
+      {{ t('patrol.mapFootSource', { tenant: tenantCode, name: tenantName }) }}{{ t('patrol.mapFootNote') }}
     </p>
   </div>
 </template>

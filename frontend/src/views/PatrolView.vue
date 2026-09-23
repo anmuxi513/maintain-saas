@@ -11,6 +11,7 @@ import { ref, computed, onMounted, onBeforeUnmount, watch } from 'vue'
 import { useRoute, useRouter } from 'vue-router'
 
 import { API_BASE as API } from '../apiBase'
+import { bizT as t } from '../i18n/business'
 const route = useRoute()
 const router = useRouter()
 
@@ -53,21 +54,26 @@ const shortTime = (t) => (t ? String(t).replace('T', ' ').slice(0, 16) : '—')
 const shortDate = (t) => (t ? String(t).replace('T', ' ').slice(0, 10) : '—')
 
 const LEVELS = [
-  { k: 1, name: '轻', color: '#16a34a' },
-  { k: 2, name: '中', color: '#f59e0b' },
-  { k: 3, name: '重', color: '#dc2626' },
+  { k: 1, color: '#16a34a' },
+  { k: 2, color: '#f59e0b' },
+  { k: 3, color: '#dc2626' },
 ]
-const UNKNOWN_LEVEL = { k: -1, name: '未知', color: '#94a3b8' }
+const UNKNOWN_LEVEL = { k: -1, color: '#94a3b8' }
+/* 等级名走词条（切语言响应式生效）；键名与颜色保持纯数据 */
+const LEVEL_KEYS = { 1: 'patrol.level1', 2: 'patrol.level2', 3: 'patrol.level3' }
+const levelName = (k) => t(LEVEL_KEYS[Number(k)] || 'patrol.levelUnknown')
 function levelMeta(k) {
-  return LEVELS.find((l) => l.k === Number(k)) || UNKNOWN_LEVEL
+  const hit = LEVELS.find((l) => l.k === Number(k)) || UNKNOWN_LEVEL
+  return { k: hit.k, color: hit.color, name: levelName(hit.k) }
 }
 const CAT_COLORS = ['#1e40af', '#3b82f6', '#16a34a', '#f59e0b', '#94a3b8', '#8b5cf6', '#0ea5e9']
-const PRICE_SOURCE = {
-  tenant_case: '本租户案例价',
-  tenant: '本租户合同清单',
-  public: '公共清单价',
+/* 价格来源 code 是后端数据，展示文案走词条 */
+const PRICE_SOURCE_KEYS = {
+  tenant_case: 'patrol.priceTenantCase',
+  tenant: 'patrol.priceTenantContract',
+  public: 'patrol.pricePublic',
 }
-const priceSourceLabel = (s) => PRICE_SOURCE[s] || (s ? String(s) : '—')
+const priceSourceLabel = (s) => (PRICE_SOURCE_KEYS[s] ? t(PRICE_SOURCE_KEYS[s]) : (s ? String(s) : '—'))
 
 /* ============================================================
    1. 租户选择（默认 hneg，跨页记住）
@@ -109,11 +115,11 @@ function onTenantChange() {
   router.replace({ path: route.path, query: { ...route.query, tenant: tenantCode.value } })
 }
 
-/* 子导航（三页一致） */
+/* 子导航（三页一致）—— 名称走词条 */
 const subNav = [
-  { name: '看板', path: '/patrol' },
-  { name: '热区地图', path: '/patrol/map' },
-  { name: '病害问诊', path: '/patrol/ask' },
+  { key: 'patrol.navBoard', path: '/patrol' },
+  { key: 'patrol.navMap', path: '/patrol/map' },
+  { key: 'patrol.navAsk', path: '/patrol/ask' },
 ]
 const navQuery = computed(() => (tenantCode.value ? { tenant: tenantCode.value } : {}))
 const subNavTo = (p) => ({ path: p, query: navQuery.value })
@@ -137,7 +143,7 @@ const potholeInfo = computed(() => (overview.value || {}).pothole || { count: 0,
 const timeRange = computed(() => (overview.value || {}).time_range || { from: '', to: '' })
 const timeRangeText = computed(() => {
   const r = timeRange.value
-  if (!r.from && !r.to) return '无数据'
+  if (!r.from && !r.to) return t('patrol.timeNoData')
   return `${shortDate(r.from)} ~ ${shortDate(r.to)}`
 })
 const potholeAmount = computed(() =>
@@ -180,7 +186,7 @@ async function loadDashboard() {
 
 async function refreshAll() {
   await Promise.all([loadTenants(), loadDashboard(), loadPoints()])
-  if (!error.value) showToast('已刷新 BVR 巡查数据')
+  if (!error.value) showToast(t('patrol.toastRefreshed'))
 }
 
 /* ============================================================
@@ -281,22 +287,22 @@ const categorySegs = computed(() => {
   const items = keep
     .filter((k) => named.some((x) => x.key === k))
     .map((k) => named.find((x) => x.key === k))
-  if (other > 0) items.push({ key: '其他', label: '其他（未分类 / 图片质量等）', n: other })
+  if (other > 0) items.push({ key: '其他', label: t('patrol.otherLabel'), n: other })
   return stackGeom(items.map((it, i) => ({ ...it, color: CAT_COLORS[i % CAT_COLORS.length] })), fullW.value)
 })
 
 const disposeSegs = computed(() => {
   const dictName = (code) => {
     const hit = disposeDict.value.find((d) => String(d.code) === String(code))
-    return hit ? hit.name : `处置 ${code}`
+    return hit ? hit.name : t('patrol.disposeCode', { code })
   }
   const items = ((overview.value || {}).by_dispose || [])
     .filter((d) => Number(d.n || 0) > 0)
     .map((d, i) => {
-      const isNull = d.k === '未标注'
+      const isNull = d.k === '未标注' // 空处置值：后端原值，仅用于判定，不翻译
       return {
         key: String(d.k),
-        label: isNull ? '未标注' : dictName(d.k),
+        label: isNull ? t('patrol.unlabeled') : dictName(d.k),
         n: Number(d.n),
         color: isNull ? '#cbd5e1' : CAT_COLORS[i % CAT_COLORS.length],
         filter: isNull ? '' : String(d.k),
@@ -384,30 +390,32 @@ const hovCat = ref(null)
 /* 堆叠条 hover 文案（用固定提示条展示，避免与图例重叠） */
 const levelTipText = computed(() => {
   const s = levelSegs.value.segs.find((x) => x.key === hovLevel.value)
-  return s ? `${s.label} · ${int(s.n)} 条（${s.pct.toFixed(1)}%） · 点击筛选明细` : ''
+  return s ? t('patrol.levelTip', { label: s.label, n: int(s.n), pct: s.pct.toFixed(1) }) : ''
 })
 const disposeTipText = computed(() => {
   const s = disposeSegs.value.segs.find((x) => x.key === hovDispose.value)
   if (!s) return ''
-  return `${s.label} · ${int(s.n)} 条（${s.pct.toFixed(1)}%）${s.filter ? ' · 点击筛选明细' : ' · 该值（空处置）不支持服务端筛选'}`
+  const key = s.filter ? 'patrol.disposeTip' : 'patrol.disposeTipNoFilter'
+  return t(key, { label: s.label, n: int(s.n), pct: s.pct.toFixed(1) })
 })
 const catTipText = computed(() => {
   const s = categorySegs.value.segs.find((x) => x.key === hovCat.value)
   if (!s) return ''
-  return `${s.label} · ${int(s.n)} 条（${s.pct.toFixed(1)}%）${s.types ? ` · ${s.types} 个病种` : ''}`
+  const key = s.types ? 'patrol.catTipTypes' : 'patrol.catTip'
+  return t(key, { label: s.label, n: int(s.n), pct: s.pct.toFixed(1), types: s.types })
 })
 
 const roadTip = computed(() => {
   const hit = roadChart.value.rows.find((r) => r.i === hovRoad.value)
   if (!hit) return null
   const pct = riskTotal.value ? ((Number(hit.n) / riskTotal.value) * 100).toFixed(1) : '0.0'
-  return { x: Math.min(Math.max(hit.x + hit.len, 78), chartW.value - 78), y: hit.rowTop, text: `${hit.k} · ${int(hit.n)} 条（占比 ${pct}%）` }
+  return { x: Math.min(Math.max(hit.x + hit.len, 78), chartW.value - 78), y: hit.rowTop, text: t('patrol.shareTip', { label: hit.k, n: int(hit.n), pct }) }
 })
 const typeTip = computed(() => {
   const hit = typeChart.value.rows.find((r) => r.i === hovType.value)
   if (!hit) return null
   const pct = riskTotal.value ? ((Number(hit.n) / riskTotal.value) * 100).toFixed(1) : '0.0'
-  return { x: Math.min(Math.max(hit.x + hit.len, 90), chartW.value - 90), y: hit.rowTop, text: `${hit.name} · ${int(hit.n)} 条（占比 ${pct}%）` }
+  return { x: Math.min(Math.max(hit.x + hit.len, 90), chartW.value - 90), y: hit.rowTop, text: t('patrol.shareTip', { label: hit.name, n: int(hit.n), pct }) }
 })
 const lineTip = computed(() => {
   const pts = dailySeries.value.points
@@ -417,7 +425,7 @@ const lineTip = computed(() => {
   return {
     x: Math.min(Math.max(hit.x, 80), W - 80),
     y: Math.max(hit.y - 10, 12),
-    text: `${hit.date} · ${int(hit.n)} 条${hit.anomaly ? ' · 异常日（超均值 2 倍）' : ''}`,
+    text: t(hit.anomaly ? 'patrol.lineTipAnomaly' : 'patrol.lineTip', { date: hit.date, n: int(hit.n) }),
   }
 })
 function onLineMove(e) {
@@ -448,7 +456,8 @@ const roadOptions = computed(() => ((overview.value || {}).by_road || []))
 const typeOptions = computed(() => ((overview.value || {}).by_type || []))
 const levelOptions = computed(() => {
   const src = ((overview.value || {}).by_level || []).map((d) => Number(d.k))
-  return LEVELS.filter((l) => src.includes(l.k)).concat(src.includes(-1) ? [UNKNOWN_LEVEL] : [])
+  const items = LEVELS.filter((l) => src.includes(l.k)).concat(src.includes(-1) ? [UNKNOWN_LEVEL] : [])
+  return items.map((l) => ({ k: l.k, name: levelMeta(l.k).name }))
 })
 const disposeOptions = computed(() =>
   (disposeDict.value || []).map((d) => ({ code: String(d.code), name: d.name })),
@@ -456,25 +465,25 @@ const disposeOptions = computed(() =>
 const filterChips = computed(() => {
   const f = filters.value
   const out = []
-  if (f.road) out.push({ k: 'road', text: `路段 ${f.road}` })
-  if (f.level) out.push({ k: 'level', text: `等级 ${levelMeta(f.level).name}` })
+  if (f.road) out.push({ k: 'road', text: t('patrol.filterChipRoad', { v: f.road }) })
+  if (f.level) out.push({ k: 'level', text: t('patrol.filterChipLevel', { v: levelMeta(f.level).name }) })
   if (f.riskType) {
-    const t = typeOptions.value.find((x) => String(x.k) === String(f.riskType))
-    out.push({ k: 'riskType', text: `病种 ${t ? t.name : f.riskType}` })
+    const hit = typeOptions.value.find((x) => String(x.k) === String(f.riskType))
+    out.push({ k: 'riskType', text: t('patrol.filterChipType', { v: hit ? hit.name : f.riskType }) })
   }
   if (f.dispose) {
     const d = disposeOptions.value.find((x) => x.code === f.dispose)
-    out.push({ k: 'dispose', text: `处置 ${d ? d.name : f.dispose}` })
+    out.push({ k: 'dispose', text: t('patrol.filterChipDispose', { v: d ? d.name : f.dispose }) })
   }
-  if (f.keyword) out.push({ k: 'keyword', text: `关键字 ${f.keyword}` })
+  if (f.keyword) out.push({ k: 'keyword', text: t('patrol.filterChipKeyword', { v: f.keyword }) })
   return out
 })
 const pageCount = computed(() => Math.max(1, Math.ceil(pointsTotal.value / PAGE_SIZE)))
 const rangeText = computed(() => {
-  if (!pointsTotal.value) return '0 条'
+  if (!pointsTotal.value) return t('patrol.zeroItems')
   const from = page.value * PAGE_SIZE + 1
   const to = Math.min(pointsTotal.value, (page.value + 1) * PAGE_SIZE)
-  return `第 ${from}-${to} 条 / 共 ${int(pointsTotal.value)} 条`
+  return t('patrol.rangeText', { from, to, total: int(pointsTotal.value) })
 })
 
 async function loadPoints() {
@@ -521,7 +530,7 @@ watch(page, () => loadPoints())
 function applyFilter(k, v, label) {
   const cur = filters.value[k]
   filters.value[k] = String(cur) === String(v) ? '' : v
-  if (filters.value[k]) showToast(`明细已按「${label}」筛选`)
+  if (filters.value[k]) showToast(t('patrol.toastFiltered', { label }))
 }
 function clearFilter(k) {
   filters.value[k] = ''
@@ -530,17 +539,17 @@ function clearFilter(k) {
 function clearFilters() {
   filters.value = { road: '', level: '', riskType: '', dispose: '', keyword: '' }
   keywordInput.value = ''
-  showToast('已清空明细筛选')
+  showToast(t('patrol.toastCleared'))
 }
 function pickLevel(seg) {
-  applyFilter('level', String(seg.level), `等级 ${seg.label}`)
+  applyFilter('level', String(seg.level), t('patrol.filterChipLevel', { v: seg.label }))
 }
 function pickDispose(seg) {
   if (!seg.filter) {
-    showToast('「未标注」在 BVR 中是空处置值，服务端不支持该筛选，可改用路段 / 病种 / 关键字', 'warn')
+    showToast(t('patrol.toastUnlabeledNoFilter'), 'warn')
     return
   }
-  applyFilter('dispose', seg.filter, `处置 ${seg.label}`)
+  applyFilter('dispose', seg.filter, t('patrol.filterChipDispose', { v: seg.label }))
 }
 function focusDetail() {
   if (detailEl.value && detailEl.value.scrollIntoView) {
@@ -576,71 +585,71 @@ onBeforeUnmount(() => {
   <div class="pv-page">
     <!-- ==================== 顶部：子导航 + 租户 + 来源徽标 + 刷新 ==================== -->
     <header class="pv-head card">
-      <nav class="subnav" aria-label="巡查数据子导航">
+      <nav class="subnav" :aria-label="t('patrol.navAria')">
         <router-link
           v-for="n in subNav"
           :key="n.path"
           :to="subNavTo(n.path)"
           class="subnav-link"
           :class="{ active: route.path === n.path }"
-        >{{ n.name }}</router-link>
+        >{{ t(n.key) }}</router-link>
       </nav>
 
       <div class="head-right">
         <label class="tenant-pick">
-          <span class="tp-label">租户</span>
-          <select v-model="tenantCode" class="input sel" aria-label="选择租户" @change="onTenantChange">
+          <span class="tp-label">{{ t('patrol.tenant') }}</span>
+          <select v-model="tenantCode" class="input sel" :aria-label="t('patrol.tenantSelectAria')" @change="onTenantChange">
             <option v-if="!tenants.length" :value="tenantCode">{{ tenantName }}</option>
-            <option v-for="t in tenants" :key="t.code" :value="t.code">{{ t.name }}（{{ t.code }}）</option>
+            <option v-for="tn in tenants" :key="tn.code" :value="tn.code">{{ tn.name }}（{{ tn.code }}）</option>
           </select>
         </label>
-        <span class="badge badge-src">BVR 巡查数据</span>
-        <span class="range mono" :title="`数据时间范围（BVR 原始时间 UTC）${timeRange.from} ~ ${timeRange.to}`">
-          时间范围 {{ timeRangeText }}
+        <span class="badge badge-src">{{ t('patrol.sourceBadge') }}</span>
+        <span class="range mono" :title="t('patrol.timeRangeTitle', { from: timeRange.from, to: timeRange.to })">
+          {{ t('patrol.timeRange', { range: timeRangeText }) }}
         </span>
         <button class="btn btn-secondary btn-sm" :disabled="loading" @click="refreshAll">
-          {{ loading ? '刷新中…' : '刷新' }}
+          {{ loading ? t('patrol.refreshing') : t('patrol.refresh') }}
         </button>
       </div>
     </header>
 
     <div v-if="tenantsError" class="banner warn" role="alert">
-      租户列表加载失败：{{ tenantsError }}（可点「刷新」重试，当前仍按 {{ tenantCode }} 查询）
+      {{ t('patrol.tenantError', { msg: tenantsError, tenant: tenantCode }) }}
     </div>
 
     <!-- toast -->
     <div v-if="toast" class="toast" :class="toast.type" role="status" aria-live="polite">{{ toast.text }}</div>
 
     <!-- ==================== 指标卡 ==================== -->
-    <section class="metrics" aria-label="关键指标">
+    <section class="metrics" :aria-label="t('patrol.metricsAria')">
       <div class="metric card">
-        <div class="m-label">病害总数</div>
+        <div class="m-label">{{ t('patrol.metricTotal') }}</div>
         <div class="m-value">{{ int(riskTotal) }}</div>
         <div class="m-sub muted">
-          <template v-if="coverage">病种命名覆盖率 {{ coverage.coverage }}%（{{ int(coverage.named) }}/{{ int(coverage.total) }}）</template>
+          <template v-if="coverage">{{ t('patrol.coverage', { pct: coverage.coverage, named: int(coverage.named), total: int(coverage.total) }) }}</template>
           <template v-else>—</template>
         </div>
-        <div v-if="unknownDispose" class="m-sub muted">未标注处置 {{ int(unknownDispose) }} 条</div>
+        <div v-if="unknownDispose" class="m-sub muted">{{ t('patrol.unlabeledDisposeCount', { n: int(unknownDispose) }) }}</div>
       </div>
       <div class="metric card">
-        <div class="m-label">待修坑槽面积</div>
+        <div class="m-label">{{ t('patrol.metricPendingArea') }}</div>
         <div class="m-value">{{ num(potholeInfo.pending_area) }}<span class="m-unit">㎡</span></div>
-        <div class="m-sub muted">坑槽 {{ int(potholeInfo.count) }} 处 · 已修 {{ num(potholeInfo.repaired_area) }} ㎡</div>
+        <div class="m-sub muted">{{ t('patrol.potholeSummary', { n: int(potholeInfo.count), area: num(potholeInfo.repaired_area) }) }}</div>
       </div>
       <div class="metric card">
-        <div class="m-label">待修造价（估算）</div>
-        <div class="m-value">{{ int(Math.round(potholeAmount)) }}<span class="m-unit">元</span></div>
+        <div class="m-label">{{ t('patrol.metricCost') }}</div>
+        <div class="m-value">{{ int(Math.round(potholeAmount)) }}<span class="m-unit">{{ t('patrol.yuan') }}</span></div>
         <div class="m-sub muted">
           <template v-if="potholeUnitPrice">
-            单价 {{ potholeUnitPrice.price }} 元/{{ potholeUnitPrice.unit }} · {{ priceSourceLabel(potholeUnitPrice.source) }}
+            {{ t('patrol.unitPriceLine', { price: potholeUnitPrice.price, unit: potholeUnitPrice.unit, source: priceSourceLabel(potholeUnitPrice.source) }) }}
           </template>
-          <template v-else>未匹配到单价</template>
+          <template v-else>{{ t('patrol.noUnitPrice') }}</template>
         </div>
       </div>
       <div class="metric card">
-        <div class="m-label">巡查任务数</div>
+        <div class="m-label">{{ t('patrol.metricTask') }}</div>
         <div class="m-value">{{ int(checkTask) }}</div>
-        <div class="m-sub muted">近 60 天病害日均 {{ int(avgDaily) }} 条</div>
+        <div class="m-sub muted">{{ t('patrol.dailyAvg', { n: int(avgDaily) }) }}</div>
       </div>
     </section>
 
@@ -656,22 +665,22 @@ onBeforeUnmount(() => {
 
         <!-- 错误态（可重试） -->
         <div v-else-if="error" class="state-box err" role="alert">
-          <p class="state-title">看板数据加载失败</p>
+          <p class="state-title">{{ t('patrol.dashboardError') }}</p>
           <p class="state-sub">{{ error }}</p>
           <button class="btn btn-primary btn-sm" :disabled="loading" @click="refreshAll">
-            {{ loading ? '重试中…' : '重试' }}
+            {{ loading ? t('patrol.retrying') : t('patrol.retry') }}
           </button>
         </div>
 
         <!-- 空态 -->
         <div v-else-if="!hasData" class="state-box">
-          <p class="state-title">该租户暂无巡查病害数据</p>
+          <p class="state-title">{{ t('patrol.emptyTitle') }}</p>
           <p class="state-sub">
-            租户 <span class="mono">{{ tenantCode }}</span>（{{ tenantName }}）在 BVR 巡查库中没有病害记录。<br />
-            可切换租户，或换用 <router-link :to="{ path: '/patrol/ask', query: navQuery }">病害问诊</router-link> 直接按 ID 问诊。
+            {{ t('patrol.emptyBody', { tenant: tenantCode, name: tenantName }) }}<br />
+            {{ t('patrol.emptySwitch') }} <router-link :to="{ path: '/patrol/ask', query: navQuery }">{{ t('patrol.navAsk') }}</router-link> {{ t('patrol.emptyDiagnoseAfter') }}
           </p>
           <button class="btn btn-secondary btn-sm" :disabled="loading" @click="refreshAll">
-            {{ loading ? '刷新中…' : '重新加载' }}
+            {{ loading ? t('patrol.refreshing') : t('patrol.reload') }}
           </button>
         </div>
 
@@ -681,12 +690,12 @@ onBeforeUnmount(() => {
             <!-- ① 按路段 TOP10 -->
             <div class="card chart-card">
               <div class="chart-head">
-                <h3 class="chart-title">按路段 TOP10</h3>
-                <span class="chart-hint muted">点条 → 筛选明细</span>
+                <h3 class="chart-title">{{ t('patrol.chartRoadTop10') }}</h3>
+                <span class="chart-hint muted">{{ t('patrol.clickBarHint') }}</span>
               </div>
               <div class="chart-wrap" :style="{ height: roadChart.height + 'px' }" @mouseleave="hovRoad = null">
-                <svg class="chart" :width="chartW" :height="roadChart.height" role="img" aria-label="按路段病害数量横向条形图">
-                  <g v-for="r in roadChart.rows" :key="r.k" @mouseenter="hovRoad = r.i" @click="applyFilter('road', r.k, `路段 ${r.k}`); focusDetail()">
+                <svg class="chart" :width="chartW" :height="roadChart.height" role="img" :aria-label="t('patrol.roadBarAria')">
+                  <g v-for="r in roadChart.rows" :key="r.k" @mouseenter="hovRoad = r.i" @click="applyFilter('road', r.k, t('patrol.filterChipRoad', { v: r.k })); focusDetail()">
                     <rect :x="0" :y="r.y - 4" :width="chartW" :height="BAR.rowH" fill="transparent" />
                     <rect x="0" :y="r.y - 4" :width="chartW" :height="BAR.rowH" :fill="hovRoad === r.i ? 'rgba(30,64,175,0.06)' : 'transparent'" />
                     <text class="lb" x="0" :y="r.y + 11">{{ r.k }}</text>
@@ -705,12 +714,12 @@ onBeforeUnmount(() => {
             <!-- ② 按病种 TOP10 -->
             <div class="card chart-card">
               <div class="chart-head">
-                <h3 class="chart-title">按病种 TOP10</h3>
-                <span class="chart-hint muted">点条 → 筛选明细</span>
+                <h3 class="chart-title">{{ t('patrol.chartTypeTop10') }}</h3>
+                <span class="chart-hint muted">{{ t('patrol.clickBarHint') }}</span>
               </div>
               <div class="chart-wrap" :style="{ height: typeChart.height + 'px' }" @mouseleave="hovType = null">
-                <svg class="chart" :width="chartW" :height="typeChart.height" role="img" aria-label="按病种病害数量横向条形图">
-                  <g v-for="r in typeChart.rows" :key="r.k" @mouseenter="hovType = r.i" @click="applyFilter('riskType', r.k, `病种 ${r.label}`); focusDetail()">
+                <svg class="chart" :width="chartW" :height="typeChart.height" role="img" :aria-label="t('patrol.typeBarAria')">
+                  <g v-for="r in typeChart.rows" :key="r.k" @mouseenter="hovType = r.i" @click="applyFilter('riskType', r.k, t('patrol.filterChipType', { v: r.label })); focusDetail()">
                     <rect x="0" :y="r.y - 4" :width="chartW" :height="BAR.rowH" fill="transparent" />
                     <rect x="0" :y="r.y - 4" :width="chartW" :height="BAR.rowH" :fill="hovType === r.i ? 'rgba(30,64,175,0.06)' : 'transparent'" />
                     <text class="lb" x="0" :y="r.y + 11">{{ r.label }}</text>
@@ -729,12 +738,12 @@ onBeforeUnmount(() => {
             <!-- ③ 按等级堆叠条 -->
             <div class="card chart-card">
               <div class="chart-head">
-                <h3 class="chart-title">按等级构成</h3>
-                <span class="chart-hint muted">点色块 → 筛选明细</span>
+                <h3 class="chart-title">{{ t('patrol.chartByLevel') }}</h3>
+                <span class="chart-hint muted">{{ t('patrol.clickSegHint') }}</span>
               </div>
               <div class="stack-wrap">
-                <div class="tipbar" :class="{ on: !!levelTipText }">{{ levelTipText || '把鼠标移到色块上看占比；点击色块按等级筛选明细' }}</div>
-                <svg class="chart" :width="fullW" height="34" role="img" aria-label="按病害等级构成堆叠条">
+                <div class="tipbar" :class="{ on: !!levelTipText }">{{ levelTipText || t('patrol.levelTipHint') }}</div>
+                <svg class="chart" :width="fullW" height="34" role="img" :aria-label="t('patrol.levelStackAria')">
                   <g v-for="s in levelSegs.segs" :key="s.key" @mouseenter="hovLevel = s.key" @mouseleave="hovLevel = null" @click="pickLevel(s); focusDetail()">
                     <rect :x="s.x" y="4" :width="s.w" height="24" :fill="s.color" :opacity="hovLevel && hovLevel !== s.key ? 0.45 : 1" class="seg-click" />
                   </g>
@@ -753,14 +762,14 @@ onBeforeUnmount(() => {
             <!-- ④ 按日趋势折线 -->
             <div class="card chart-card">
               <div class="chart-head">
-                <h3 class="chart-title">按日病害趋势（近 60 天）</h3>
+                <h3 class="chart-title">{{ t('patrol.chartDailyTrend') }}</h3>
                 <span class="chart-hint muted">
-                  均值 {{ int(dailySeries.mean) }} 条/日
-                  <template v-if="dailySeries.anomalies"> · 异常日 <strong class="danger">{{ dailySeries.anomalies }}</strong></template>
+                  {{ t('patrol.dailyAvgHint', { n: int(dailySeries.mean) }) }}
+                  <template v-if="dailySeries.anomalies"><strong class="danger">{{ t('patrol.anomalyDays', { n: dailySeries.anomalies }) }}</strong></template>
                 </span>
               </div>
               <div class="chart-wrap" :style="{ height: dailySeries.height + 'px' }" @mouseleave="hovLine = null">
-                <svg class="chart" :width="chartW" :height="dailySeries.height" role="img" aria-label="按日病害数量折线图">
+                <svg class="chart" :width="chartW" :height="dailySeries.height" role="img" :aria-label="t('patrol.dailyLineAria')">
                   <g>
                     <line v-for="(t, gi) in yTicks" :key="'g' + gi" :x1="LINE.padLeft" :x2="chartW - LINE.padRight" :y1="t.y" :y2="t.y" class="grid" />
                     <text v-for="(t, yi) in yTicks" :key="'y' + yi" class="ax" :x="LINE.padLeft - 6" :y="t.y + 4" text-anchor="end">{{ t.v }}</text>
@@ -790,14 +799,14 @@ onBeforeUnmount(() => {
           <!-- ---------- 结构构成（类别 / 处置） ---------- -->
           <section class="card stack-card">
             <div class="chart-head">
-              <h3 class="chart-title">结构构成</h3>
-              <span class="chart-hint muted">占比按病害条数计算（勾选筛选可直接改明细）</span>
+              <h3 class="chart-title">{{ t('patrol.structure') }}</h3>
+              <span class="chart-hint muted">{{ t('patrol.structureHint') }}</span>
             </div>
 
             <div class="stack-block">
-              <div class="stack-label">按类别</div>
-              <div class="tipbar" :class="{ on: !!catTipText }">{{ catTipText || '类别占比（服务端无类别筛选参数，看进度量用）' }}</div>
-              <svg class="chart" :width="fullW" height="26" role="img" aria-label="按类别构成堆叠条">
+              <div class="stack-label">{{ t('patrol.byCategory') }}</div>
+              <div class="tipbar" :class="{ on: !!catTipText }">{{ catTipText || t('patrol.categoryTipHint') }}</div>
+              <svg class="chart" :width="fullW" height="26" role="img" :aria-label="t('patrol.categoryStackAria')">
                 <g v-for="s in categorySegs.segs" :key="s.key" @mouseenter="hovCat = s.key" @mouseleave="hovCat = null">
                   <rect :x="s.x" y="2" :width="s.w" height="22" :fill="s.color" :opacity="hovCat && hovCat !== s.key ? 0.45 : 1" class="seg" />
                 </g>
@@ -808,15 +817,15 @@ onBeforeUnmount(() => {
                   <span class="lg-name">{{ s.label }}</span>
                   <span class="lg-num mono">{{ int(s.n) }}</span>
                   <span class="lg-pct muted">{{ s.pct.toFixed(1) }}%</span>
-                  <span v-if="s.types" class="lg-pct muted">（{{ s.types }} 种）</span>
+                  <span v-if="s.types" class="lg-pct muted">{{ t('patrol.typesCount', { n: s.types }) }}</span>
                 </li>
               </ul>
             </div>
 
             <div class="stack-block">
-              <div class="stack-label">按处置状态</div>
-              <div class="tipbar" :class="{ on: !!disposeTipText }">{{ disposeTipText || '点击色块按处置状态筛选明细（「未标注」为空值，不支持筛选）' }}</div>
-              <svg class="chart" :width="fullW" height="26" role="img" aria-label="按处置状态构成堆叠条">
+              <div class="stack-label">{{ t('patrol.byDispose') }}</div>
+              <div class="tipbar" :class="{ on: !!disposeTipText }">{{ disposeTipText || t('patrol.disposeTipHint') }}</div>
+              <svg class="chart" :width="fullW" height="26" role="img" :aria-label="t('patrol.disposeStackAria')">
                 <g v-for="s in disposeSegs.segs" :key="s.key" @mouseenter="hovDispose = s.key" @mouseleave="hovDispose = null" @click="pickDispose(s); focusDetail()">
                   <rect :x="s.x" y="2" :width="s.w" height="22" :fill="s.color" :opacity="hovDispose && hovDispose !== s.key ? 0.45 : 1" class="seg-click" />
                 </g>
@@ -835,25 +844,25 @@ onBeforeUnmount(() => {
           <!-- ---------- 坑槽待修造价表 ---------- -->
           <section class="card tbl-card">
             <div class="chart-head">
-              <h3 class="chart-title">坑槽待修造价（按路段）</h3>
+              <h3 class="chart-title">{{ t('patrol.potholeTitle') }}</h3>
               <span class="chart-hint muted">
-                合计待修 {{ num(potholeInfo.pending_area) }} ㎡ · 估算 {{ num(potholeAmount) }} 元
+                {{ t('patrol.potholeTotal', { area: num(potholeInfo.pending_area), amount: num(potholeAmount) }) }}
               </span>
             </div>
             <div v-if="!pothole.length" class="state-box mini">
-              该租户暂无坑槽日报数据。
+              {{ t('patrol.potholeEmpty') }}
             </div>
             <div v-else class="table-wrap">
               <table class="table pv-table">
                 <thead>
                   <tr>
-                    <th>路段</th><th class="ta-r">天数</th><th class="ta-r">坑槽数</th><th class="ta-r">面积(㎡)</th>
-                    <th class="ta-r">已修(㎡)</th><th class="ta-r">待修(㎡)</th><th class="ta-r">单价(元)</th>
-                    <th class="ta-r">预估金额(元)</th><th>价格来源</th>
+                    <th>{{ t('patrol.thRoad') }}</th><th class="ta-r">{{ t('patrol.thDays') }}</th><th class="ta-r">{{ t('patrol.thPotholeCount') }}</th><th class="ta-r">{{ t('patrol.thArea') }}</th>
+                    <th class="ta-r">{{ t('patrol.thRepaired') }}</th><th class="ta-r">{{ t('patrol.thPending') }}</th><th class="ta-r">{{ t('patrol.thUnitPrice') }}</th>
+                    <th class="ta-r">{{ t('patrol.thAmount') }}</th><th>{{ t('patrol.thPriceSource') }}</th>
                   </tr>
                 </thead>
                 <tbody>
-                  <tr v-for="it in pothole" :key="it.road_name" class="row-click" @click="applyFilter('road', it.road_name, `路段 ${it.road_name}`); focusDetail()">
+                  <tr v-for="it in pothole" :key="it.road_name" class="row-click" @click="applyFilter('road', it.road_name, t('patrol.filterChipRoad', { v: it.road_name })); focusDetail()">
                     <td><strong>{{ it.road_name }}</strong></td>
                     <td class="ta-r mono">{{ it.days }}</td>
                     <td class="ta-r mono">{{ int(it.count) }}</td>
@@ -861,7 +870,7 @@ onBeforeUnmount(() => {
                     <td class="ta-r mono">{{ num(it.repaired_area) }}</td>
                     <td class="ta-r mono">{{ num(it.pending_area) }}</td>
                     <td class="ta-r mono">{{ it.unit_price ? it.unit_price + ' / ' + (it.unit || '') : '—' }}</td>
-                    <td class="ta-r mono"><strong>{{ it.amount === null || it.amount === undefined ? '待踏勘' : num(it.amount) }}</strong></td>
+                    <td class="ta-r mono"><strong>{{ it.amount === null || it.amount === undefined ? t('patrol.pendingSurvey') : num(it.amount) }}</strong></td>
                     <td>
                       <span class="badge" :class="it.price_source === 'tenant_case' ? 'badge-success' : (it.price_source === 'tenant' ? 'badge-running' : 'badge-warning')">
                         {{ priceSourceLabel(it.price_source) }}
@@ -872,40 +881,40 @@ onBeforeUnmount(() => {
               </table>
             </div>
             <p class="foot-note muted">
-              金额 = 待修面积 × 单价（细目 B202-3-1）；单价来源标注见「价格来源」列，仅供估算，不作为结算依据。
+              {{ t('patrol.potholeNote') }}
             </p>
           </section>
 
           <!-- ---------- 明细表 ---------- -->
           <section ref="detailEl" class="card tbl-card">
             <div class="chart-head">
-              <h3 class="chart-title">病害明细</h3>
-              <span class="chart-hint muted">时间为 BVR 原始时间（UTC）；关键字匹配 路段 / 桩号</span>
+              <h3 class="chart-title">{{ t('patrol.detailTitle') }}</h3>
+              <span class="chart-hint muted">{{ t('patrol.detailHint') }}</span>
             </div>
 
             <div class="filter-row">
-              <select v-model="filters.road" class="input sel" aria-label="按路段筛选">
-                <option value="">全部路段</option>
+              <select v-model="filters.road" class="input sel" :aria-label="t('patrol.filterRoadAria')">
+                <option value="">{{ t('patrol.allRoads') }}</option>
                 <option v-for="r in roadOptions" :key="r.k" :value="r.k">{{ r.k }}（{{ int(r.n) }}）</option>
               </select>
-              <select v-model="filters.level" class="input sel" aria-label="按等级筛选">
-                <option value="">全部等级</option>
+              <select v-model="filters.level" class="input sel" :aria-label="t('patrol.filterLevelAria')">
+                <option value="">{{ t('patrol.allLevels') }}</option>
                 <option v-for="l in levelOptions" :key="l.k" :value="String(l.k)">{{ l.name }}</option>
               </select>
-              <select v-model="filters.riskType" class="input sel wide" aria-label="按病种筛选">
-                <option value="">全部病种</option>
-                <option v-for="t in typeOptions" :key="t.k" :value="String(t.k)">{{ t.name }}（{{ int(t.n) }}）</option>
+              <select v-model="filters.riskType" class="input sel wide" :aria-label="t('patrol.filterTypeAria')">
+                <option value="">{{ t('patrol.allTypes') }}</option>
+                <option v-for="ty in typeOptions" :key="ty.k" :value="String(ty.k)">{{ ty.name }}（{{ int(ty.n) }}）</option>
               </select>
-              <select v-model="filters.dispose" class="input sel" aria-label="按处置状态筛选">
-                <option value="">全部处置</option>
+              <select v-model="filters.dispose" class="input sel" :aria-label="t('patrol.filterDisposeAria')">
+                <option value="">{{ t('patrol.allDispose') }}</option>
                 <option v-for="d in disposeOptions" :key="d.code" :value="d.code">{{ d.name }}</option>
               </select>
-              <input v-model="keywordInput" class="input kw" type="text" placeholder="路段 / 桩号关键字，如 S71_K199" aria-label="关键字" />
+              <input v-model="keywordInput" class="input kw" type="text" :placeholder="t('patrol.keywordPlaceholder')" :aria-label="t('patrol.keywordAria')" />
               <span v-if="filterChips.length" class="chips">
-                <button v-for="c in filterChips" :key="c.k" class="chip" title="点击取消该筛选" @click="clearFilter(c.k)">
+                <button v-for="c in filterChips" :key="c.k" class="chip" :title="t('patrol.chipRemove')" @click="clearFilter(c.k)">
                   {{ c.text }} <span class="chip-x">×</span>
                 </button>
-                <button class="link-btn" @click="clearFilters">清空</button>
+                <button class="link-btn" @click="clearFilters">{{ t('patrol.clear') }}</button>
               </span>
             </div>
 
@@ -914,16 +923,16 @@ onBeforeUnmount(() => {
             </div>
 
             <div v-else-if="pointsError" class="state-box err" role="alert">
-              <p class="state-title">明细加载失败</p>
+              <p class="state-title">{{ t('patrol.detailError') }}</p>
               <p class="state-sub">{{ pointsError }}</p>
               <button class="btn btn-primary btn-sm" :disabled="pointsLoading" @click="loadPoints">
-                {{ pointsLoading ? '重试中…' : '重试' }}
+                {{ pointsLoading ? t('patrol.retrying') : t('patrol.retry') }}
               </button>
             </div>
 
             <div v-else-if="!points.length" class="state-box mini">
-              没有符合当前筛选条件的病害记录。
-              <button v-if="filterChips.length" class="link-btn" @click="clearFilters">清空筛选</button>
+              {{ t('patrol.detailEmpty') }}
+              <button v-if="filterChips.length" class="link-btn" @click="clearFilters">{{ t('patrol.clearFilters') }}</button>
             </div>
 
             <template v-else>
@@ -931,8 +940,8 @@ onBeforeUnmount(() => {
                 <table class="table pv-table">
                   <thead>
                     <tr>
-                      <th class="c-time">时间</th><th>路段</th><th>桩号</th><th>病种</th>
-                      <th>等级</th><th>处置</th><th class="c-op">操作</th>
+                      <th class="c-time">{{ t('patrol.thTime') }}</th><th>{{ t('patrol.thRoad') }}</th><th>{{ t('patrol.thStake') }}</th><th>{{ t('patrol.thType') }}</th>
+                      <th>{{ t('patrol.thLevel') }}</th><th>{{ t('patrol.thDispose') }}</th><th class="c-op">{{ t('patrol.thAction') }}</th>
                     </tr>
                   </thead>
                   <tbody>
@@ -940,15 +949,15 @@ onBeforeUnmount(() => {
                       <td class="mono c-time">{{ shortTime(p.risk_time) }}</td>
                       <td>{{ p.road_name || '—' }}</td>
                       <td class="mono">{{ p.stake || '—' }}</td>
-                      <td>{{ p.type_name || '未映射' }}</td>
+                      <td>{{ p.type_name || t('patrol.unmapped') }}</td>
                       <td>
                         <span class="badge lv" :style="{ background: levelMeta(p.risk_level).color + '22', color: levelMeta(p.risk_level).color }">
                           {{ levelMeta(p.risk_level).name }}
                         </span>
                       </td>
-                      <td>{{ p.dispose_name || '未标注' }}</td>
+                      <td>{{ p.dispose_name || t('patrol.unlabeled') }}</td>
                       <td class="c-op">
-                        <button class="mini-btn" :title="`对 ${p.stake || p.road_name} 的${p.type_name}发起问诊`" @click="askPoint(p)">问诊</button>
+                        <button class="mini-btn" :title="t('patrol.askTitle', { place: p.stake || p.road_name || t('patrol.askFallbackPlace'), type: p.type_name })" @click="askPoint(p)">{{ t('patrol.ask') }}</button>
                       </td>
                     </tr>
                   </tbody>
@@ -958,16 +967,16 @@ onBeforeUnmount(() => {
               <div class="pager">
                 <span class="muted">{{ rangeText }}</span>
                 <span class="pager-gap"></span>
-                <button class="btn btn-secondary btn-sm" :disabled="pointsLoading || page <= 0" @click="page -= 1">上一页</button>
+                <button class="btn btn-secondary btn-sm" :disabled="pointsLoading || page <= 0" @click="page -= 1">{{ t('patrol.prevPage') }}</button>
                 <span class="mono page-now">{{ page + 1 }} / {{ int(pageCount) }}</span>
-                <button class="btn btn-secondary btn-sm" :disabled="pointsLoading || page >= pageCount - 1" @click="page += 1">下一页</button>
+                <button class="btn btn-secondary btn-sm" :disabled="pointsLoading || page >= pageCount - 1" @click="page += 1">{{ t('patrol.nextPage') }}</button>
               </div>
             </template>
           </section>
         </template>
 
         <p class="page-foot muted">
-          数据来源：BVR 巡查库（租户 <span class="mono">{{ tenantCode }}</span> · {{ tenantName }}）；造价为估算值，不作为工程量结算依据。
+          {{ t('patrol.footNote', { tenant: tenantCode, name: tenantName }) }}
         </p>
       </div>
     </div>

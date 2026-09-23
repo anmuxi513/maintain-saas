@@ -1,0 +1,23 @@
+/**
+ * 暗色主题下的「2D 栅格地图」轻度暗化（唯一一条规则）。
+ *
+ * 为什么需要单独一条 CSS：
+ *   2D（Slippy 俯视）渲染的是 OSM 栅格瓦片，走独立通路，**不经过**引擎自带的昼夜光照
+ *   （`globe3d/app/systems/MapTimeSystem.ts` 的夜间分支只影响 3D 的 GBuffer/Shading 通路），
+ *   所以「把地图时间设成夜间」对 2D 画面没有任何作用，暗色主题下 2D 地图依旧是亮的。
+ *
+ * 触发条件（由 `src/components/globe/globeAmbience.js` 的 `updateCanvasDim()` 负责）：
+ *   暗色主题 **且** `atoms.navigationMode === 2`（`NavigationMode.Slippy`）时才把
+ *   `globe-dim-2d` 加到 **canvas 元素本身**；3D 或浅色主题下会立即移除该类。
+ *
+ * 只作用于 `#canvas` 元素、不作用于宿主容器：
+ *   - HUD 浮层是 canvas 的**兄弟节点** ⇒ 不会被一起滤暗；
+ *   - 卡塔尔演示页会把 `#canvas` 搬进自己的 `.qd-map` 容器，类跟着元素走，仍然生效。
+ *
+ * 数值取向：**轻度、像"夜间底图"而不是"把画面压灰"** ——
+ *   只压亮度 + 略降饱和 + 微提对比，避免出现灰扑扑的雾感；
+ *   需要在真实浏览器里看观感时，只调这三个数即可（本文件是唯一的调参处）。
+ */
+#canvas.globe-dim-2d {
+  filter: brightness(0.72) saturate(0.85) contrast(1.05);
+}

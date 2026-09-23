@@ -1,6 +1,6 @@
 ---
 name: maintain-saas-deploy
-description: Use when the user asks to 生产环境部署 / deploy to production / 把最新代码部署到生产, or when asked to update the running production environment (maintain-ubuntu container) with the latest service code in the 养护管理模型 workspace (C:\Users\cc\Desktop\CC\养护管理模型).
+description: Use when the user asks to 部署 / 发布 / 更新线上环境 / 把最新代码放到测试环境或服务器 / deploy or update the maintain SaaS on the online test environment (121.5.114.184, https://bvr-test.xiangsu.work/maintain/) from the 养护管理模型 workspace (C:\Users\cc\Desktop\CC\养护管理模型). Covers both the online test environment release flow and the legacy local maintain-ubuntu container.
 ---
 
 # 养护管理 SaaS · 生产部署执行指南
@@ -14,7 +14,7 @@ description: Use when the user asks to 生产环境部署 / deploy to production
 
 ## 0.2 ★ 目标服务器的现行发布流程：**本地做好 → 一次上传 → 服务器 48 秒应用**
 
-该机是 BVR 生产机（Xeon 2.5GHz 16 核被业务占满、内核 3.10、无 swap），**绝不在服务器上构建/调优/跑长任务**（慢 20 倍以上）。
+该机是**我们的线上测试环境**（同时承载对方 BVR 侧的测试环境：Xeon 2.5GHz 16 核被业务占满、内核 3.10、无 swap），**绝不在服务器上构建/调优/跑长任务**（慢 20 倍以上）。
 标准流程（2026-09-17 实测）：
 
 ```
@@ -35,12 +35,47 @@ description: Use when the user asks to 生产环境部署 / deploy to production
    否则大 batch 会独占唯一槽位，一次 embed 拖到 34~155 秒，用户侧表现为"问答几分钟/网络错误"。
 3. **`docker restart` 不会重读 `--env-file`** —— 改 env 必须重建容器（用 `start-all.sh` 或 `apply-release.sh`）。
 
+## 0.0 ★★ 环境角色与长期约定（2026-09-17 用户定义，最高优先级）
+
+| 环境 | 位置 | 角色与用途 | 数据 |
+|---|---|---|---|
+| 本地 dev | 本机 5174/8000 + 容器 5433/6335 | 日常开发、回归、随意造数据 | `local/docker-data-dev/`，可随意破坏 |
+| **线上测试环境** | **121.5.114.184，SSH `easyits@121.5.114.184:22222`**，入口 `https://bvr-test.xiangsu.work/maintain/` | **本地开发好的功能一律先发布到这里验证**：联调、验收、给客户演示 | 该机 PG = **线上测试数据库**（`~/maintain/env.prod` 的 `DB_URL`/`BVR_DB_URL`/`BVR_WRITE_DB_URL`） |
+| 本地 prod 容器 | 本机 `maintain-ubuntu`（8090） | **不再是日常环境**：只作离线演示/兜底、恢复演练靶机；不随新功能同步 | `local/docker-data/`（35 个集合，约 2.4GB） |
+
+**长期流程**：本地改代码 + dev 回归 → 发布到**线上测试环境** → 在测试环境验收 → 之后才谈正式环境（正式环境尚未确定）。
+用户原话："这个服务以后就当作线上的测试环境，它的数据库也是线上的测试数据库，本地开发好的功能就要放到这个测试环境上去。"
+
+**凭据（2026-09-17 起改为长期保存）**：`local/secrets/vm_121.5.114.184.env`（`HOST/PORT/USER/PASS`）。
+- 只在本机：`local/` 已被 `.gitignore` **整目录排除**，仓库会推到远端，**凭据绝不入库**。
+- `ssh_run.py` 仍要求**当轮授权**（`DSH_REMOTE_SSH_AUTHORIZED=1`）才连；未经用户当轮明确要求不连、不探测。
+
+**写权限边界（同一台机器上还有对方的容器/库，别碰）**：
+- ✅ 可写：我们的 `~/maintain/`（`env.prod`、`secret.env`、`ops/`、镜像 tar、Qdrant 快照）、四个容器
+  （`maintain-backend`/`maintain-web`/`maintain-qdrant`/`maintain-ollama`）、`maintain` 库、`bvr_ai` 镜像表。
+- ⛔ 仍只读：对方的其它容器、`postgres:13.9` 上的 `bvr`(11GB)/`sics`/`wlmq` 等库（只经 `maintain_ro` 只读角色读 7 张表），
+  除非用户当轮明确授权。**任何操作都不能影响对方业务。**
+
+**版本更新粒度（"只更后端"什么时候成立）**：
+
+| 改了什么 | 需要更新什么 |
+|---|---|
+| `app/` 业务逻辑、检索策略、prompt、接口字段（绝大多数迭代） | **只重建后端镜像**：`bash ~/maintain/ops/apply-release.sh <后端tag>`（实测 48 秒） |
+| `frontend/`（养护管理端 SPA） | 重建 web 镜像（`deploy/images/build.ps1` 的前端 tag） |
+| PG 结构/种子/字典（新表、新列、`init_dev_env`、`scripts/` 下 seed） | 在测试库执行迁移/seed（seed 脚本靠 `scripts/_seed_paths.py` 定位数据目录） |
+| 切分/embedding/集合命名（影响检索质量） | 重新导出并恢复 Qdrant 快照（`deploy/images/export_qdrant_snapshot.py`） |
+| nginx 路由/子路径/`VITE_BASE` | 重建 web 镜像（`nginx.conf` 随镜像走） |
+| `deploy/ops/` 运维脚本 | `apply-ops.sh`（重装 ops + 三条 cron） |
+
+> **sass-patrol**（对外主前端，独立仓库 `C:\Users\cc\Desktop\SAAS\sass-patrol`）通过 HTTPS 调我们的 API，
+> **我们改后端不需要同步改它**；只有接口字段/事件名变了才需要它配合（其消费实现见 `src/composables/useAskStream.ts`）。
+
 ## 0. ⛔ 铁律一：未经用户**当轮明确要求**，禁止连接远程服务器 121.5.114.184
 
 - **默认不连**：用户没在本轮说"连接/登录/看一下这台服务器"，就**不要**发起任何 SSH/SFTP 连接，也不要试探性探测。
-- **凭据已移除**：`local/secrets/vm_121.5.114.184.env` 已被用户要求删除（2026-09-16），工作区**不再保存该机任何凭据**；
-  如将来需要连，必须由用户当轮提供凭据并明确授权，用完即删。
-- **即使获得授权，也只读**：该机是 **BVR 生产服务器**（19 个在跑容器 + `postgres:13.9` 上跑着 `bvr` 11GB 生产库）。
+- **凭据**：长期保存在 `local/secrets/vm_121.5.114.184.env`（本机私有、不入库，见 §0.0）；但"有凭据"≠"可连接"，
+  每次连接仍需用户当轮授权（`DSH_REMOTE_SSH_AUTHORIZED=1`）。
+- **即使获得授权，默认也只读**：该机除我方测试环境外，还跑着**对方的** 19 个容器与 `postgres:13.9` 上的 `bvr` 11GB 库。
 
 ## 0.1 ⛔ 铁律二：连上后（仅在用户明确授权时）**只读**
 

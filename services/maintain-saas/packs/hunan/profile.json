@@ -1,0 +1,12 @@
+{
+  "note": "湖南省级区域指标（来源：湖南气候与地质公开资料，见 docs/成因分析v3-补充包与可视化.md；待本地实测数据校准）。实测数据优先于本表；气象为 mock 时按『mock 不得压过真实地区判据』以本表为准。",
+  "annual_rainfall_mm": {"value": 1435.6, "source": "湖南省多年平均（全省 1200~1700mm）"},
+  "annual_rain_days": {"value": 160, "source": "湖南省 140~180 天/年"},
+  "summer_mean_max_temp_c": {"value": 34, "source": "7 月月均最高约 33~35℃"},
+  "mean_diurnal_range_c": {"value": 8.5, "source": "年均日温差约 7~10℃（年较差 19~24.5℃）"},
+  "annual_freeze_thaw_cycles": {"value": 20, "source": "湘北/湘西山区约 10~30 次，多数年份无严寒期"},
+  "annual_humidity_pct": {"value": 80, "source": "年相对湿度 78%~83%（全年型高湿）"},
+  "summer_humidity_pct": {"value": 78, "source": "夏季高湿（全年型，非仅雨季）"},
+  "extreme_max_temp_c": {"value": 43.7, "source": "湖南极端最高气温"},
+  "coldest_month_temp_c": {"value": 5.7, "source": "1 月平均气温（各地 4~8℃）"}
+}

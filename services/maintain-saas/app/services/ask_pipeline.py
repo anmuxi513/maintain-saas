@@ -2,6 +2,7 @@
 """提问编排：双库检索 → 组装提示词 → Ollama 生成 → 结构化输出"""
 import json
 import logging
+import os
 import re
 import time
 import urllib.request
@@ -197,21 +198,22 @@ def _resolve_price_amount(query: str, tenant_hits: list | None = None,
                           tenant_code: str | None = None) -> dict:
     """程序化金额计算（唯一权威，不交 LLM）：
     1) select_case 同案包（同病+等级+路面最优案例）的面积单价 × 面积 —— 与方案同源
-    2) 租户合同细目清单（未命中回退公共清单）标准价兜底
+    2) 租户合同细目清单（未命中回退公共清单）标准价兜底 —— 细目取自**唯一档位表**
+       （`disease_treatment`，与大屏 `plan_catalog` 同一张档位），工程量优先用户口述数量，
+       口述缺失且用户在问价时才用档位的最小工程量（`qty_source=model_min`，回答会注明）
     3) 均无法确定性计价 → 返回空（提示待现场踏勘，绝不编价）
     返回: {"amount_text", "price_info", "matched", "source"}
     source: tenant_case=本租户历史案例 / tenant=本租户合同清单 / public=公共清单 / ""=无
     """
-    from . import price
+    from . import disease_treatment as dt
 
     # 1. 租户同案包面积单价（方案与金额来自同一条案例）
     if tenant_hits:
         case = select_case(query, tenant_hits)
         if case and case["unit_price"]:
-            qty = price.price_service._extract_qty_unit(query)[0]
-            if not qty:  # 口语单位兜底："30平/30平?方" 等
-                m = re.search(r"(\d+(?:\.\d+)?)\s*平(?:方)?", query)
-                qty = float(m.group(1)) if m else None
+            # 数量口径统一到唯一映射模块（严格解析 + 口语"30平"兜底，二者都来自同一处正则）
+            nm = dt.normalize_text(query)
+            qty = nm["qty"] if nm["qty"] is not None else nm["qty_fallback"]
             if qty:
                 total = round(case["unit_price"] * qty, 2)
                 txt = f"约 {total} 元（单价{case['unit_price']}元/m² × {qty}㎡）"
@@ -230,6 +232,9 @@ def _resolve_price_amount(query: str, tenant_hits: list | None = None,
             f"约 {r['total']} 元（单价{r['unit_price']}元/{_fmt_unit(r['unit'])}"
             f" × {r['quantity']}{_fmt_unit(r['unit'])}）"
         )
+        if r.get("qty_source") == "model_min":
+            # 用户没口述工程量 → 用档位的最小工程量估的，必须注明，避免被当成实测工程量
+            txt += "（用户未口述工程量，按最小计量工程量估算，需现场核实）"
         return {"amount_text": txt, "price_info": r, "matched": True,
                 "source": r.get("source", "public")}
     return {"amount_text": "", "price_info": r, "matched": False, "source": ""}
@@ -274,7 +279,11 @@ def _fallback_reason(exc: BaseException) -> str:
 
 def _chat_deepseek(prompt: str, max_tokens: int | None = None, json_mode: bool = False) -> dict:
     """DeepSeek 直出（OpenAI 兼容，thinking 关闭，同编码专家已验证链路）
-    json_mode=True 时要求返回严格 JSON 对象（用于成因分析等结构化出参）。"""
+    json_mode=True 时要求返回严格 JSON 对象（用于成因分析等结构化出参）。
+
+    超时：`CODER_TIMEOUT`（默认 120s）。v1/v3 实测 DeepSeek 单次 13~32s，120s 有 4~8 倍余量；
+    这样才能在**网络抖动**时快速失败并重试，而不是卡 10 分钟再降级本地模型（本地 241s/段）。
+    """
     if not config.CODER_API_KEY:
         raise RuntimeError(FALLBACK_NO_KEY)
     payload = {
@@ -294,13 +303,17 @@ def _chat_deepseek(prompt: str, max_tokens: int | None = None, json_mode: bool =
         headers={"Content-Type": "application/json",
                  "Authorization": f"Bearer {config.CODER_API_KEY}"},
     )
+    timeout = int(os.environ.get("CODER_TIMEOUT", "120"))
     t0 = time.time()
-    with urllib.request.urlopen(req, timeout=600) as resp:
+    with urllib.request.urlopen(req, timeout=timeout) as resp:
         data = json.loads(resp.read().decode("utf-8"))
     elapsed = time.time() - t0
     content = data["choices"][0]["message"]["content"]
-    return {"content": content, "eval_count": 0,
-            "latency_s": round(elapsed, 2), "model": data.get("model", config.CODER_MODEL)}
+    usage = data.get("usage") or {}
+    return {"content": content, "eval_count": usage.get("completion_tokens", 0),
+            "latency_s": round(elapsed, 2), "model": data.get("model", config.CODER_MODEL),
+            "finish_reason": (data["choices"][0] or {}).get("finish_reason"),
+            "reasoning_tokens": (usage.get("completion_tokens_details") or {}).get("reasoning_tokens")}
 
 
 def _stream_deepseek(prompt: str, num_predict: int | None = None, st: dict | None = None):

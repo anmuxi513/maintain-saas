@@ -85,7 +85,9 @@ def main():
         check("返回 8 个字段组", all(k in pl for k in
               ("segment_id", "disease_summary", "data_availability", "cause_hypotheses",
                "excluded_causes", "maintenance_analysis", "verification_suggestions", "risk_note")))
-        check("含六段自然语言", "**一、现象概述**" in (pl.get("_natural_language") or ""))
+        check("含十段自然语言（v3 §5.2）",
+          "**一、区域判定**" in (pl.get("_natural_language") or "")
+          and "**十、可视化数据" in (pl.get("_natural_language") or ""))
         check("含 provider/data_source 元信息", bool(meta.get("provider")) and bool(meta.get("data_source")),
               f"provider={meta.get('provider')} data_source={meta.get('data_source')}")
         h0 = (pl.get("cause_hypotheses") or [{}])[0]
@@ -113,7 +115,8 @@ def main():
     check("批量任务已创建", st == 200 and bool(tid), f"HTTP {st} task_id={tid}")
     if tid:
         final = None
-        for _ in range(60):
+        # 预算 600s：DeepSeek 抖动时会自动降级本地模型（实测 241s/段），批量仍应最终完成而非判失败
+        for _ in range(200):
             time.sleep(3)
             st2, t2 = call("GET", f"/api/v1/cause/batch/{tid}")
             if isinstance(t2, dict) and t2.get("status") in ("success", "failed"):

@@ -95,7 +95,8 @@ def main():
     print("\n[C4] 单段特征（滞后扫描 / 伪相关 / 事件对齐 / 耦合 / 养护 / 敏感性 / 时间可信度）")
     feat = F.build_features(t, segs[0], points=pts)
     lag = feat["lag_scan"]
-    check("C4", "滞后扫描覆盖 10 个变量", len(lag) == 10, f"{len(lag)} 个")
+    check("C4", f"滞后扫描覆盖全部气象变量（{len(F.WEATHER_VARS)} 个，含 v3 扩展列）",
+          len(lag) == len(F.WEATHER_VARS), f"{len(lag)} 个")
     check("C4", "存在峰值滞后天数", any(v["peak_lag_days"] is not None for v in lag.values()),
           str({k: v["peak_lag_days"] for k, v in list(lag.items())[:3]}))
     check("C4", "含前移相关检验结果", all("peak_lead_r" in v and "pseudo_corr" in v for v in lag.values()))
@@ -149,10 +150,11 @@ def main():
               all(h.get("confidence") != "高" or meta.get("evidence_levels", {}).get("strong_categories", 0) >= 3
                   for h in hyps))
         check("C6", "无禁用确定性措辞（红线①）", not CA.scan_forbidden(payload), str(CA.scan_forbidden(payload)))
-        check("C6", "六段自然语言齐备",
+        check("C6", "十段自然语言齐备（v3 §5.2）",
               all(x in (payload.get("_natural_language") or "") for x in
-                  ("一、现象概述", "二、成因假设排序", "三、已排除方向", "四、养护情况判断",
-                   "五、验证建议", "六、风险提示")))
+                  ("一、区域判定", "二、现象概述", "三、成因假设排序", "四、节假日与荷载节律判断",
+                   "五、耦合破坏判断", "六、已排除方向", "七、养护情况判断", "八、验证建议",
+                   "九、风险提示", "十、可视化数据")))
         check("C6", "MOCK 水印存在", "MOCK" in (payload.get("_natural_language") or ""))
         saved = CS.get_result(t, feat["segment_id"])
         check("C6", "结果已落库（留痕）", bool(saved and saved.get("payload")),

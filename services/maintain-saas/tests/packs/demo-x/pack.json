@@ -1,0 +1,24 @@
+{
+  "id": "demo-x",
+  "name": "演示地区 X（虚构 · 验收用）",
+  "kind": "region",
+  "version": "1.0.0",
+  "kernel_compat": ">=3.0 <4",
+  "priority": 100,
+  "maintainer": "研发组（验收夹具）",
+  "summary": "虚构地区包，用于证明『加包不需要改内核代码』：安装后区域画像/判据矩阵/验证手段随包变化。不得用于真实项目。",
+  "applies_when": {
+    "country": "DEMO",
+    "climate_type": ["干旱高温沙漠区"]
+  },
+  "requires_data": ["rainfall", "temperature"],
+  "files": {
+    "profile": "profile.json",
+    "overlays": "overlays.json",
+    "matrix": "matrix.json",
+    "verification": "verification.json",
+    "geology": "geology.json",
+    "narrative": "narrative.md"
+  },
+  "changelog": ["2026-09-17 v1.0.0：验收夹具（虚构地区）"]
+}

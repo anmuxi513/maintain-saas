@@ -1,0 +1,19 @@
+{
+  "id": "cn-holiday",
+  "name": "中国节假日与荷载节律",
+  "kind": "calendar",
+  "version": "2026.1",
+  "kernel_compat": ">=3.0 <4",
+  "priority": 50,
+  "maintainer": "研发组",
+  "summary": "中国法定节假日日历（含免费通行与调休补班日）+ 三类效应与三个窗口的本地节律。日历每年 11~12 月由国务院办公厅发布，须逐年更新（见 changelog）。",
+  "applies_when": {"country": "CN"},
+  "requires_data": [],
+  "files": {
+    "holidays": "holidays.json",
+    "narrative": "narrative.md"
+  },
+  "changelog": [
+    "2026.1（2026-09-17）：2026 年日历（7 个假期 + 5 个调休补班日）；春节 9 天为超长假期，货运停摆特征显著"
+  ]
+}

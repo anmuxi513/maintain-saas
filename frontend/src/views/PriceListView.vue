@@ -15,6 +15,7 @@
 import { ref, shallowRef, computed, watch, onMounted, onBeforeUnmount, nextTick } from 'vue'
 
 import { API_BASE as API } from '../apiBase'
+import { bizT as t } from '../i18n/business'
 
 /* ============================================================
    0. 通用：请求封装 / toast / 确认弹窗
@@ -51,7 +52,7 @@ function showToast(text, type = 'ok') {
 
 /* 通用二次确认（危险操作） */
 const confirmState = ref(null)   // { title, text, hint, okText, danger, busy, run }
-function askConfirm(cfg) { confirmState.value = { busy: false, danger: false, okText: '确认', ...cfg } }
+function askConfirm(cfg) { confirmState.value = { busy: false, danger: false, okText: t('price.confirmOk'), ...cfg } }
 function closeConfirm() { if (!confirmState.value || confirmState.value.busy) return; confirmState.value = null }
 async function runConfirm() {
   const c = confirmState.value
@@ -61,7 +62,7 @@ async function runConfirm() {
     await c.run()
     confirmState.value = null
   } catch (e) {
-    showToast(`操作失败：${e.message}`, 'err')
+    showToast(t('price.err.opFailed', { msg: e.message }), 'err')
   } finally {
     if (confirmState.value) confirmState.value.busy = false
   }
@@ -98,7 +99,7 @@ function listMatch(l, q) {
 
 const currentList = computed(() => lists.value.find((l) => l.id === currentListId.value) || null)
 const isPublicList = computed(() => Number((currentList.value || {}).is_public) === 1)
-const currentListName = computed(() => (currentList.value && currentList.value.name) || '细目清单')
+const currentListName = computed(() => (currentList.value && currentList.value.name) || t('price.title'))
 
 async function loadLists(silent = false) {
   if (!silent) listsLoading.value = true
@@ -110,7 +111,7 @@ async function loadLists(silent = false) {
       currentListId.value = pub ? pub.id : null
     }
   } catch (e) {
-    if (!silent) showToast(`清单加载失败：${e.message}`, 'err')
+    if (!silent) showToast(t('price.err.listLoad', { msg: e.message }), 'err')
   } finally {
     listsLoading.value = false
   }
@@ -126,16 +127,16 @@ function selectList(id) {
 /* 删除清单（二次确认） */
 function askDeleteList(l) {
   askConfirm({
-    title: '删除租户清单',
+    title: t('price.delList.title'),
     danger: true,
-    okText: '确认删除',
-    text: `确认删除清单「${l.name}」（租户 ${l.tenant_name || l.tenant_code}）？该清单的 ${l.item_count ?? 0} 条细目将一并删除且不可恢复；删除后该租户将回退使用公共清单取价。`,
+    okText: t('price.confirmDelete'),
+    text: t('price.delList.text', { name: l.name, tenant: l.tenant_name || l.tenant_code, n: l.item_count ?? 0 }),
     run: async () => {
       await req(`/price-lists/${l.id}`, { method: 'DELETE' })
       if (currentListId.value === l.id) currentListId.value = null
       await loadLists(true)
       await loadItems()
-      showToast(`已删除清单「${l.name}」及其全部细目`)
+      showToast(t('price.delList.done', { name: l.name }))
     },
   })
 }
@@ -147,6 +148,13 @@ const chaptersRaw = shallowRef([])   // 接口原始树（不参与深响应，�
 const treeVersion = ref(0)
 const loading = ref(false)
 const treeError = ref('')
+
+/* 章节编号缺省时的数据层哨兵：接口没返回章节编号时使用，参与章节筛选比较，值不可改；
+   仅在显示层用 price.uncategorized 词条呈现（见 chapterNoText）。 */
+const NO_CHAPTER = '未分类'
+function chapterNoText(no) {
+  return !no || no === NO_CHAPTER ? t('price.uncategorized') : no
+}
 
 function normPrice(p) {
   if (p === null || p === undefined || p === '') return null
@@ -198,7 +206,7 @@ const index = computed(() => {
     const count = entries.reduce((n, e) => n + e.subtreeSize, 0)
     chapters.push({
       key: `${ch.no || ''}__${ch.name || ''}`,
-      no: ch.no || '未分类',
+      no: ch.no || NO_CHAPTER,
       name: ch.name || '',
       code: ch.code || '',
       entries,
@@ -302,7 +310,7 @@ function expandAll() {
 
 const chapterOptions = computed(() =>
   index.value.chapters.map((ch) => ({
-    no: ch.no === '未分类' ? '' : ch.no,
+    no: ch.no === NO_CHAPTER ? '' : ch.no,
     name: ch.name,
     label: `${ch.no}${ch.name ? ' ' + ch.name : ''}`,
     count: ch.count,
@@ -435,26 +443,31 @@ function askBatchPrice(op) {
   const raw = String(batchValue.value).trim()
   const val = Number(raw)
   if (raw === '' || Number.isNaN(val)) {
-    showToast('请先填写数值', 'err')
+    showToast(t('price.batch.needValue'), 'err')
     return
   }
-  if (op === 'set' && val < 0) { showToast('统一价不能为负数', 'err'); return }
-  if (op === 'percent' && val <= -100) { showToast('下调比例不能超过 100%', 'err'); return }
-  const label = op === 'set' ? '统一价' : op === 'percent' ? `按 ${val > 0 ? '+' : ''}${val}% 调整` : `${val > 0 ? '+' : ''}${val} 元`
-  const skipTip = op === 'set' ? '' : '未定价（空/0 元）的行会被跳过。'
+  if (op === 'set' && val < 0) { showToast(t('price.batch.negative'), 'err'); return }
+  if (op === 'percent' && val <= -100) { showToast(t('price.batch.percentLimit'), 'err'); return }
+  const signed = `${val > 0 ? '+' : ''}${val}`
+  const label = op === 'set'
+    ? t('price.batchSet')
+    : op === 'percent'
+      ? t('price.batch.opPercent', { val: signed })
+      : t('price.batch.opDelta', { val: signed })
+  const skipTip = op === 'set' ? '' : t('price.batch.skipTip')
   askConfirm({
-    title: `批量${op === 'set' ? '统一改价' : '调价'}`,
-    okText: '确认应用',
+    title: op === 'set' ? t('price.batch.titleSet') : t('price.batch.titleAdjust'),
+    okText: t('price.batch.ok'),
     text: op === 'set'
-      ? `已选 ${ids.length} 条细目将统一变为 ${val.toFixed(2)} 元。`
-      : `已选 ${ids.length} 条细目单价将${label}。${skipTip}`,
+      ? t('price.batch.textSet', { n: ids.length, val: val.toFixed(2) })
+      : t('price.batch.textAdjust', { n: ids.length, label, skip: skipTip }),
     run: async () => {
       const r = await reqJson('/price-items/batch-update', 'POST', { ids, op, value: val })
       await reloadAfterStructureChange()
       clearSelection()
       batchValue.value = ''
-      const skipped = r.skipped ? `，跳过 ${r.skipped} 条` : ''
-      showToast(`已更新 ${r.updated} 条单价${skipped}`, r.errors && r.errors.length ? 'warn' : 'ok')
+      const skipped = r.skipped ? t('price.batch.skipped', { n: r.skipped }) : ''
+      showToast(t('price.batch.updated', { n: r.updated, skipped }), r.errors && r.errors.length ? 'warn' : 'ok')
     },
   })
 }
@@ -464,15 +477,16 @@ function askBatchDelete() {
   if (!ids.length) return
   const total = withDescendantCount(ids)
   askConfirm({
-    title: '批量删除细目',
+    title: t('price.batchDel.title'),
     danger: true,
-    okText: '确认删除',
-    text: `将删除 ${ids.length} 条细目（含子级共 ${total} 条），删除后不可恢复。`,
+    okText: t('price.confirmDelete'),
+    text: t('price.batchDel.text', { n: ids.length, total }),
     run: async () => {
       const r = await reqJson('/price-items/batch-delete', 'POST', { ids })
       await reloadAfterStructureChange()
       clearSelection()
-      showToast(`已删除 ${r.deleted} 条细目${r.failed ? `，失败 ${r.failed} 条` : ''}`, r.failed ? 'warn' : 'ok')
+      const skipped = r.failed ? t('price.batchDel.failed', { n: r.failed }) : ''
+      showToast(t('price.batchDel.done', { n: r.deleted, skipped }), r.failed ? 'warn' : 'ok')
     },
   })
 }
@@ -536,7 +550,7 @@ async function commitPrice() {
   if (!entry) { priceEdit.value = null; return }
   const parsed = parsePriceInput(ed.value)
   if (!parsed.ok) {
-    showToast('单价必须是不小于 0 的数字（留空表示未定价）', 'err')
+    showToast(t('price.err.priceNumber'), 'err')
     priceEdit.value = null
     return
   }
@@ -549,10 +563,13 @@ async function commitPrice() {
     treeVersion.value += 1
     priceEdit.value = null
     loadLists(true)
-    showToast(`已将 ${entry.no} 单价改为 ${parsed.value === null ? '未定价' : parsed.value.toFixed(2) + ' 元'}`)
+    showToast(t('price.toast.priceSaved', {
+      no: entry.no,
+      price: parsed.value === null ? t('price.unpriced') : t('price.yuan', { v: parsed.value.toFixed(2) }),
+    }))
   } catch (e) {
     priceEdit.value = null                 // 失败 → 单元格回到原值
-    showToast(`保存失败：${e.message}`, 'err')
+    showToast(t('price.err.saveFailed', { msg: e.message }), 'err')
   }
 }
 
@@ -562,7 +579,7 @@ async function commitName() {
   const entry = index.value.byId.get(ed.id)
   if (!entry) { nameEdit.value = null; return }
   const next = String(ed.value).trim()
-  if (!next) { showToast('细目名称不能为空', 'err'); nameEdit.value = null; return }
+  if (!next) { showToast(t('price.err.nameRequired'), 'err'); nameEdit.value = null; return }
   if (next === entry.name) { nameEdit.value = null; return }
   ed.saving = true
   try {
@@ -571,10 +588,10 @@ async function commitName() {
     entry.name = next
     treeVersion.value += 1
     nameEdit.value = null
-    showToast('名称已保存')
+    showToast(t('price.toast.nameSaved'))
   } catch (e) {
     nameEdit.value = null
-    showToast(`保存失败：${e.message}`, 'err')
+    showToast(t('price.err.saveFailed', { msg: e.message }), 'err')
   }
 }
 
@@ -624,7 +641,7 @@ function closeItemModal() {
   const dirty = !!(m.form.item_no.trim() || m.form.item_name.trim() || m.form.unit.trim() || String(m.form.price).trim())
   if (dirty && !m.warned) {
     m.warned = true
-    showToast('有未保存的输入，再按一次 Esc 或点取消将放弃', 'warn')
+    showToast(t('price.warn.unsaved'), 'warn')
     setTimeout(() => { if (itemModal.value) itemModal.value.warned = false }, 3000)
     return
   }
@@ -645,9 +662,9 @@ async function submitItem() {
   m.error = ''
   const no = m.form.item_no.trim()
   const name = m.form.item_name.trim()
-  if (!no || !name) { m.error = '细目编号与细目名称必填'; return }
+  if (!no || !name) { m.error = t('price.err.noNameRequired'); return }
   const parsed = parsePriceInput(m.form.price)
-  if (!parsed.ok) { m.error = '单价必须是不小于 0 的数字（留空表示未定价）'; return }
+  if (!parsed.ok) { m.error = t('price.err.priceNumber'); return }
   m.busy = true
   try {
     await reqJson('/price-items', 'POST', {
@@ -670,7 +687,9 @@ async function submitItem() {
       next.delete(parentId)
       collapsedIds.value = next
     }
-    showToast(`已新增细目 ${no}${m.mode === 'child' ? `（父级 ${m.parentNo}）` : ''}`)
+    showToast(m.mode === 'child'
+      ? t('price.itemAddedChild', { no, parent: m.parentNo })
+      : t('price.itemAdded', { no }))
   } catch (e) {
     m.error = e.message
   } finally {
@@ -681,17 +700,19 @@ async function submitItem() {
 /* 删除单条细目（二次确认，文案含子级数量） */
 function askDeleteItem(entry) {
   askConfirm({
-    title: '删除细目',
+    title: t('price.delItem.title'),
     danger: true,
-    okText: '确认删除',
+    okText: t('price.confirmDelete'),
     text: entry.descendants > 0
-      ? `确认删除 ${entry.no}（${entry.name}）？将连带删除其 ${entry.descendants} 个子级细目，且不可恢复。`
-      : `确认删除 ${entry.no}（${entry.name}）？删除后不可恢复。`,
+      ? t('price.delItem.textWithChildren', { no: entry.no, name: entry.name, n: entry.descendants })
+      : t('price.delItem.text', { no: entry.no, name: entry.name }),
     run: async () => {
       const r = await req(`/price-items/${entry.id}`, { method: 'DELETE' })
       const n = (r && r.deleted) || 1
       await reloadAfterStructureChange()
-      showToast(n > 1 ? `已删除 ${entry.no} 及其 ${n - 1} 条子级细目` : `已删除细目 ${entry.no}`)
+      showToast(n > 1
+        ? t('price.delItem.doneWithChildren', { no: entry.no, n: n - 1 })
+        : t('price.delItem.done', { no: entry.no }))
     },
   })
 }
@@ -720,7 +741,7 @@ async function loadTenants() {
     tenants.value = Array.isArray(data) ? data : []
   } catch (e) {
     tenants.value = []
-    showToast(`租户列表加载失败：${e.message}`, 'err')
+    showToast(t('price.err.tenantLoad', { msg: e.message }), 'err')
   } finally {
     tenantsLoading.value = false
   }
@@ -738,16 +759,17 @@ function onWizardTenantPick(code) {
   w.tenantCode = code
   w.error = ''
   if (!w.nameTouched) {
-    const t = tenants.value.find((x) => x.code === code)
-    w.name = t ? `${t.name} 合同细目清单` : (code ? `${code} 合同细目清单` : '')
+    const tn = tenants.value.find((x) => x.code === code)
+    const base = tn ? tn.name : code
+    w.name = base ? `${base} ${t('price.wizard.nameSuffix')}` : ''
   }
 }
 async function createTenantList() {
   const w = wizard.value
   if (!w || w.busy) return
-  if (!w.tenantCode) { w.error = '请先选择租户'; return }
+  if (!w.tenantCode) { w.error = t('price.err.pickTenant'); return }
   const name = w.name.trim()
-  if (!name) { w.error = '请填写清单名称'; return }
+  if (!name) { w.error = t('price.err.needListName'); return }
   w.busy = true
   w.error = ''
   try {
@@ -763,8 +785,10 @@ async function createTenantList() {
       clearFilters()
       await loadItems()
     }
-    const t = tenants.value.find((x) => x.code === w.tenantCode)
-    showToast(`已为「${t ? t.name : w.tenantCode}」创建清单${w.mode === 'public' ? '（已复制公共清单）' : '（空清单）'}`)
+    const tn = tenants.value.find((x) => x.code === w.tenantCode)
+    showToast(w.mode === 'public'
+      ? t('price.wizard.createdCopied', { tenant: tn ? tn.name : w.tenantCode })
+      : t('price.wizard.createdEmpty', { tenant: tn ? tn.name : w.tenantCode }))
   } catch (e) {
     w.error = e.message
     w.busy = false
@@ -784,12 +808,12 @@ function triggerDownload(url, filename) {
 }
 function downloadTemplate() {
   triggerDownload(`${API}/price-items/template`, 'price_items_template.xlsx')
-  showToast('模板下载已开始')
+  showToast(t('price.toast.templateStarted'))
 }
 function exportCurrent() {
   if (!currentListId.value) return
   triggerDownload(`${API}/price-items/export?list_id=${currentListId.value}`, `${currentListName.value}.xlsx`)
-  showToast(`正在导出「${currentListName.value}」`)
+  showToast(t('price.toast.exporting', { name: currentListName.value }))
 }
 
 const importState = ref(null)
@@ -825,7 +849,7 @@ async function pickImportFile(file) {
   const s = importState.value
   if (!s || s.importing) return
   if (!/\.xlsx$/i.test(file.name) && !/\.xlsm$/i.test(file.name)) {
-    s.error = '仅支持 .xlsx 文件（建议用「下载模板」填写）'
+    s.error = t('price.err.onlyXlsx')
     return
   }
   s.file = file
@@ -877,7 +901,9 @@ async function submitImport() {
     await Promise.all([loadItems(), loadLists(true)])
     clearSelection()
     const r = s.result
-    showToast(r.failed_rows ? `导入完成：成功 ${r.success_rows} 行，失败 ${r.failed_rows} 行` : `导入完成：成功 ${r.success_rows} 行`, r.failed_rows ? 'warn' : 'ok')
+    showToast(r.failed_rows
+      ? t('price.import.doneFailed', { ok: r.success_rows, bad: r.failed_rows })
+      : t('price.import.done', { n: r.success_rows }), r.failed_rows ? 'warn' : 'ok')
   } catch (e) {
     s.error = e.message
   } finally {
@@ -895,9 +921,9 @@ async function copyImportErrors() {
   try {
     if (navigator.clipboard && navigator.clipboard.writeText) await navigator.clipboard.writeText(text)
     else throw new Error('unsupported')
-    showToast('错误明细已复制到剪贴板')
+    showToast(t('price.toast.errCopied'))
   } catch {
-    showToast('复制失败，请手动选中文本复制', 'err')
+    showToast(t('price.err.copyFailed'), 'err')
   }
 }
 function downloadImportErrors() {
@@ -907,22 +933,22 @@ function downloadImportErrors() {
   const url = URL.createObjectURL(blob)
   const a = document.createElement('a')
   a.href = url
-  a.download = `导入错误明细_${currentListName.value}.txt`
+  a.download = t('price.import.errFileName', { name: currentListName.value })
   document.body.appendChild(a)
   a.click()
   a.remove()
   setTimeout(() => URL.revokeObjectURL(url), 1000)
-  showToast('错误明细下载已开始')
+  showToast(t('price.toast.errDownloadStarted'))
 }
 
 /* ============================================================
    9. 键盘：/ 聚焦搜索，Esc 关闭弹窗 / 清空搜索
    ============================================================ */
 const searchEl = ref(null)
-function isTypingTarget(t) {
-  if (!t || !t.tagName) return false
-  const tag = t.tagName.toLowerCase()
-  return tag === 'input' || tag === 'textarea' || tag === 'select' || t.isContentEditable
+function isTypingTarget(el) {
+  if (!el || !el.tagName) return false
+  const tag = el.tagName.toLowerCase()
+  return tag === 'input' || tag === 'textarea' || tag === 'select' || el.isContentEditable
 }
 function onWindowKeydown(e) {
   if (e.key === 'Escape') {
@@ -959,28 +985,28 @@ onBeforeUnmount(() => {
     <!-- ==================== 左栏（做轻） ==================== -->
     <aside class="pl-side card">
       <div class="side-head">
-        <h2 class="side-title">细目清单</h2>
-        <p class="side-desc muted">公共清单 + 每个租户一份独立清单</p>
+        <h2 class="side-title">{{ t('price.title') }}</h2>
+        <p class="side-desc muted">{{ t('price.sideDesc') }}</p>
       </div>
 
-      <button class="btn btn-primary btn-sm side-create" @click="openWizard">＋ 新建租户清单</button>
+      <button class="btn btn-primary btn-sm side-create" @click="openWizard">{{ t('price.newTenantListBtn') }}</button>
 
       <div class="side-search">
         <input
           v-model="listQuery"
           class="input side-search-input"
           type="text"
-          placeholder="搜索清单名 / 租户编码"
-          aria-label="搜索清单"
+          :placeholder="t('price.searchListPlaceholder')"
+          :aria-label="t('price.searchListAria')"
         />
-        <button v-if="listQuery" class="side-search-clear" aria-label="清空清单搜索" @click="listQuery = ''">×</button>
+        <button v-if="listQuery" class="side-search-clear" :aria-label="t('price.clearListSearchAria')" @click="listQuery = ''">×</button>
       </div>
 
       <div class="side-scroll">
-        <div v-if="listsLoading && !lists.length" class="side-hint muted">清单加载中…</div>
-        <div v-else-if="!lists.length" class="side-hint muted">暂无清单</div>
+        <div v-if="listsLoading && !lists.length" class="side-hint muted">{{ t('price.listsLoading') }}</div>
+        <div v-else-if="!lists.length" class="side-hint muted">{{ t('price.noLists') }}</div>
         <template v-else>
-          <div class="group-label">公共清单</div>
+          <div class="group-label">{{ t('price.publicLists') }}</div>
           <div
             v-for="l in filteredPublicLists"
             :key="l.id"
@@ -994,20 +1020,20 @@ onBeforeUnmount(() => {
             <span class="li-main">
               <span class="li-name">
                 <span class="li-text">{{ l.name }}</span>
-                <span class="badge badge-success li-badge">公共</span>
+                <span class="badge badge-success li-badge">{{ t('price.publicBadge') }}</span>
               </span>
-              <span class="li-meta mono">{{ l.item_count }} 条 · 带价 {{ l.priced_count }}</span>
+              <span class="li-meta mono">{{ t('price.listMeta', { items: l.item_count, priced: l.priced_count }) }}</span>
             </span>
-            <span class="li-del disabled" title="公共清单为平台默认取价来源，不可删除">
+            <span class="li-del disabled" :title="t('price.publicListHint')">
               <svg width="13" height="13" viewBox="0 0 24 24" fill="none" aria-hidden="true">
                 <path d="M3 6h18M8 6V4a2 2 0 0 1 2-2h4a2 2 0 0 1 2 2v2m3 0v14a2 2 0 0 1-2 2H7a2 2 0 0 1-2-2V6" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round" />
               </svg>
             </span>
           </div>
 
-          <div class="group-label">租户清单（{{ tenantLists.length }}）</div>
-          <p v-if="!tenantLists.length" class="side-hint muted">暂无租户清单；未配置清单的租户自动使用公共清单取价。</p>
-          <p v-else-if="!filteredTenantLists.length" class="side-hint muted">没有匹配「{{ listQuery }}」的清单。</p>
+          <div class="group-label">{{ t('price.tenantListsCount', { n: tenantLists.length }) }}</div>
+          <p v-if="!tenantLists.length" class="side-hint muted">{{ t('price.noTenantLists') }}</p>
+          <p v-else-if="!filteredTenantLists.length" class="side-hint muted">{{ t('price.noMatchLists', { kw: listQuery }) }}</p>
           <div
             v-for="l in filteredTenantLists"
             :key="l.id"
@@ -1021,12 +1047,12 @@ onBeforeUnmount(() => {
             <span class="li-main">
               <span class="li-name"><span class="li-text">{{ l.name }}</span></span>
               <span class="li-code mono">{{ l.tenant_code }}</span>
-              <span class="li-meta mono">{{ l.item_count }} 条 · 带价 {{ l.priced_count }}</span>
+              <span class="li-meta mono">{{ t('price.listMeta', { items: l.item_count, priced: l.priced_count }) }}</span>
             </span>
             <button
               class="li-del"
-              title="删除该租户清单（连同其全部细目）"
-              aria-label="删除该租户清单"
+              :title="t('price.delListHint')"
+              :aria-label="t('price.delListAria')"
               @click.stop="askDeleteList(l)"
             >
               <svg width="13" height="13" viewBox="0 0 24 24" fill="none" aria-hidden="true">
@@ -1036,7 +1062,7 @@ onBeforeUnmount(() => {
           </div>
         </template>
       </div>
-      <p class="side-foot muted">未配置清单的租户自动使用公共清单取价。</p>
+      <p class="side-foot muted">{{ t('price.sideFootnote') }}</p>
     </aside>
 
     <!-- ==================== 主区 ==================== -->
@@ -1047,22 +1073,22 @@ onBeforeUnmount(() => {
           <div class="head-info">
             <h1 class="head-title">
               {{ currentListName }}
-              <span v-if="isPublicList" class="badge badge-success">公共</span>
-              <span v-else-if="currentList" class="badge badge-running">本租户清单</span>
+              <span v-if="isPublicList" class="badge badge-success">{{ t('price.publicBadge') }}</span>
+              <span v-else-if="currentList" class="badge badge-running">{{ t('price.tenantListBadge') }}</span>
             </h1>
             <p class="head-sub muted">
               <template v-if="currentList"><span class="mono">{{ currentList.tenant_code }}</span> · </template>
-              共 {{ stats.items }} 条 · 带价 {{ stats.priced }} · 未定价 {{ stats.unpriced }} · 当前显示
-              <strong>{{ view.total }}</strong> 条
-              <template v-if="stats.zero"> · 其中 0 元 {{ stats.zero }} 条</template>
+              {{ t('price.statPrefix', { items: stats.items, priced: stats.priced, unpriced: stats.unpriced }) }}
+              <strong>{{ view.total }}</strong> {{ t('price.unitItems') }}
+              <template v-if="stats.zero">{{ t('price.statZero', { n: stats.zero }) }}</template>
             </p>
           </div>
           <div class="head-actions">
-            <button class="btn btn-primary btn-sm" :disabled="!currentListId || loading" @click="openCreateRoot">＋ 新增细目</button>
-            <button class="btn btn-secondary btn-sm" :disabled="!currentListId || !index.total" @click="openImport">导入 Excel</button>
-            <button class="btn btn-secondary btn-sm" :disabled="!currentListId || !index.total" @click="exportCurrent">导出</button>
-            <button class="btn btn-secondary btn-sm" @click="downloadTemplate">下载模板</button>
-            <button class="btn btn-secondary btn-sm icon-btn" :disabled="loading" title="刷新" aria-label="刷新" @click="loadItems(); loadLists(true)">
+            <button class="btn btn-primary btn-sm" :disabled="!currentListId || loading" @click="openCreateRoot">{{ t('price.newItem') }}</button>
+            <button class="btn btn-secondary btn-sm" :disabled="!currentListId || !index.total" @click="openImport">{{ t('price.importExcel') }}</button>
+            <button class="btn btn-secondary btn-sm" :disabled="!currentListId || !index.total" @click="exportCurrent">{{ t('price.exportBtn') }}</button>
+            <button class="btn btn-secondary btn-sm" @click="downloadTemplate">{{ t('price.template') }}</button>
+            <button class="btn btn-secondary btn-sm icon-btn" :disabled="loading" :title="t('price.refresh')" :aria-label="t('price.refresh')" @click="loadItems(); loadLists(true)">
               <svg width="14" height="14" viewBox="0 0 24 24" fill="none" aria-hidden="true">
                 <path d="M20 11a8 8 0 1 0-2.3 5.7M20 5v6h-6" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round" />
               </svg>
@@ -1082,35 +1108,35 @@ onBeforeUnmount(() => {
               v-model="searchInput"
               class="kw-input"
               type="text"
-              placeholder="搜索细目编号 / 名称，输入即过滤（按 / 快速聚焦）"
-              aria-label="搜索细目"
+              :placeholder="t('price.searchItemPlaceholder')"
+              :aria-label="t('price.searchItemAria')"
             />
-            <button v-if="searchInput" class="kw-clear" title="清空搜索（Esc）" aria-label="清空搜索" @click="clearSearch">×</button>
+            <button v-if="searchInput" class="kw-clear" :title="t('price.clearSearchHint')" :aria-label="t('price.clearSearchAria')" @click="clearSearch">×</button>
           </div>
 
-          <select v-model="chapterFilter" class="input filter-select" aria-label="章节筛选">
-            <option value="">全部章节</option>
+          <select v-model="chapterFilter" class="input filter-select" :aria-label="t('price.chapterFilterAria')">
+            <option value="">{{ t('price.allChapters') }}</option>
             <option v-for="o in chapterOptions" :key="o.no || '__none__'" :value="o.no">{{ o.label }}（{{ o.count }}）</option>
           </select>
 
-          <select v-model="statusFilter" class="input filter-select" aria-label="状态筛选">
-            <option value="all">全部状态</option>
-            <option value="priced">仅有价</option>
-            <option value="unpriced">仅未定价</option>
+          <select v-model="statusFilter" class="input filter-select" :aria-label="t('price.statusFilterAria')">
+            <option value="all">{{ t('price.allStatus') }}</option>
+            <option value="priced">{{ t('price.onlyPriced') }}</option>
+            <option value="unpriced">{{ t('price.onlyUnpriced') }}</option>
           </select>
 
           <button
             class="btn btn-secondary btn-sm"
             :disabled="!index.total || filtering"
-            :title="filtering ? '筛选状态下自动展开命中项' : (allExpanded ? '收起全部层级' : '展开全部层级')"
+            :title="filtering ? t('price.autoExpandHint') : (allExpanded ? t('price.collapseLevelHint') : t('price.expandLevelHint'))"
             @click="expandAll"
           >
-            {{ allExpanded ? '收起全部' : '展开全部' }}
+            {{ allExpanded ? t('price.collapseAll') : t('price.expandAll') }}
           </button>
 
           <span class="filter-right muted">
-            <template v-if="hasFilter">筛选后 <strong>{{ view.total }}</strong> 条<button class="link-btn" @click="clearFilters">清空筛选</button></template>
-            <template v-else>当前显示 <strong>{{ view.total }}</strong> 条</template>
+            <template v-if="hasFilter">{{ t('price.filteredPrefix') }} <strong>{{ view.total }}</strong> {{ t('price.unitItems') }}<button class="link-btn" @click="clearFilters">{{ t('price.clearFilters') }}</button></template>
+            <template v-else>{{ t('price.shownPrefix') }} <strong>{{ view.total }}</strong> {{ t('price.unitItems') }}</template>
           </span>
         </div>
       </header>
@@ -1127,38 +1153,38 @@ onBeforeUnmount(() => {
 
         <!-- 错误态 -->
         <div v-else-if="treeError" class="state-box err" role="alert">
-          <p class="state-title">细目加载失败</p>
+          <p class="state-title">{{ t('price.loadError') }}</p>
           <p class="state-sub">{{ treeError }}</p>
-          <button class="btn btn-primary btn-sm" @click="loadItems">重试</button>
+          <button class="btn btn-primary btn-sm" @click="loadItems">{{ t('price.retry') }}</button>
         </div>
 
         <!-- 未选清单 -->
         <div v-else-if="!currentListId" class="state-box">
-          <p class="state-title">未选择清单</p>
-          <p class="state-sub muted">请在左侧选择一份清单；若租户还没有清单，可点「＋ 新建租户清单」。</p>
+          <p class="state-title">{{ t('price.noListTitle') }}</p>
+          <p class="state-sub muted">{{ t('price.noListSub') }}</p>
         </div>
 
         <!-- 清单为空 -->
         <div v-else-if="!index.total" class="state-box">
-          <p class="state-title">该清单暂无细目</p>
-          <p class="state-sub muted">可以直接新增细目，或从 Excel 批量导入（先「下载模板」）。</p>
+          <p class="state-title">{{ t('price.emptyTitle') }}</p>
+          <p class="state-sub muted">{{ t('price.emptySub') }}</p>
           <div class="state-actions">
-            <button class="btn btn-primary btn-sm" @click="openCreateRoot">＋ 新增细目</button>
-            <button class="btn btn-secondary btn-sm" @click="openImport">导入 Excel</button>
+            <button class="btn btn-primary btn-sm" @click="openCreateRoot">{{ t('price.newItem') }}</button>
+            <button class="btn btn-secondary btn-sm" @click="openImport">{{ t('price.importExcel') }}</button>
           </div>
         </div>
 
         <!-- 筛选无结果 -->
         <div v-else-if="!view.total" class="state-box">
-          <p class="state-title">没有符合筛选条件的细目</p>
+          <p class="state-title">{{ t('price.noMatchTitle') }}</p>
           <p class="state-sub muted">
-            <template v-if="keyword">关键词「{{ keyword }}」</template>
-            <template v-if="chapterFilter"> 章节「{{ chapterFilter }}」</template>
-            <template v-if="statusFilter === 'priced'"> 仅有价</template>
-            <template v-if="statusFilter === 'unpriced'"> 仅未定价</template>
-            未命中任何行。
+            <template v-if="keyword">{{ t('price.matchKeyword', { kw: keyword }) }}</template>
+            <template v-if="chapterFilter"> {{ t('price.matchChapter', { no: chapterFilter }) }}</template>
+            <template v-if="statusFilter === 'priced'"> {{ t('price.onlyPriced') }}</template>
+            <template v-if="statusFilter === 'unpriced'"> {{ t('price.onlyUnpriced') }}</template>
+            {{ t('price.noMatchSub') }}
           </p>
-          <button class="btn btn-primary btn-sm" @click="clearFilters">清空筛选</button>
+          <button class="btn btn-primary btn-sm" @click="clearFilters">{{ t('price.clearFilters') }}</button>
         </div>
 
         <table v-else class="table price-table">
@@ -1167,26 +1193,26 @@ onBeforeUnmount(() => {
               <th class="col-check">
                 <input
                   type="checkbox"
-                  aria-label="全选当前筛选结果"
+                  :aria-label="t('price.selectAllAria')"
                   :checked="allVisibleSelected"
                   :indeterminate.prop="someVisibleSelected"
                   @change="toggleSelectAllVisible"
                 />
               </th>
-              <th class="col-no">细目编号</th>
-              <th>细目名称</th>
-              <th class="col-unit">单位</th>
-              <th class="col-price">单价（元）</th>
-              <th class="col-ops">操作</th>
+              <th class="col-no">{{ t('price.colNo') }}</th>
+              <th>{{ t('price.colName') }}</th>
+              <th class="col-unit">{{ t('price.colUnit') }}</th>
+              <th class="col-price">{{ t('price.colPrice') }}</th>
+              <th class="col-ops">{{ t('price.colOps') }}</th>
             </tr>
           </thead>
           <tbody>
             <template v-for="g in view.groups" :key="g.key">
               <tr class="chap-row">
                 <td colspan="6">
-                  <span class="chap-no mono">{{ g.no }}</span>
+                  <span class="chap-no mono">{{ chapterNoText(g.no) }}</span>
                   <span v-if="g.name" class="chap-name">{{ g.name }}</span>
-                  <span class="muted mono chap-count">{{ g.count }} 条</span>
+                  <span class="muted mono chap-count">{{ t('price.chapterCount', { n: g.count }) }}</span>
                 </td>
               </tr>
               <tr
@@ -1199,7 +1225,7 @@ onBeforeUnmount(() => {
                   <input
                     type="checkbox"
                     :checked="selectedIds.has(row.entry.id)"
-                    :aria-label="`选择 ${row.entry.no}`"
+                    :aria-label="t('price.selectRowAria', { no: row.entry.no })"
                     @change="toggleRow(row.entry.id)"
                   />
                 </td>
@@ -1213,8 +1239,8 @@ onBeforeUnmount(() => {
                       class="tri"
                       :class="{ collapsed: !row.expanded, locked: filtering }"
                       :disabled="filtering"
-                      :title="filtering ? '筛选状态下自动展开命中项' : (row.expanded ? '收起子级' : '展开子级')"
-                      :aria-label="row.expanded ? '收起子级' : '展开子级'"
+                      :title="filtering ? t('price.autoExpandHint') : (row.expanded ? t('price.collapseChildren') : t('price.expandChildren'))"
+                      :aria-label="row.expanded ? t('price.collapseChildren') : t('price.expandChildren')"
                       @click="toggleCollapse(row.entry)"
                     >
                       <svg width="10" height="10" viewBox="0 0 24 24" fill="none" aria-hidden="true">
@@ -1229,16 +1255,16 @@ onBeforeUnmount(() => {
                         class="input cell-input js-name-input"
                         type="text"
                         :disabled="nameEdit.saving"
-                        placeholder="细目名称"
+                        :placeholder="t('price.colName')"
                         @keydown="onCellKeydown($event, 'name')"
                         @blur="commitName"
                       />
-                      <span v-if="nameEdit.saving" class="cell-saving">保存中…</span>
+                      <span v-if="nameEdit.saving" class="cell-saving">{{ t('price.saving') }}</span>
                     </template>
-                    <span v-else class="name-text" title="双击可改名称" @dblclick="startNameEdit(row.entry)">
+                    <span v-else class="name-text" :title="t('price.nameEditHint')" @dblclick="startNameEdit(row.entry)">
                       <template v-for="(p, i) in hl(row.entry.name, keyword)" :key="i"><mark v-if="p.hit">{{ p.t }}</mark><span v-else>{{ p.t }}</span></template>
                     </span>
-                    <span v-if="row.entry.children.length" class="child-cnt mono">{{ row.entry.children.length }} 子项</span>
+                    <span v-if="row.entry.children.length" class="child-cnt mono">{{ t('price.childCount', { n: row.entry.children.length }) }}</span>
                   </span>
                 </td>
                 <td class="mono">{{ row.entry.unit || '—' }}</td>
@@ -1250,17 +1276,17 @@ onBeforeUnmount(() => {
                       type="text"
                       inputmode="decimal"
                       :disabled="priceEdit.saving"
-                      placeholder="留空=未定价"
+                      :placeholder="t('price.priceEmptyPlaceholder')"
                       @keydown="onCellKeydown($event, 'price')"
                       @blur="commitPrice"
                     />
-                    <span v-if="priceEdit.saving" class="cell-saving">保存中…</span>
+                    <span v-if="priceEdit.saving" class="cell-saving">{{ t('price.saving') }}</span>
                   </template>
                   <button
                     v-else
                     class="price-cell"
                     :class="{ empty: !isPriced(row.entry.price) }"
-                    title="单击即可改价（Enter 保存 / Esc 取消）"
+                    :title="t('price.priceEditHint')"
                     @click="startPriceEdit(row.entry)"
                   >
                     <span class="mono">{{ priceText(row.entry.price) }}</span>
@@ -1268,8 +1294,8 @@ onBeforeUnmount(() => {
                 </td>
                 <td class="col-ops">
                   <div class="row-ops">
-                    <button class="mini-btn" title="在该行下方新增子项（父级编号与章节自动带入）" @click="openCreateChild(row.entry)">加子项</button>
-                    <button class="mini-btn danger" title="删除该细目" @click="askDeleteItem(row.entry)">删除</button>
+                    <button class="mini-btn" :title="t('price.addChildHint')" @click="openCreateChild(row.entry)">{{ t('price.addChild') }}</button>
+                    <button class="mini-btn danger" :title="t('price.delItemHint')" @click="askDeleteItem(row.entry)">{{ t('price.deleteBtn') }}</button>
                   </div>
                 </td>
               </tr>
@@ -1280,14 +1306,14 @@ onBeforeUnmount(() => {
 
       <!-- 底部固定批量条 -->
       <div v-if="selectedCount" class="batch-bar card">
-        <span class="batch-count">已选 <strong>{{ selectedCount }}</strong> 条</span>
-        <input v-model="batchValue" class="input batch-input" type="text" inputmode="decimal" placeholder="数值" aria-label="批量改价数值" />
-        <button class="btn btn-primary btn-sm" @click="askBatchPrice('set')">统一价</button>
-        <button class="btn btn-secondary btn-sm" @click="askBatchPrice('percent')">按比例 ±%</button>
-        <button class="btn btn-secondary btn-sm" @click="askBatchPrice('delta')">加减金额 ±元</button>
+        <span class="batch-count">{{ t('price.selectedPrefix') }} <strong>{{ selectedCount }}</strong> {{ t('price.unitItems') }}</span>
+        <input v-model="batchValue" class="input batch-input" type="text" inputmode="decimal" :placeholder="t('price.batchValuePlaceholder')" :aria-label="t('price.batchValueAria')" />
+        <button class="btn btn-primary btn-sm" @click="askBatchPrice('set')">{{ t('price.batchSet') }}</button>
+        <button class="btn btn-secondary btn-sm" @click="askBatchPrice('percent')">{{ t('price.batchPercent') }}</button>
+        <button class="btn btn-secondary btn-sm" @click="askBatchPrice('delta')">{{ t('price.batchDelta') }}</button>
         <span class="batch-gap"></span>
-        <button class="btn btn-danger btn-sm" @click="askBatchDelete">批量删除</button>
-        <button class="btn btn-secondary btn-sm" @click="clearSelection">取消选择</button>
+        <button class="btn btn-danger btn-sm" @click="askBatchDelete">{{ t('price.batchDelete') }}</button>
+        <button class="btn btn-secondary btn-sm" @click="clearSelection">{{ t('price.clearSelection') }}</button>
       </div>
     </main>
 
@@ -1295,8 +1321,8 @@ onBeforeUnmount(() => {
     <div v-if="wizard" class="mask" @click.self="closeWizard">
       <div class="modal card" role="dialog" aria-modal="true" aria-labelledby="wz-title">
         <div class="modal-head">
-          <h3 id="wz-title">新建租户清单</h3>
-          <button class="op-btn" aria-label="关闭" :disabled="wizard.busy" @click="closeWizard">
+          <h3 id="wz-title">{{ t('price.wizard.title') }}</h3>
+          <button class="op-btn" :aria-label="t('price.close')" :disabled="wizard.busy" @click="closeWizard">
             <svg width="14" height="14" viewBox="0 0 24 24" fill="none" aria-hidden="true">
               <path d="M6 6l12 12M18 6L6 18" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" />
             </svg>
@@ -1306,36 +1332,36 @@ onBeforeUnmount(() => {
         <div class="wz-step">
           <span class="wz-no">1</span>
           <div class="wz-body">
-            <p class="wz-label">选择租户</p>
+            <p class="wz-label">{{ t('price.wizard.pickTenant') }}</p>
             <select
               class="input"
               :value="wizard.tenantCode"
               :disabled="wizard.busy || tenantsLoading"
               @change="onWizardTenantPick($event.target.value)"
             >
-              <option value="">{{ tenantsLoading ? '租户加载中…' : '请选择租户…' }}</option>
+              <option value="">{{ tenantsLoading ? t('price.wizard.tenantsLoading') : t('price.wizard.pickTenantPlaceholder') }}</option>
               <option
-                v-for="t in sortedTenants"
-                :key="t.id"
-                :value="t.code"
-                :disabled="tenantListCodes.has(t.code)"
+                v-for="tn in sortedTenants"
+                :key="tn.id"
+                :value="tn.code"
+                :disabled="tenantListCodes.has(tn.code)"
               >
-                {{ t.name }}（{{ t.code }}）{{ tenantListCodes.has(t.code) ? ' · 已有清单' : '' }}
+                {{ tn.name }}（{{ tn.code }}）{{ tenantListCodes.has(tn.code) ? t('price.wizard.hasList') : '' }}
               </option>
             </select>
-            <p class="wz-hint muted">已有清单的租户不可重复创建（删除原清单后可再建）。</p>
+            <p class="wz-hint muted">{{ t('price.wizard.hasListHint') }}</p>
           </div>
         </div>
 
         <div class="wz-step">
           <span class="wz-no">2</span>
           <div class="wz-body">
-            <p class="wz-label">清单名称</p>
+            <p class="wz-label">{{ t('price.wizard.listName') }}</p>
             <input
               v-model="wizard.name"
               class="input"
               type="text"
-              placeholder="选择租户后自动填写，可修改"
+              :placeholder="t('price.wizard.namePlaceholder')"
               :disabled="wizard.busy"
               @input="wizard.nameTouched = true"
             />
@@ -1345,20 +1371,20 @@ onBeforeUnmount(() => {
         <div class="wz-step">
           <span class="wz-no">3</span>
           <div class="wz-body">
-            <p class="wz-label">初始数据</p>
+            <p class="wz-label">{{ t('price.wizard.initialData') }}</p>
             <div class="mode-group">
               <label class="mode-item" :class="{ active: wizard.mode === 'public' }">
                 <input v-model="wizard.mode" type="radio" value="public" :disabled="wizard.busy" />
                 <span>
-                  <strong>从公共清单复制全部（{{ publicItemCount }} 条）</strong>
-                  <em class="muted">推荐：先复制一份，再按合同改价</em>
+                  <strong>{{ t('price.wizard.copyAll', { n: publicItemCount }) }}</strong>
+                  <em class="muted">{{ t('price.wizard.copyHint') }}</em>
                 </span>
               </label>
               <label class="mode-item" :class="{ active: wizard.mode === 'empty' }">
                 <input v-model="wizard.mode" type="radio" value="empty" :disabled="wizard.busy" />
                 <span>
-                  <strong>创建空清单（自己录入）</strong>
-                  <em class="muted">之后可新增细目或 Excel 导入</em>
+                  <strong>{{ t('price.wizard.emptyMode') }}</strong>
+                  <em class="muted">{{ t('price.wizard.emptyHint') }}</em>
                 </span>
               </label>
             </div>
@@ -1368,9 +1394,9 @@ onBeforeUnmount(() => {
         <p v-if="wizard.error" class="form-error" role="alert">{{ wizard.error }}</p>
 
         <div class="modal-actions">
-          <button class="btn btn-secondary btn-sm" :disabled="wizard.busy" @click="closeWizard">取消</button>
+          <button class="btn btn-secondary btn-sm" :disabled="wizard.busy" @click="closeWizard">{{ t('price.cancel') }}</button>
           <button class="btn btn-primary btn-sm" :disabled="wizard.busy || !wizard.tenantCode" @click="createTenantList">
-            {{ wizard.busy ? '创建中…' : '创建清单' }}
+            {{ wizard.busy ? t('price.wizard.creating') : t('price.wizard.create') }}
           </button>
         </div>
       </div>
@@ -1380,8 +1406,8 @@ onBeforeUnmount(() => {
     <div v-if="itemModal" class="mask" @click.self="closeItemModal">
       <div class="modal card" role="dialog" aria-modal="true" aria-labelledby="item-title">
         <div class="modal-head">
-          <h3 id="item-title">{{ itemModal.mode === 'child' ? `在 ${itemModal.parentNo} 下新增子项` : '新增细目' }}</h3>
-          <button class="op-btn" aria-label="关闭" :disabled="itemModal.busy" @click="closeItemModal">
+          <h3 id="item-title">{{ itemModal.mode === 'child' ? t('price.itemModal.titleChild', { parent: itemModal.parentNo }) : t('price.itemModal.title') }}</h3>
+          <button class="op-btn" :aria-label="t('price.close')" :disabled="itemModal.busy" @click="closeItemModal">
             <svg width="14" height="14" viewBox="0 0 24 24" fill="none" aria-hidden="true">
               <path d="M6 6l12 12M18 6L6 18" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" />
             </svg>
@@ -1389,12 +1415,12 @@ onBeforeUnmount(() => {
         </div>
 
         <div class="ctx-box">
-          <div class="ctx-line"><span class="ctx-k">写入清单</span><span>{{ currentListName }}</span></div>
+          <div class="ctx-line"><span class="ctx-k">{{ t('price.itemModal.writeToList') }}</span><span>{{ currentListName }}</span></div>
           <div class="ctx-line">
-            <span class="ctx-k">章节</span>
+            <span class="ctx-k">{{ t('price.itemModal.chapter') }}</span>
             <template v-if="itemModal.mode === 'child'">
-              <span class="mono">{{ itemModal.chapterNo || '未分类' }}</span>
-              <span class="ctx-lock muted">{{ itemModal.chapterName }}（随父级自动带入）</span>
+              <span class="mono">{{ chapterNoText(itemModal.chapterNo) }}</span>
+              <span class="ctx-lock muted">{{ itemModal.chapterName }}{{ t('price.itemModal.chapterLocked') }}</span>
             </template>
             <select
               v-else
@@ -1403,51 +1429,51 @@ onBeforeUnmount(() => {
               :disabled="itemModal.busy"
               @change="onItemChapterPick($event.target.value)"
             >
-              <option value="">未分类</option>
+              <option value="">{{ t('price.uncategorized') }}</option>
               <option v-for="o in chapterOptions" :key="o.no || '__none__'" :value="o.no">{{ o.label }}</option>
             </select>
           </div>
           <div class="ctx-line">
-            <span class="ctx-k">父级细目</span>
+            <span class="ctx-k">{{ t('price.itemModal.parent') }}</span>
             <template v-if="itemModal.mode === 'child'">
               <span class="mono">{{ itemModal.parentNo }}</span>
-              <span class="ctx-lock muted">（自动带入，不可修改）</span>
+              <span class="ctx-lock muted">{{ t('price.itemModal.parentLocked') }}</span>
             </template>
-            <span v-else class="muted">无（顶级细目）</span>
+            <span v-else class="muted">{{ t('price.itemModal.noParent') }}</span>
           </div>
         </div>
 
         <div class="modal-grid">
           <label class="field">
-            <span class="field-label">细目编号 <em>*</em></span>
+            <span class="field-label">{{ t('price.colNo') }} <em>*</em></span>
             <input
               v-model="itemModal.form.item_no"
               class="input mono"
               type="text"
-              :placeholder="itemModal.mode === 'child' ? `如 ${itemModal.parentNo}-9` : '如：B202'"
+              :placeholder="itemModal.mode === 'child' ? t('price.itemModal.noPlaceholderChild', { parent: itemModal.parentNo }) : t('price.itemModal.noPlaceholder')"
               :disabled="itemModal.busy"
             />
           </label>
           <label class="field">
-            <span class="field-label">细目名称 <em>*</em></span>
-            <input v-model="itemModal.form.item_name" class="input" type="text" placeholder="如：沥青路面面层修补" :disabled="itemModal.busy" />
+            <span class="field-label">{{ t('price.colName') }} <em>*</em></span>
+            <input v-model="itemModal.form.item_name" class="input" type="text" :placeholder="t('price.itemModal.namePlaceholder')" :disabled="itemModal.busy" />
           </label>
           <label class="field">
-            <span class="field-label">单位</span>
-            <input v-model="itemModal.form.unit" class="input mono" type="text" placeholder="如：m² / m / 处" :disabled="itemModal.busy" />
+            <span class="field-label">{{ t('price.colUnit') }}</span>
+            <input v-model="itemModal.form.unit" class="input mono" type="text" :placeholder="t('price.itemModal.unitPlaceholder')" :disabled="itemModal.busy" />
           </label>
           <label class="field">
-            <span class="field-label">单价（元）</span>
-            <input v-model="itemModal.form.price" class="input mono" type="text" inputmode="decimal" placeholder="留空表示未定价" :disabled="itemModal.busy" />
+            <span class="field-label">{{ t('price.colPrice') }}</span>
+            <input v-model="itemModal.form.price" class="input mono" type="text" inputmode="decimal" :placeholder="t('price.itemModal.pricePlaceholder')" :disabled="itemModal.busy" />
           </label>
         </div>
 
         <p v-if="itemModal.error" class="form-error" role="alert">{{ itemModal.error }}</p>
 
         <div class="modal-actions">
-          <button class="btn btn-secondary btn-sm" :disabled="itemModal.busy" @click="closeItemModal">取消</button>
+          <button class="btn btn-secondary btn-sm" :disabled="itemModal.busy" @click="closeItemModal">{{ t('price.cancel') }}</button>
           <button class="btn btn-primary btn-sm" :disabled="itemModal.busy" @click="submitItem">
-            {{ itemModal.busy ? '新增中…' : '确认新增' }}
+            {{ itemModal.busy ? t('price.itemModal.submitting') : t('price.itemModal.submit') }}
           </button>
         </div>
       </div>
@@ -1457,16 +1483,16 @@ onBeforeUnmount(() => {
     <div v-if="importState" class="mask" @click.self="closeImport">
       <div class="modal card modal-wide" role="dialog" aria-modal="true" aria-labelledby="imp-title">
         <div class="modal-head">
-          <h3 id="imp-title">导入 Excel 细目</h3>
-          <button class="op-btn" aria-label="关闭" :disabled="importState.importing" @click="closeImport">
+          <h3 id="imp-title">{{ t('price.import.title') }}</h3>
+          <button class="op-btn" :aria-label="t('price.close')" :disabled="importState.importing" @click="closeImport">
             <svg width="14" height="14" viewBox="0 0 24 24" fill="none" aria-hidden="true">
               <path d="M6 6l12 12M18 6L6 18" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" />
             </svg>
           </button>
         </div>
         <p class="modal-sub muted">
-          目标清单：<strong>{{ currentListName }}</strong>
-          <span v-if="isPublicList" class="warn-inline">（公共清单：导入会影响所有使用公共清单取价的租户）</span>
+          {{ t('price.import.targetList') }}<strong>{{ currentListName }}</strong>
+          <span v-if="isPublicList" class="warn-inline">{{ t('price.import.publicWarn') }}</span>
         </p>
 
         <!-- 1. 选择文件（拖拽） -->
@@ -1477,16 +1503,16 @@ onBeforeUnmount(() => {
           @dragleave.prevent="importState.dragOver = false"
           @drop.prevent="onImportDrop"
         >
-          <p class="drop-title">{{ importState.file ? importState.file.name : '把 .xlsx 拖到这里，或点击选择文件' }}</p>
+          <p class="drop-title">{{ importState.file ? importState.file.name : t('price.import.dropTitle') }}</p>
           <p class="drop-sub muted">
-            {{ importState.file ? `${(importState.file.size / 1024).toFixed(1)} KB · 选择后自动预览` : '列：章节编号 | 章节名称 | 细目编号 | 细目名称 | 单位 | 单价(元) | 父级编号' }}
+            {{ importState.file ? t('price.import.fileMeta', { size: (importState.file.size / 1024).toFixed(1) }) : t('price.import.columns') }}
           </p>
           <div class="drop-actions">
             <label class="btn btn-secondary btn-sm">
-              {{ importState.file ? '重新选择文件' : '选择文件' }}
+              {{ importState.file ? t('price.import.reselectFile') : t('price.import.selectFile') }}
               <input type="file" accept=".xlsx,.xlsm" class="file-input" :disabled="importState.importing || importState.previewing" @change="onImportFileChange" />
             </label>
-            <button class="btn btn-secondary btn-sm" :disabled="importState.importing" @click="downloadTemplate">下载模板</button>
+            <button class="btn btn-secondary btn-sm" :disabled="importState.importing" @click="downloadTemplate">{{ t('price.template') }}</button>
           </div>
         </div>
 
@@ -1495,60 +1521,60 @@ onBeforeUnmount(() => {
           <label class="mode-item" :class="{ active: importState.mode === 'merge' }">
             <input v-model="importState.mode" type="radio" value="merge" :disabled="importState.importing" />
             <span>
-              <strong>合并（按编号覆盖，推荐）</strong>
-              <em class="muted">文件里出现的编号按新值覆盖，未出现的编号保持不动</em>
+              <strong>{{ t('price.import.mergeTitle') }}</strong>
+              <em class="muted">{{ t('price.import.mergeHint') }}</em>
             </span>
           </label>
           <label class="mode-item" :class="{ active: importState.mode === 'replace' }">
             <input v-model="importState.mode" type="radio" value="replace" :disabled="importState.importing" />
             <span>
-              <strong>替换（先清空当前 {{ importState.preview ? importState.preview.existing_items : index.total }} 条再写入）</strong>
-              <em class="muted">不可撤销，请谨慎选择</em>
+              <strong>{{ t('price.import.replaceTitle', { n: importState.preview ? importState.preview.existing_items : index.total }) }}</strong>
+              <em class="muted">{{ t('price.import.replaceHint') }}</em>
             </span>
           </label>
         </div>
 
         <!-- 3. 预览 -->
-        <div v-if="importState.previewing" class="prev-box muted">预览中…</div>
+        <div v-if="importState.previewing" class="prev-box muted">{{ t('price.import.previewing') }}</div>
         <div v-else-if="importState.previewError" class="prev-box err-box" role="alert">{{ importState.previewError }}</div>
         <div v-else-if="importState.preview" class="prev-box">
           <div class="prev-stats">
-            <span class="ps-item">将新增 <strong>{{ importState.preview.new }}</strong> 条</span>
-            <span class="ps-item">覆盖 <strong>{{ importState.preview.update }}</strong> 条</span>
-            <span class="ps-item">其中无价 <strong>{{ importState.preview.unpriced }}</strong> 条</span>
-            <span class="ps-item" :class="{ warn: importState.preview.error_count }">问题行 <strong>{{ importState.preview.error_count }}</strong> 行</span>
-            <span class="ps-item muted">文件共 {{ importState.preview.total }} 行（有效 {{ importState.preview.valid }} 行）</span>
+            <span class="ps-item">{{ t('price.import.newPrefix') }} <strong>{{ importState.preview.new }}</strong> {{ t('price.unitItems') }}</span>
+            <span class="ps-item">{{ t('price.import.updatePrefix') }} <strong>{{ importState.preview.update }}</strong> {{ t('price.unitItems') }}</span>
+            <span class="ps-item">{{ t('price.import.unpricedPrefix') }} <strong>{{ importState.preview.unpriced }}</strong> {{ t('price.unitItems') }}</span>
+            <span class="ps-item" :class="{ warn: importState.preview.error_count }">{{ t('price.import.errorPrefix') }} <strong>{{ importState.preview.error_count }}</strong> {{ t('price.import.rowUnitStat') }}</span>
+            <span class="ps-item muted">{{ t('price.import.fileTotals', { total: importState.preview.total, valid: importState.preview.valid }) }}</span>
           </div>
 
           <p v-if="importState.preview.will_clear" class="prev-warn">
-            替换模式：确认后<strong>先清空当前清单的 {{ importState.preview.existing_items }} 条细目</strong>，再写入文件内容，且不可撤销。
+            {{ t('price.import.replaceWarnA') }}<strong>{{ t('price.import.replaceWarnB', { n: importState.preview.existing_items }) }}</strong>{{ t('price.import.replaceWarnC') }}
           </p>
 
           <!-- 价格变化明细 -->
           <div v-if="importState.preview.changes && importState.preview.changes.length" class="prev-sec">
-            <p class="prev-title">价格变化明细（{{ importState.preview.price_changes }} 条）</p>
+            <p class="prev-title">{{ t('price.import.changesTitle', { n: importState.preview.price_changes }) }}</p>
             <div class="prev-list">
               <p v-for="(c, i) in importState.preview.changes.slice(0, 10)" :key="i" class="prev-line mono">
                 {{ c.item_no }}
                 <span class="muted">{{ c.item_name }}</span>
-                <span class="old-val">{{ c.old_price === null ? '未定价' : Number(c.old_price).toFixed(2) }}</span>
+                <span class="old-val">{{ c.old_price === null ? t('price.unpriced') : Number(c.old_price).toFixed(2) }}</span>
                 <span class="arrow">→</span>
-                <span class="new-val">{{ c.new_price === null ? '未定价' : Number(c.new_price).toFixed(2) }}</span>
+                <span class="new-val">{{ c.new_price === null ? t('price.unpriced') : Number(c.new_price).toFixed(2) }}</span>
               </p>
             </div>
             <p v-if="importState.preview.price_changes > 10" class="prev-more muted">
-              还有 {{ importState.preview.price_changes - 10 }} 条价格变化未显示…
+              {{ t('price.import.moreChanges', { n: importState.preview.price_changes - 10 }) }}
             </p>
           </div>
 
           <!-- 问题行 -->
           <div v-if="importState.preview.errors && importState.preview.errors.length" class="prev-sec">
-            <p class="prev-title">问题行（{{ importState.preview.error_count }} 行，前 20 条）</p>
+            <p class="prev-title">{{ t('price.import.errorsTitle', { n: importState.preview.error_count }) }}</p>
             <div class="prev-list">
               <p v-for="(err, i) in importState.preview.errors.slice(0, 20)" :key="i" class="prev-line err-line">{{ err }}</p>
             </div>
             <p v-if="importState.preview.error_count > 20" class="prev-more muted">
-              仅显示前 20 条，共 {{ importState.preview.error_count }} 条；导入后可在结果里复制 / 下载完整明细。
+              {{ t('price.import.moreErrors', { n: importState.preview.error_count }) }}
             </p>
           </div>
         </div>
@@ -1556,10 +1582,10 @@ onBeforeUnmount(() => {
         <!-- 4. 替换模式二次确认 -->
         <label v-if="importState.mode === 'replace'" class="check-line strong">
           <input v-model="importState.replaceConfirm" type="checkbox" :disabled="importState.importing" />
-          <span>我确认清空当前清单的全部细目</span>
+          <span>{{ t('price.import.replaceConfirm') }}</span>
         </label>
         <p v-if="importState.mode === 'replace' && !importState.replaceConfirm" class="form-error">
-          替换模式需先勾选上方确认项才能导入。
+          {{ t('price.import.replaceConfirmRequired') }}
         </p>
 
         <p v-if="importState.error" class="form-error" role="alert">{{ importState.error }}</p>
@@ -1567,26 +1593,29 @@ onBeforeUnmount(() => {
         <!-- 5. 结果 -->
         <div v-if="importState.result" class="result-box" :class="{ 'has-error': importState.result.failed_rows }" role="status">
           <div class="result-head">
-            导入完成：成功 <strong>{{ importState.result.success_rows }}</strong> 行 ·
-            失败 <strong>{{ importState.result.failed_rows }}</strong> 行 ·
-            共 {{ importState.result.total }} 行（{{ importState.result.mode === 'merge' ? '合并' : '替换' }}）
+            {{ t('price.import.resultDone') }} <strong>{{ importState.result.success_rows }}</strong> {{ t('price.import.rowUnit') }} ·
+            {{ t('price.import.resultFailed') }} <strong>{{ importState.result.failed_rows }}</strong> {{ t('price.import.rowUnit') }} ·
+            {{ t('price.import.resultTotal', {
+              n: importState.result.total,
+              mode: importState.result.mode === 'merge' ? t('price.import.modeMerge') : t('price.import.modeReplace'),
+            }) }}
           </div>
           <div v-if="importState.result.errors && importState.result.errors.length" class="result-errors">
             <p v-for="(err, i) in importState.result.errors.slice(0, 20)" :key="i" class="err-line mono">{{ err }}</p>
             <p v-if="importState.result.failed_rows > importState.result.errors.length" class="err-line muted">
-              仅显示前 {{ importState.result.errors.length }} 条，共 {{ importState.result.failed_rows }} 条失败行。
+              {{ t('price.import.resultErrorsMore', { shown: importState.result.errors.length, total: importState.result.failed_rows }) }}
             </p>
           </div>
           <div v-if="importErrorText" class="result-actions">
-            <button class="btn btn-secondary btn-sm" @click="copyImportErrors">复制错误明细</button>
-            <button class="btn btn-secondary btn-sm" @click="downloadImportErrors">下载为 txt</button>
+            <button class="btn btn-secondary btn-sm" @click="copyImportErrors">{{ t('price.import.copyErrors') }}</button>
+            <button class="btn btn-secondary btn-sm" @click="downloadImportErrors">{{ t('price.import.downloadTxt') }}</button>
           </div>
         </div>
 
         <div class="modal-actions">
-          <button class="btn btn-secondary btn-sm" :disabled="importState.importing" @click="closeImport">关闭</button>
+          <button class="btn btn-secondary btn-sm" :disabled="importState.importing" @click="closeImport">{{ t('price.close') }}</button>
           <button class="btn btn-primary btn-sm" :disabled="importBlocked" @click="submitImport">
-            {{ importState.importing ? '导入中…' : (importState.mode === 'merge' ? '确认导入（合并）' : '确认导入（替换）') }}
+            {{ importState.importing ? t('price.import.submitting') : (importState.mode === 'merge' ? t('price.import.submitMerge') : t('price.import.submitReplace')) }}
           </button>
         </div>
       </div>
@@ -1598,14 +1627,14 @@ onBeforeUnmount(() => {
         <div class="modal-head"><h3>{{ confirmState.title }}</h3></div>
         <p class="confirm-text">{{ confirmState.text }}</p>
         <div class="modal-actions">
-          <button class="btn btn-secondary btn-sm" :disabled="confirmState.busy" @click="closeConfirm">取消</button>
+          <button class="btn btn-secondary btn-sm" :disabled="confirmState.busy" @click="closeConfirm">{{ t('price.cancel') }}</button>
           <button
             class="btn btn-sm"
             :class="confirmState.danger ? 'btn-danger' : 'btn-primary'"
             :disabled="confirmState.busy"
             @click="runConfirm"
           >
-            {{ confirmState.busy ? '处理中…' : confirmState.okText }}
+            {{ confirmState.busy ? t('price.processing') : confirmState.okText }}
           </button>
         </div>
       </div>
@@ -1754,7 +1783,10 @@ onBeforeUnmount(() => {
   border: 1px solid var(--color-border); border-radius: var(--radius-md);
   background: var(--color-card); transition: border-color var(--transition-base);
 }
-.kw:focus-within { border-color: var(--color-primary); box-shadow: 0 0 0 3px rgba(30, 64, 175, 0.13); }
+/* 聚焦态刻意"零变化"（2026-09-18 用户确认全局统一去蓝框）：
+   边框色 / 阴影与未聚焦时逐项相同 —— 不回落到主题色边框、不留蓝色光圈。
+   只去视觉：输入框仍可 Tab 聚焦、仍有插入光标。 */
+.kw:focus-within { border-color: var(--color-border); box-shadow: none; }
 .kw-ico { position: absolute; left: 9px; color: var(--color-muted-foreground); pointer-events: none; }
 .kw-input {
   width: 100%; border: none; outline: none; background: transparent;

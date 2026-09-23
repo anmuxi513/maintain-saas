@@ -1,0 +1,30 @@
+{
+  "id": "hunan",
+  "name": "湖南（省级 · 湿润多雨 + 地质敏感）",
+  "kind": "region",
+  "version": "1.0.0",
+  "kernel_compat": ">=3.0 <4",
+  "priority": 100,
+  "maintainer": "研发组",
+  "summary": "湖南省级补充包：区域画像与本地校准值、叠加特征（全年型高湿 + 岩溶/膨胀土/红黏土/软土/采空区）、湖南型归因矩阵（地质敏感）、省内耦合破坏链、专用验证手段、12 市州速查。市州内部差异仍显著，须下沉路段级核对地质与采矿资料。",
+  "applies_when": {
+    "country": "CN",
+    "province": "湖南",
+    "climate_type": ["湿润多雨区", "半湿润过渡区"]
+  },
+  "parents": ["cn-holiday"],
+  "requires_data": ["rainfall", "temperature", "geology", "humidity"],
+  "files": {
+    "profile": "profile.json",
+    "overlays": "overlays.json",
+    "matrix": "matrix.json",
+    "geology": "geology.json",
+    "couplings": "couplings.json",
+    "verification": "verification.json",
+    "cities": "cities.json",
+    "narrative": "narrative.md"
+  },
+  "changelog": [
+    "1.0.0（2026-09-17）：首版——省级画像 + 地质敏感矩阵 + 12 市州速查；数据源为公开气象/地质资料与项目文档，待本地实测校准"
+  ]
+}

@@ -1,0 +1,2628 @@
+/* ============================================================
+   /globe 悬浮卡片 HUD —— 浅色玻璃风（P0 骨架）
+   ------------------------------------------------------------
+   设计约束（与需求一致）：
+   1. 地图是主体：所有面板都是「浮层」，不占布局空间，不产生整页滚动。
+      根容器 .globe-hud 是 pointer-events:none 的透明层，只有卡片本身
+      （.hud-card / .hud-ask-btn / 弹框）重新打开 pointer-events:auto，
+      保证卡片之间的空隙仍然可以拖拽/缩放地图。
+   2. 变量全部定义在 .globe-hud 作用域内，类名统一 hud- 前缀；
+      不修改 styles/tokens.css，也不污染后台页面的类名。
+   3. 卡片内容超高时在卡片内部滚动（.hud-card-body overflow-y:auto）。
+   4. 基准视口 1600x900；宽度用 clamp() 随视口缩放，1600 宽时正好取到
+      300px / 340px（需求给定值）。
+   ============================================================ */
+
+.globe-hud {
+  /* ============================================================
+     设计令牌（企业级统一口径）—— 6 张业务卡**全部**只引用这里，
+     不允许任何卡片写死自己的圆角/边框/背景/阴影/内边距，保证
+     computed 值逐项完全相等。
+     ============================================================ */
+  --hud-bg: rgba(255, 255, 255, 0.9);
+  --hud-bg-strong: rgba(255, 255, 255, 0.94);
+  --hud-bg-soft: rgba(255, 255, 255, 0.72);
+  /* 表头吸顶时用的不透明底（半透明玻璃底会让列表行透出来） */
+  --hud-bg-sticky: rgba(255, 255, 255, 0.97);
+  --hud-border: rgba(30, 64, 175, 0.14);
+  --hud-border-strong: rgba(30, 64, 175, 0.24);
+  --hud-shadow: 0 10px 30px rgba(15, 36, 71, 0.16);
+  --hud-text: #0f2447;
+  --hud-muted: #5b7290;
+  --hud-primary: #1e40af;
+  --hud-primary-2: #3b82f6;
+  --hud-warn: #b45309;
+  --hud-blur: blur(14px) saturate(1.1);
+
+  /* ---- 结构令牌 ---- */
+  --hud-radius: 14px;
+  --hud-gap: 12px;              /* 卡片间隙（4 的倍数） */
+  --hud-side: 18px;             /* 浮层四周留白 */
+  --hud-head-h: 44px;           /* 卡片头部固定高度（6 张卡一致） */
+  --hud-pad-x: 16px;            /* 卡片内容区左右内边距（4 的倍数） */
+  --hud-pad-y: 14px;            /* 卡片内容区上下内边距（4 的倍数） */
+  --hud-row-h: 32px;            /* 列表行高 */
+  --hud-pad: var(--hud-pad-x);  /* 兼容旧引用 */
+
+  /* ---- 大屏几何令牌（两列等宽、纵向占满；底部卡填满两列之间）---- */
+  --hud-col-top: 84px;
+  --hud-col-w: clamp(280px, 21vw, 372px);
+  --hud-bottom-h: clamp(160px, 21vh, 220px);
+
+  /* ---- 字号阶梯（大屏远看可读）---- */
+  --hud-fs-title: 16px;         /* 卡标题 */
+  --hud-fs-body: 13.5px;        /* 表头 / 正文 */
+  --hud-fs-key: 28px;           /* 关键数值 */
+  --hud-fs-aux: 11.5px;         /* 英文副标题 / 单位 / 辅助说明 */
+
+  position: absolute;
+  inset: 0;
+  z-index: 3;
+  /* 浮层本身不吃事件：地图在卡片空隙处仍可交互 */
+  pointer-events: none;
+  font-family: 'Work Sans', system-ui, -apple-system, 'Segoe UI', 'Microsoft YaHei', sans-serif;
+  font-size: var(--hud-fs-body);
+  line-height: 1.5;
+  color: var(--hud-text);
+}
+
+.globe-hud *,
+.globe-hud *::before,
+.globe-hud *::after {
+  box-sizing: border-box;
+}
+
+/* ============================================================
+   1. 通用悬浮卡片
+   ============================================================ */
+.hud-card {
+  position: relative;
+  display: flex;
+  flex-direction: column;
+  min-height: 0;
+  pointer-events: auto;
+  border-radius: var(--hud-radius);
+  background: var(--hud-bg);
+  border: 1px solid var(--hud-border);
+  box-shadow: var(--hud-shadow);
+  backdrop-filter: var(--hud-blur);
+  -webkit-backdrop-filter: var(--hud-blur);
+  color: var(--hud-text);
+  overflow: hidden;
+}
+
+/* ---- 标题栏（6 张卡统一：高度 44px + 3px 强调条 + 标题 + 英文副标题 + 右侧动作区）---- */
+.hud-card-head {
+  flex: 0 0 auto;
+  height: var(--hud-head-h);
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  padding: 0 var(--hud-pad-x);
+  border-bottom: 1px solid var(--hud-border);
+  background: linear-gradient(180deg, rgba(255, 255, 255, 0.55), rgba(255, 255, 255, 0));
+}
+
+.hud-card-accent {
+  flex: 0 0 auto;
+  width: 3px;
+  height: 18px;
+  border-radius: 2px;
+  background: var(--hud-primary);
+  opacity: 0.75;
+}
+
+.hud-card-titles {
+  flex: 1 1 auto;
+  min-width: 0;
+  display: flex;
+  /* 标题在上、英文副标题在下：44px 卡头里正好两行，
+     比「标题 + 副标题 + 关键数值」挤一行更耐读，也避免 EN/AR 下副标题被省略号截断 */
+  flex-direction: column;
+  align-items: flex-start;
+  justify-content: center;
+  gap: 1px;
+  overflow: hidden;
+  white-space: nowrap;
+}
+
+.hud-card-title {
+  max-width: 100%;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  font-size: var(--hud-fs-title);
+  font-weight: 600;
+  line-height: 1.15;
+  letter-spacing: 0.01em;
+  color: var(--hud-text);
+}
+
+.hud-card-sub {
+  max-width: 100%;
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  font-size: var(--hud-fs-aux);
+  font-weight: 500;
+  line-height: 1.1;
+  letter-spacing: 0.06em;
+  text-transform: uppercase;
+  color: var(--hud-muted);
+}
+
+/* ---- 卡头右侧「关键数值」区（6 张卡同一结构：标签 + 大数值 + 单位）---- */
+.hud-card-key {
+  flex: 0 0 auto;
+  display: inline-flex;
+  align-items: baseline;
+  gap: 6px;
+  white-space: nowrap;
+}
+.hud-card-key-label {
+  font-size: var(--hud-fs-aux);
+  font-weight: 600;
+  letter-spacing: 0.02em;
+  color: var(--hud-muted);
+}
+.hud-card-key-value {
+  font-size: var(--hud-fs-key);
+  font-weight: 600;
+  line-height: 1;
+  color: var(--hud-primary);
+  font-variant-numeric: tabular-nums;
+  letter-spacing: 0.01em;
+}
+.hud-card-key-unit {
+  font-size: var(--hud-fs-aux);
+  color: var(--hud-muted);
+}
+
+.hud-collapse {
+  flex: 0 0 auto;
+  width: 28px;
+  height: 28px;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  padding: 0;
+  border-radius: 8px;
+  border: 1px solid var(--hud-border-strong);
+  background: rgba(255, 255, 255, 0.72);
+  color: var(--hud-primary);
+  font-family: inherit;
+  font-size: 15px;
+  font-weight: 700;
+  line-height: 1;
+  cursor: pointer;
+  transition: background 0.16s ease, border-color 0.16s ease;
+}
+.hud-collapse:hover {
+  background: #fff;
+  border-color: var(--hud-primary);
+}
+
+.hud-card-body {
+  flex: 1 1 auto;
+  min-height: 0;
+  overflow-y: auto;
+  overflow-x: hidden;
+  padding: var(--hud-pad-y) var(--hud-pad-x);
+  /* 纵向 flex：内容按自然高度排在前面，状态提示（.hud-state）吃掉剩余空间
+     并在其中垂直居中——这就是「放大后的卡里三态居中、不缩成一条」的实现；
+     其余子项 flex:0 0 auto（不参与压缩），超高时照旧走卡片内部滚动。 */
+  display: flex;
+  flex-direction: column;
+  /* 细滚动条（Firefox 走这两个属性；Chromium 走下面的 ::-webkit- 规则） */
+  scrollbar-width: thin;
+  scrollbar-color: rgba(30, 64, 175, 0.3) transparent;
+}
+.hud-card-body > * {
+  flex: 0 0 auto;
+}
+/* 状态提示是唯一「会长大」的子项：吃掉剩余空间并在其中垂直居中 */
+.hud-card-body > .hud-state {
+  flex: 1 1 auto;
+  min-height: 44px;
+}
+/* 统一细滚动条：主题色、悬停加深（不要系统默认粗灰条）
+   ★ 2026-09 全局滚动条统一后，这一组只保留"主屏自己的语义"：
+     颜色改为引用 styles/scrollbar.css 的 --scroll-*（浅/暗两套值由那边按主题给；
+     这里的 var() 兜底值 = 原硬编码色，所以变量缺失时观感与从前逐字相同）。
+     轨道 transparent、滑块 3px 透明描边 + content-box ⇒ 与全局共用同一条 4px 胶囊；
+     hover 同步加深（并把描边收到 2px，视觉 6px —— 槽宽恒为 10px，不跳变）。
+     注：这四条容器的滚动条实际由 scrollbar.css 第 3 节（#app …，(1,0,1)）统一接管，
+     本段与之取值同源，因此不会出现"主屏与后台两种观感"。 */
+.hud-card-body::-webkit-scrollbar,
+.hud-ask-body::-webkit-scrollbar,
+.hud-modal-body::-webkit-scrollbar,
+.hud-carousel-strip::-webkit-scrollbar {
+  width: 10px;
+  height: 10px;
+  background: transparent;
+}
+.hud-card-body::-webkit-scrollbar-track,
+.hud-ask-body::-webkit-scrollbar-track,
+.hud-modal-body::-webkit-scrollbar-track,
+.hud-carousel-strip::-webkit-scrollbar-track {
+  /* 轨道不留底色（= --scroll-track，恒为 transparent） */
+  background: var(--scroll-track, transparent);
+}
+.hud-card-body::-webkit-scrollbar-thumb,
+.hud-ask-body::-webkit-scrollbar-thumb,
+.hud-modal-body::-webkit-scrollbar-thumb,
+.hud-carousel-strip::-webkit-scrollbar-thumb {
+  border: 3px solid transparent;
+  border-radius: 999px;
+  background: var(--scroll-thumb, rgba(30, 64, 175, 0.3));
+  background-clip: content-box;
+}
+.hud-card-body::-webkit-scrollbar-thumb:hover,
+.hud-ask-body::-webkit-scrollbar-thumb:hover,
+.hud-modal-body::-webkit-scrollbar-thumb:hover,
+.hud-carousel-strip::-webkit-scrollbar-thumb:hover {
+  background: var(--scroll-thumb-hover, rgba(30, 64, 175, 0.5));
+  border-width: 2px;
+  background-clip: content-box;
+}
+
+/* ---- 折叠态：只剩标题栏（44px）---- */
+.globe-hud .hud-card.is-collapsed {
+  flex: 0 0 auto;
+  height: auto;
+  min-height: 0;
+}
+.globe-hud .hud-card.is-collapsed .hud-card-body {
+  display: none;
+}
+
+/* ---- tone：仅影响强调色 ---- */
+.hud-tone-primary .hud-card-accent {
+  background: var(--hud-primary);
+}
+.hud-tone-warn .hud-card-accent {
+  background: var(--hud-warn);
+}
+.hud-tone-warn .hud-card-title {
+  color: var(--hud-warn);
+}
+.hud-tone-muted .hud-card-accent {
+  background: var(--hud-muted);
+}
+
+/* ============================================================
+   2. 左上：标题卡（标题 + 英文副标题 + 语言切换占位）
+   ============================================================ */
+.hud-titlecard {
+  position: absolute;
+  left: var(--hud-side);
+  top: var(--hud-side);
+  /* 比左列宽：第二行要放 /overview 的 6 个总览数字 + 数据源标签 */
+  width: clamp(300px, 27vw, 470px);
+  height: 62px;
+  padding: 8px 12px;
+  display: flex;
+  flex-direction: column;
+  justify-content: center;
+  gap: 3px;
+}
+
+.hud-titlecard-row {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+  min-width: 0;
+}
+
+.hud-titlecard-title {
+  font-size: var(--hud-fs-title);
+  font-weight: 600;
+  letter-spacing: 0.01em;
+  color: var(--hud-text);
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+
+/* 标题卡的英文副标题（`root.subtitle`）样式：2026-09-18 起标题卡第一行让位给
+   「租户下拉」（卡片固定 62px 高、432px 宽，放不下三件套），副标题暂时不渲染。
+   规则**刻意保留**：词条 `root.subtitle` 三语都还在，需要恢复时把
+   `<span class="hud-titlecard-sub is-inline">{{ t('root.subtitle') }}</span>`
+   插回标题卡第一行即可（再把租户下拉挪到第二行）。 */
+.hud-titlecard-sub {
+  display: flex;
+  align-items: center;
+  gap: 5px;
+  min-width: 0;
+  flex: 0 1 auto;
+  font-size: var(--hud-fs-aux);
+  font-weight: 500;
+  letter-spacing: 0.06em;
+  text-transform: uppercase;
+  color: var(--hud-muted);
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+
+.hud-lang {
+  flex: 0 0 auto;
+  display: inline-flex;
+  padding: 2px;
+  gap: 2px;
+  border-radius: 9px;
+  border: 1px solid var(--hud-border);
+  background: rgba(255, 255, 255, 0.7);
+}
+
+/* ---- 租户下拉（标题卡第一行）----
+   尺寸约束：标题卡是**固定 62px 高**（左列从 top:84 起，不能长高），
+   所以下拉必须压在第 1 行的行高里（≤20px），宽度也受行宽约束（放不下就会挤出标题）。
+   视觉与 .hud-lang 成对：同一套玻璃胶囊、同一 border/radius 语言。 */
+.hud-tenant {
+  flex: 0 1 auto;
+  min-width: 0;
+  display: inline-flex;
+  align-items: center;
+  height: 20px;
+  padding: 0 6px;
+  border-radius: 9px;
+  border: 1px solid var(--hud-border);
+  background: rgba(255, 255, 255, 0.7);
+}
+.hud-tenant-select {
+  flex: 0 1 auto;
+  min-width: 0;
+  max-width: 132px;
+  height: 18px;
+  padding: 0 2px;
+  border: none;
+  border-radius: 6px;
+  background: transparent;
+  color: var(--hud-text);
+  font-family: ui-monospace, 'SFMono-Regular', 'Cascadia Mono', Consolas, monospace;
+  font-size: var(--hud-fs-aux);
+  font-weight: 600;
+  line-height: 1.3;
+  cursor: pointer;
+  text-overflow: ellipsis;
+}
+.hud-tenant-select:hover {
+  color: var(--hud-primary);
+}
+/* 租户下拉聚焦同样"零变化"（输入类控件统一口径：不要彩色边框/光圈/默认描边）。
+   只去视觉描边：不设 pointer-events:none / tabindex=-1，Tab 仍可聚焦、方向键选项仍可用。 */
+.hud-tenant-select:focus,
+.hud-tenant-select:focus-visible {
+  outline: none;
+  outline-width: 0;
+  box-shadow: none;
+  border-color: transparent;
+}
+.hud-tenant-select.is-busy,
+.hud-tenant-select:disabled {
+  cursor: progress;
+  opacity: 0.6;
+}
+
+.hud-lang-btn {
+  min-width: 30px;
+  padding: 3px 6px;
+  border: none;
+  border-radius: 7px;
+  background: transparent;
+  color: var(--hud-muted);
+  font-family: inherit;
+  font-size: var(--hud-fs-aux);
+  font-weight: 600;
+  line-height: 1.4;
+  cursor: pointer;
+  transition: background 0.16s ease, color 0.16s ease;
+}
+.hud-lang-btn:hover {
+  color: var(--hud-text);
+}
+.hud-lang-btn.is-active {
+  background: linear-gradient(135deg, var(--hud-primary), var(--hud-primary-2));
+  color: #fff;
+  box-shadow: 0 2px 8px rgba(30, 64, 175, 0.3);
+}
+
+.hud-lang-note {
+  font-size: var(--hud-fs-aux);
+  letter-spacing: 0.02em;
+  text-transform: none;
+  color: var(--hud-warn);
+  opacity: 0.9;
+}
+
+/* ============================================================
+   3. 左右两列（等宽、纵向占满 top:84 → bottom:18，内部等分高度）
+   ------------------------------------------------------------
+   · 两列等宽（--hud-col-w 同一个变量）→ 视觉左右对称；
+   · 纵向 100vh - 84 - 18 = 视口高 - 102px，左列 2 张等分、右列 3 张等分；
+   · 列内**只有卡片**（视角切换条已移到顶部带 .hud-viewband），
+     这样「等分」出来的高度就是卡片高度（1600×900：左 393 / 右 258）。
+   ============================================================ */
+.hud-col {
+  position: absolute;
+  top: var(--hud-col-top);
+  bottom: var(--hud-side);
+  width: var(--hud-col-w);
+  display: flex;
+  flex-direction: column;
+  gap: var(--hud-gap);
+  pointer-events: none;
+}
+.hud-col-left {
+  left: var(--hud-side);
+}
+.hud-col-right {
+  right: var(--hud-side);
+}
+
+/* ---- 列内卡片槽 ----
+   为什么要多一层 .hud-cell：如果直接给卡片 flex:1 1 0，折叠一张卡后
+   兄弟卡片会立刻长高，把这张卡「原来的位置」重新盖住 —— 验收要求的
+   「折叠后该卡原位置中心点 elementFromPoint 变回 canvas」就永远不成立。
+   槽按等分固定高度（槽自身 pointer-events:none），卡片在槽内收缩，
+   让出的空白直接露回地图。
+
+   --hud-cell-count：槽数量（由 GlobeHud 内联设置）
+   --hud-cell-extra：列内非槽元素占掉的高度（两列现在都是 0） */
+.hud-cell {
+  flex: 0 0 calc(
+    (100% - var(--hud-cell-extra, 0px) - (var(--hud-cell-count, 1) - 1) * var(--hud-gap)) /
+      var(--hud-cell-count, 1)
+  );
+  display: flex;
+  flex-direction: column;
+  min-height: 0;
+  pointer-events: none;
+}
+
+.hud-cell > .hud-card,
+.hud-col .hud-card {
+  flex: 1 1 auto;
+  min-height: 0;
+}
+
+.hud-cell > .hud-card.is-collapsed,
+.hud-col .hud-card.is-collapsed {
+  flex: 0 0 auto;
+}
+
+/* ---- 顶部带：视角切换（病害/路段）----
+   放在**顶部正中**（标题卡与右上角 GlobeView 工具条之间），
+   既不占用左列高度（左列两张卡才能真的「等分占满」），
+   也不压住右上角的时钟 / 2D·3D / 后台管理。 */
+.hud-viewband {
+  position: absolute;
+  top: var(--hud-side);
+  left: 50%;
+  transform: translateX(-50%);
+  width: min(320px, 24vw);
+  height: 44px;
+  display: flex;
+  align-items: center;
+  pointer-events: none;
+}
+
+/* 窄屏（<1180px）：顶部正中会撞上右上角工具条，改挂到顶部带下沿、地图正上方 */
+@media (max-width: 1180px) {
+  .globe-hud .hud-viewband {
+    top: calc(var(--hud-col-top) + 4px);
+    width: min(320px, 34vw);
+  }
+}
+
+/* 矮屏（如 1280x720 / 1024x768）压一压高度，保证卡片覆盖面积不超过视口一半。
+   注意：必须提高选择器权重，否则会被后面的同名规则覆盖（这些规则在本段之后定义）。 */
+@media (max-height: 800px) {
+  .globe-hud {
+    --hud-bottom-h: clamp(150px, 19vh, 200px);
+    --hud-col-w: clamp(264px, 20vw, 372px);
+    --hud-fs-key: 26px;
+  }
+}
+
+/* 矮屏（≤820px 高）：问答圆钮收小一点（收起态才可见；展开态圆钮已隐藏）。 */
+@media (max-height: 820px) {
+  .globe-hud .hud-ask {
+    gap: 6px;
+    --ask-btn: 58px;
+  }
+  .globe-hud .hud-ask-btn {
+    width: var(--ask-btn);
+    height: var(--ask-btn);
+  }
+  .globe-hud .hud-ask-glyph {
+    font-size: 17px;
+  }
+  .globe-hud .hud-ask-label {
+    font-size: 10px;
+  }
+}
+
+/* 底部：病害曲线（按桩号）—— 精确填满左右两列之间的空隙
+   （左边界 = 左列右缘 + 12px，右边界 = 右列左缘 - 12px）。
+   这样三块边界互相对齐，不留「随机缝」。 */
+.hud-bottom {
+  position: absolute;
+  left: calc(var(--hud-side) + var(--hud-col-w) + var(--hud-gap));
+  right: calc(var(--hud-side) + var(--hud-col-w) + var(--hud-gap));
+  bottom: var(--hud-side);
+  height: var(--hud-bottom-h);
+  display: flex;
+  flex-direction: column;
+  min-height: 0;
+  pointer-events: none;
+}
+
+.hud-bottom > .hud-card {
+  flex: 1 1 auto;
+  min-height: 0;
+}
+
+/* 折叠成窄条：只剩 44px 标题栏 */
+.hud-bottom > .hud-card.is-collapsed {
+  flex: 0 0 auto;
+}
+
+/* ============================================================
+   5. 地图上的智能问答圆钮 + 展开面板
+   ------------------------------------------------------------
+   位置（2026-09 加宽加大；2026-09-18 起「展开时隐藏圆钮 + 面板贴角」）：
+   · **圆钮（收起态）**：底部卡右上方的**空白地图区**（右列左缘再往左 12px、
+     底部卡上缘再往上 12px）—— 不压任何卡片，默认态零遮挡。点击即展开面板。
+   · **面板（展开态）**：贴视口右下角，四周恒留 12px（见 .hud-ask-panel 的负偏移）；
+     **圆钮此时 display:none**，于是面板下缘直接落到距视口 12px（用户确认的取舍：
+     允许面板盖住右列卡，换取右下角不再白留 100px）。关闭走面板头部的「×」。
+   为什么收起态的圆钮不钉死右下角：两列纵向占满到底（bottom:18），右下角已被
+   「演化曲线」卡占据，圆钮压上去会盖住卡片脚注 —— 所以收起态它待在左侧的空白地图区。
+   ============================================================ */
+.hud-ask {
+  /* 「右下角」锚点参数（只在这里定义，面板与展开态圆钮共用同一套计算） */
+  --ask-side: 12px;              /* 面板/圆钮距视口边缘的最小间距（需求：≥12px） */
+  --ask-btn: 76px;               /* 圆钮直径（矮屏由 @media 降级为 58px） */
+  position: absolute;
+  right: calc(var(--hud-side) + var(--hud-col-w) + var(--hud-gap));
+  bottom: calc(var(--hud-side) + var(--hud-bottom-h) + var(--hud-gap));
+  display: flex;
+  flex-direction: column;
+  align-items: flex-end;
+  gap: var(--hud-gap);
+  pointer-events: none;
+}
+
+/* 展开态（2026-09-18 用户确认）：**圆钮隐藏**，面板下缘直接贴到距视口 12px。
+   为什么改：原来「面板 + 12px + 圆钮 + 12px」整列贴角，面板下缘因此被顶高 100px
+   （= --ask-side 12 + --ask-btn 76 + 间隙 12），右下角那片地图被白白让给圆钮。
+   关闭入口不丢：面板头部右侧的「×」仍然是关闭按钮（.hud-ask-close）。
+   收起态圆钮位置完全不变（仍在底部卡右上方的空白地图区），所以"点圆钮打开面板"的流程不变。 */
+.hud-ask.is-open .hud-ask-btn {
+  display: none;
+}
+
+.hud-ask-btn {
+  pointer-events: auto;
+  width: var(--ask-btn);
+  height: var(--ask-btn);
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  justify-content: center;
+  gap: 1px;
+  padding: 0;
+  border-radius: 50%;
+  border: 1px solid var(--hud-border-strong);
+  background: var(--hud-bg-strong);
+  box-shadow: var(--hud-shadow);
+  backdrop-filter: var(--hud-blur);
+  -webkit-backdrop-filter: var(--hud-blur);
+  color: var(--hud-primary);
+  font-family: inherit;
+  cursor: pointer;
+  transition: transform 0.16s ease, box-shadow 0.16s ease;
+}
+.hud-ask-btn:hover {
+  transform: translateY(-2px);
+  box-shadow: 0 14px 34px rgba(15, 36, 71, 0.22);
+}
+.hud-ask-btn.is-open {
+  background: linear-gradient(135deg, var(--hud-primary), var(--hud-primary-2));
+  color: #fff;
+}
+.hud-ask-glyph {
+  font-size: 22px;
+  font-weight: 700;
+  line-height: 1;
+}
+.hud-ask-label {
+  font-size: var(--hud-fs-aux);
+  font-weight: 600;
+  letter-spacing: 0.02em;
+}
+
+/* 面板尺寸与定位（2026-09 加宽加大；2026-09-18 起展开态圆钮隐藏 → 下缘贴角 12px）
+   ------------------------------------------------------------
+   实测 getBoundingClientRect（有头 + 真显卡，四周均不溢出视口）：
+     1600×900  → 608×648（改前 480×576）
+     1920×1080 → 720×778（改前 540×680）
+     1280×720  → 486×576（改前 384×461，媒体查询降级后仍 ≥460×560）
+   定位：面板是 .hud-ask（钉在地图空白区）的绝对定位子元素，用 **负偏移** 把它拉回
+   视口右下角 —— right/bottom = 12px − 容器距视口右/下的距离，于是面板四边恒距视口 12px，
+   且与 .hud-ask 的锚点变量始终同步（--hud-col-w / --hud-bottom-h 在媒体查询里怎么变都不会错位）。
+   ★ bottom 里**不再**加 `--ask-btn`：展开态圆钮已 display:none，
+   面板下缘直接落在距视口 12px（用户确认"隐藏圆钮 + 面板贴角"）。 */
+.hud-ask-panel {
+  position: absolute;
+  right: calc(var(--ask-side) - (var(--hud-side) + var(--hud-col-w) + var(--hud-gap)));
+  bottom: calc(var(--ask-side) - (var(--hud-side) + var(--hud-bottom-h) + var(--hud-gap)));
+  width: clamp(480px, 38vw, 720px);
+  height: clamp(520px, 72vh, 800px);
+  /* 兜底：任何窗口尺寸下面板都不溢出视口（顶部/左侧也不会顶出去） */
+  max-width: calc(100vw - 24px);
+  max-height: calc(100vh - 24px);
+  pointer-events: auto;
+  display: flex;
+  flex-direction: column;
+  border-radius: 16px;
+  background: var(--hud-bg-strong);
+  border: 1px solid var(--hud-border);
+  box-shadow: 0 20px 52px rgba(15, 36, 71, 0.2);
+  backdrop-filter: var(--hud-blur);
+  -webkit-backdrop-filter: var(--hud-blur);
+  overflow: hidden;
+  /* 过渡声明常驻（不靠动画期间的临时类）：computed transitionDuration 任何时候都是 0.18s，非 0 */
+  opacity: 1;
+  transform: translateY(0) scale(1);
+  transition: opacity 180ms ease-out, transform 180ms ease-out;
+  /* 进场动画由 keyframes 驱动：v-show 把 display 从 none 翻回 flex 时渲染引擎会重放它，
+     与 Vue 的 rAF 时序无关 —— 3D 大屏刚启动、主线程被瓦片/WebGL 抢占时不会迟到。
+     opacity + translateY(8px) + scale(.98) → 180ms ease-out（fill both：动画期间与结束后
+     都锁在终态，即使中途有别的类被挂上也不会露出「半透明面板」）。 */
+  animation: hud-ask-in 180ms ease-out both;
+}
+
+@keyframes hud-ask-in {
+  from { opacity: 0; transform: translateY(8px) scale(0.98); }
+  to { opacity: 1; transform: translateY(0) scale(1); }
+}
+
+/* 矮屏（1280×720 / 1024×768 等）：高度独立降级 —— 保证 ≥560px 且上沿仍留 12px。
+   必须带 .globe-hud 提高权重，且写在基础规则之后。 */
+@media (max-height: 800px) {
+  .globe-hud .hud-ask-panel {
+    height: clamp(560px, 80vh, 700px);
+  }
+}
+
+/* ---- 头部：48px + 左侧在线小圆点 + 右侧关闭按钮 + 1px 分隔线 ---- */
+.hud-ask-head {
+  flex: 0 0 auto;
+  height: 48px;
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  padding: 0 10px 0 16px;
+  border-bottom: 1px solid var(--hud-border);
+  background: linear-gradient(180deg, rgba(255, 255, 255, 0.6), rgba(255, 255, 255, 0));
+}
+/* 在线点：6px 主题绿（纯装饰，不承担任何数据语义） */
+.hud-ask-dot {
+  flex: 0 0 auto;
+  width: 6px;
+  height: 6px;
+  border-radius: 50%;
+  background: #16a34a;
+  box-shadow: 0 0 0 3px rgba(22, 163, 74, 0.14);
+}
+.hud-ask-title {
+  font-size: 15px;
+  font-weight: 600;
+  color: var(--hud-text);
+}
+/* 关闭按钮：无边框、hover 有底色（弹框的 .hud-modal-close 不受影响） */
+.hud-ask-head .hud-ask-close {
+  margin-inline-start: auto;
+  width: 30px;
+  height: 30px;
+  border-radius: 9px;
+  border-color: transparent;
+  background: transparent;
+  color: var(--hud-muted);
+}
+.hud-ask-head .hud-ask-close:hover {
+  background: rgba(30, 64, 175, 0.08);
+  border-color: transparent;
+  color: var(--hud-primary);
+}
+
+/* 消息区：**不做 CSS smooth 滚动** —— 流式跟随必须是「瞬到底」，
+   否则脚本在生成结束后立刻量 scrollTop 会因平滑动画未走完而判定「没到底」。
+   展开面板那一次用 JS 的 behavior:'smooth' 做柔化。 */
+.hud-ask-body {
+  flex: 1 1 auto;
+  min-height: 0;
+  overflow-y: auto;
+  padding: 16px 16px 8px;
+  display: flex;
+  flex-direction: column;
+  gap: 14px;
+}
+
+/* 空态：居中一句话欢迎 + 3 个示例问题小胶囊（占满消息区、不挤在左上角） */
+.hud-ask-empty {
+  flex: 1 1 auto;
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  justify-content: center;
+  gap: 14px;
+  padding: 4px 0 16px;
+}
+.hud-ask-welcome {
+  margin: 0;
+  font-size: 14px;
+  line-height: 1.6;
+  color: var(--hud-muted);
+}
+.hud-ask-samples {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 8px;
+  justify-content: center;
+  max-width: 100%;
+}
+.hud-ask-sample {
+  max-width: 100%;
+  padding: 7px 13px;
+  text-align: start;
+  border-radius: 999px;
+  border: 1px solid var(--hud-border-strong);
+  background: rgba(255, 255, 255, 0.78);
+  color: var(--hud-primary);
+  font-family: inherit;
+  font-size: 13px;
+  font-weight: 500;
+  line-height: 1.5;
+  cursor: pointer;
+  transition: background 0.16s ease, border-color 0.16s ease, box-shadow 0.16s ease;
+}
+.hud-ask-sample:hover {
+  background: #fff;
+  border-color: var(--hud-primary);
+  box-shadow: 0 3px 10px rgba(30, 64, 175, 0.14);
+}
+
+/* 输入区（composer：圆角容器 + 自适应高度 textarea + 圆形发送钮） */
+.hud-ask-foot {
+  flex: 0 0 auto;
+  padding: 8px 12px 12px;
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+}
+.hud-ask-composer {
+  display: flex;
+  align-items: flex-end;
+  gap: 8px;
+  padding: 10px 12px;                 /* 内边距 10/12px */
+  border-radius: 16px;
+  border: 1px solid var(--hud-border);
+  background: #fff;
+  /* 容器本身不可聚焦，这里仍显式清掉描边（outline-width 归零）：
+     聚焦前后的 computed 六项逐项都是 none / 0px / 透明，不留任何歧义。 */
+  outline: none;
+  outline-width: 0;
+  box-shadow: none;
+}
+/* ★ 聚焦态**刻意零样式**（用户明确要求：聚焦时的主题色边框 + 蓝色光圈很不和谐，不要展示）。
+   这里不再声明 :focus-within 的任何属性 —— 输入区在聚焦前后的 computed
+   borderColor / borderWidth / boxShadow / outlineStyle / outlineWidth / backgroundColor
+   逐项完全相同（实测见 local/backup/verify_ask_wide_report.txt 的 [3c] 段）。
+   顺带把容器原本的静态柔和阴影也去掉，避免整体「发光感」；强调只靠 1px 细边框。
+   注意：只去掉视觉描边，**不动键盘可达性** —— textarea 仍可 Tab 聚焦、仍显示插入光标。 */
+.hud-ask-input {
+  flex: 1 1 auto;
+  min-width: 0;
+  min-height: 44px;                   /* 最小高 44px（约 1 行） */
+  max-height: 136px;                  /* 最多 5 行（= autoResize 的上限） */
+  padding: 9px 0;
+  border: 0;
+  border-color: transparent;          /* 显式透明：聚焦前后的 computed borderColor 完全一致 */
+  outline: none;
+  outline-width: 0;                   /* Chromium 下 `outline:none` 的 width 仍是 medium(3px)，
+                                         这里显式归零 —— 即使别的规则把 outline-style 改成 solid 也画不出描边 */
+  box-shadow: none;
+  background: transparent;
+  color: var(--hud-text);
+  font-family: inherit;
+  font-size: 14.5px;
+  line-height: 1.62;
+  resize: none;
+  overflow-y: auto;
+}
+.hud-ask-input::placeholder {
+  color: #93a6bf;
+  font-size: 13.5px;
+}
+/* 浏览器默认聚焦轮廓也一并去掉（含 :focus-visible —— styles/base.css 里那条全局
+   `:focus-visible{outline:2px solid var(--color-ring)}` 会被这里按更高权重覆盖）。
+   只去掉视觉描边：不设 pointer-events:none、不设 tabindex=-1，Tab 仍可聚焦、插入光标仍在。 */
+.hud-ask-input:focus,
+.hud-ask-input:focus-visible,
+.hud-ask-composer textarea:focus,
+.hud-ask-composer textarea:focus-visible {
+  outline: none;
+  outline-width: 0;
+  box-shadow: none;
+  border-color: transparent;
+  background: transparent;
+}
+/* 发送 / 停止：同一个 36px 圆形按钮位（生成中只换底色，不换尺寸） */
+.hud-ask-send {
+  flex: 0 0 auto;
+  width: 36px;
+  height: 36px;
+  min-width: 36px;
+  padding: 0;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  border-radius: 50%;
+  border: none;
+  background: linear-gradient(135deg, var(--hud-primary), var(--hud-primary-2));
+  color: #fff;
+  font-family: inherit;
+  font-size: 13px;
+  font-weight: 600;
+  cursor: pointer;
+  box-shadow: 0 3px 10px rgba(37, 99, 235, 0.28);
+  transition: filter 0.16s ease, opacity 0.16s ease;
+}
+.hud-ask-send:hover:not(:disabled) {
+  filter: brightness(1.07);
+}
+/* 生成中：发送钮变「停止」（红），语义与 ChatView 一致 */
+.hud-ask-send.is-stop {
+  background: linear-gradient(135deg, #b91c1c, #dc2626);
+  box-shadow: 0 3px 10px rgba(220, 38, 38, 0.26);
+}
+.hud-ask-send:disabled {
+  opacity: 0.45;
+  cursor: not-allowed;
+  box-shadow: none;
+}
+
+/* ---- 智能问答：聊天零件（与 ChatView / ChatMessage 同款视觉） ---- */
+/* 当前上下文（数据原值，非说明文案） */
+.hud-ask-context {
+  margin: 0;
+  align-self: flex-end;
+  max-width: 100%;
+  padding: 4px 10px;
+  border-radius: 999px;
+  border: 1px solid var(--hud-border);
+  background: rgba(30, 64, 175, 0.06);
+  font-size: 12px;
+  line-height: 1.5;
+  color: var(--hud-muted);
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+
+/* 消息行：助手 = 圆形品牌头像 + 白气泡；用户 = 蓝气泡右对齐（同 ChatMessage 布局） */
+.hud-ask-msg {
+  display: flex;
+  align-items: flex-start;
+  gap: 9px;
+  animation: hud-msg-in 0.2s ease both;
+}
+.hud-ask-msg.is-user {
+  justify-content: flex-end;
+}
+@keyframes hud-msg-in {
+  from { opacity: 0; }
+  to { opacity: 1; }
+}
+/* 品牌头像：圆形 28px + 地球标（与顶栏同一套主题蓝，不引入新色系） */
+.hud-ask-avatar {
+  flex: 0 0 auto;
+  width: 28px;
+  height: 28px;
+  margin-top: 2px;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  border-radius: 50%;
+  background: linear-gradient(135deg, var(--hud-primary), var(--hud-primary-2));
+  color: #fff;
+  box-shadow: 0 2px 6px rgba(30, 64, 175, 0.24);
+}
+.hud-ask-bubble {
+  position: relative;
+  max-width: 82%;
+  padding: 11px 14px;
+  border-radius: 14px;
+  font-size: 14.5px;
+  line-height: 1.75;
+  color: var(--hud-text);
+  word-break: break-word;
+}
+.hud-ask-bubble.is-assistant {
+  background: #fff;
+  border: 1px solid var(--hud-border);
+  border-bottom-left-radius: 5px;      /* 靠助手一侧的下角收成 5px */
+  box-shadow: 0 1px 4px rgba(15, 36, 71, 0.06);
+}
+.hud-ask-bubble.is-user {
+  background: linear-gradient(135deg, #1e40af 0%, #2563eb 100%);
+  border-bottom-right-radius: 5px;     /* 靠用户一侧的下角收成 5px */
+  color: #fff;
+  box-shadow: 0 4px 14px rgba(30, 64, 175, 0.26);
+}
+.hud-ask-text {
+  display: block;
+  min-width: 0;
+  white-space: pre-wrap;
+}
+
+/* 流式光标 */
+.hud-ask-cursor {
+  display: inline-block;
+  width: 7px;
+  height: 14px;
+  margin-left: 2px;
+  vertical-align: text-bottom;
+  background: var(--hud-primary);
+  border-radius: 1px;
+  animation: hud-blink 1s steps(2) infinite;
+}
+@keyframes hud-blink {
+  50% { opacity: 0; }
+}
+
+/* 首 token 未到时的三点打字指示 */
+.hud-ask-typing {
+  display: inline-flex;
+  gap: 5px;
+  padding: 4px 2px;
+}
+.hud-ask-typing span {
+  width: 7px;
+  height: 7px;
+  border-radius: 50%;
+  background: var(--hud-primary);
+  animation: hud-bounce 1.2s infinite;
+}
+.hud-ask-typing span:nth-child(2) { animation-delay: 0.15s; }
+.hud-ask-typing span:nth-child(3) { animation-delay: 0.3s; }
+@keyframes hud-bounce {
+  0%, 60%, 100% { transform: translateY(0); opacity: 0.35; }
+  30% { transform: translateY(-4px); opacity: 1; }
+}
+
+/* markdown 正文（模型返回 ## 标题 / **粗体** / 列表 / 表格 / 代码块）
+   ------------------------------------------------------------
+   目标是「读起来像排版好的文档，而不是网页标题堆叠」：
+   · h1~h3 字号收敛在 ≤1.15em（正文 14.5px → h2 ≈ 16px），只靠上留白分层级；
+   · 行距/段距统一走 1.75 与 4px 的倍数；
+   · 代码/引用/表格一律浅色底 + 圆角，与浮层的浅色玻璃语言同色系。 */
+.hud-ask-bubble .md-body { min-width: 0; }
+.hud-ask-bubble .md-body > :first-child { margin-top: 0; }
+.hud-ask-bubble .md-body > :last-child { margin-bottom: 0; }
+.hud-ask-bubble .md-body p { margin: 0 0 9px; }
+.hud-ask-bubble .md-body h1,
+.hud-ask-bubble .md-body h2,
+.hud-ask-bubble .md-body h3 {
+  margin: 15px 0 8px;
+  font-size: 1.15em;                  /* 收敛：≤1.15em，不突成网页标题 */
+  font-weight: 600;
+  line-height: 1.45;
+  letter-spacing: 0.01em;
+  color: var(--hud-text);
+}
+.hud-ask-bubble .md-body h2 { font-size: 1.1em; }
+.hud-ask-bubble .md-body h3 { font-size: 1.05em; }
+.hud-ask-bubble .md-body ul,
+.hud-ask-bubble .md-body ol {
+  margin: 6px 0 10px;
+  padding-inline-start: 22px;         /* 缩进留足，编号不会贴着气泡边 */
+}
+.hud-ask-bubble .md-body li { margin: 4px 0; }
+.hud-ask-bubble .md-body li::marker { color: var(--hud-primary-2); }
+.hud-ask-bubble .md-body strong { font-weight: 600; color: #0f2447; }
+.hud-ask-bubble .md-body em { font-style: italic; color: var(--hud-muted); }
+.hud-ask-bubble .md-body hr {
+  border: none;
+  border-top: 1px solid var(--hud-border);
+  margin: 12px 0;
+}
+.hud-ask-bubble .md-body blockquote {
+  margin: 9px 0;
+  padding: 6px 12px;
+  border-inline-start: 3px solid var(--hud-primary-2);
+  background: rgba(30, 64, 175, 0.05);
+  border-radius: 0 8px 8px 0;
+  color: var(--hud-muted);
+}
+/* 行内代码 / 代码块：浅色底 + 圆角 + 等宽字体 */
+.hud-ask-bubble .md-body code {
+  font-family: ui-monospace, 'SFMono-Regular', Consolas, monospace;
+  font-size: 0.9em;
+  padding: 1.5px 5px;
+  border-radius: 6px;
+  background: rgba(15, 36, 71, 0.055);
+  border: 1px solid rgba(15, 36, 71, 0.06);
+  color: #1e3a8a;
+}
+.hud-ask-bubble .md-body pre {
+  margin: 9px 0;
+  padding: 11px 13px;
+  border-radius: 10px;
+  overflow-x: auto;
+  background: #f7f9fd;
+  border: 1px solid var(--hud-border);
+  color: var(--hud-text);
+}
+.hud-ask-bubble .md-body pre code {
+  background: transparent;
+  border: none;
+  padding: 0;
+  font-size: 0.9em;
+  color: inherit;
+}
+.hud-ask-bubble .md-body a { color: #2563eb; text-decoration: underline; }
+/* 表格：细边框 + 表头浅底 + 斑马纹（模型有时会输出表格） */
+.hud-ask-bubble .md-body table {
+  width: 100%;
+  margin: 9px 0;
+  border-collapse: collapse;
+  font-size: 13.5px;
+}
+.hud-ask-bubble .md-body th,
+.hud-ask-bubble .md-body td {
+  border: 1px solid var(--hud-border);
+  padding: 5px 9px;
+  text-align: start;
+  vertical-align: top;
+}
+.hud-ask-bubble .md-body thead th {
+  background: rgba(30, 64, 175, 0.07);
+  font-weight: 600;
+}
+.hud-ask-bubble .md-body tbody tr:nth-child(even) {
+  background: rgba(15, 36, 71, 0.03);
+}
+
+.hud-ask-stopped {
+  display: block;
+  margin-top: 4px;
+  font-style: normal;
+  font-size: 11.5px;
+  color: var(--hud-warn);
+}
+
+/* 金额条：**只显示后端 done.price_amount 原文** */
+.hud-ask-amountrow {
+  display: flex;
+  align-items: baseline;
+  gap: 8px;
+  padding: 7px 9px;
+  border-radius: 9px;
+  border: 1px solid rgba(21, 128, 61, 0.24);
+  background: linear-gradient(90deg, rgba(240, 253, 244, 0.9), rgba(248, 250, 252, 0.7));
+}
+.hud-ask-amount-label {
+  flex: 0 0 auto;
+  font-size: var(--hud-fs-aux);
+  font-weight: 700;
+  color: #15803d;
+}
+.hud-ask-amount {
+  flex: 1 1 auto;
+  min-width: 0;
+  font-size: 24px;
+  font-weight: 600;
+  line-height: 1.3;
+  color: var(--hud-text);
+  font-variant-numeric: tabular-nums;
+  word-break: break-word;
+}
+
+/* 上游中断提示（最小化，只保留功能性状态） */
+.hud-ask-warntext {
+  margin: 0;
+  padding: 6px 8px;
+  border-radius: 8px;
+  border: 1px solid rgba(180, 83, 9, 0.32);
+  background: rgba(253, 230, 138, 0.22);
+  font-size: 12px;
+  line-height: 1.5;
+  color: #92400e;
+}
+
+/* ============================================================
+   6. 占位零件：标签 / 骨架 / 表格 / 空位 / 图例 / 图表
+   ============================================================ */
+.hud-tag {
+  flex: 0 0 auto;
+  padding: 2px 8px;
+  border-radius: 999px;
+  border: 1px solid rgba(180, 83, 9, 0.22);
+  background: rgba(180, 83, 9, 0.1);
+  color: var(--hud-warn);
+  font-size: var(--hud-fs-aux);
+  font-weight: 600;
+  letter-spacing: 0.04em;
+  white-space: nowrap;
+}
+
+.hud-block-title {
+  font-size: var(--hud-fs-body);
+  font-weight: 600;
+  color: var(--hud-text);
+}
+
+.hud-note {
+  margin-top: 8px;
+  font-size: var(--hud-fs-aux);
+  line-height: 1.6;
+  color: var(--hud-muted);
+}
+
+/* ---- 列表表格：吸顶表头 + 32px 行高 + 斑马纹 + hover 高亮 ---- */
+.hud-table {
+  position: relative;
+  display: flex;
+  flex-direction: column;
+  gap: 0;
+}
+.hud-tr {
+  display: grid;
+  align-items: center;
+  gap: 8px;
+  padding: 6px 8px;
+}
+.hud-cols-road {
+  grid-template-columns: 1.5fr 1.25fr 0.7fr 1.05fr 0.6fr;
+}
+.hud-cols-disease {
+  grid-template-columns: 1.05fr 0.85fr 1fr 0.55fr 0.85fr;
+}
+.hud-cols-slice {
+  grid-template-columns: 0.95fr 1.55fr 0.8fr;
+}
+/* 公里段弹框里的「段内病害点」：现在是紧凑标签墙（一栏一个点），不再是表格。
+   为什么不用表格：一个公里段的 points 上限是 200（后端 km_band_index 取 [:200]），
+   3 列表格按 24px 行高在 1440×900 下最多放 ~70 个；改成 auto-fill 标签栅格后
+   靠「自动分栏 + 三档密度」把 200 个点也压进一屏，不再需要内部滚动。 */
+.hud-band-points {
+  display: grid;
+  grid-template-columns: repeat(auto-fill, minmax(132px, 1fr));
+  gap: 3px 6px;
+  align-content: start;
+}
+/* 标签墙右上角的等级图例（轻/中/重 的色块含义） */
+.hud-band-points-legend {
+  flex: 0 0 auto;
+  display: inline-flex;
+  align-items: center;
+  gap: 8px;
+  margin-inline-start: auto;
+  font-size: var(--hud-fs-aux);
+  color: var(--hud-muted);
+}
+.hud-band-points.is-compact {
+  grid-template-columns: repeat(auto-fill, minmax(120px, 1fr));
+  gap: 2px 5px;
+}
+.hud-band-points.is-dense {
+  grid-template-columns: repeat(auto-fill, minmax(112px, 1fr));
+  gap: 2px 4px;
+}
+.hud-band-point {
+  display: flex;
+  align-items: center;
+  gap: 5px;
+  min-width: 0;
+  padding: 1px 6px;
+  border-radius: 7px;
+  border: 1px solid var(--hud-border);
+  background: rgba(255, 255, 255, 0.7);
+  font-family: inherit;
+  font-size: 11.5px;
+  line-height: 16px;
+  color: var(--hud-text);
+  white-space: nowrap;
+  cursor: pointer;
+  text-align: start;
+  transition: background 0.14s ease, border-color 0.14s ease;
+}
+.hud-band-points.is-compact .hud-band-point {
+  gap: 4px;
+  padding: 0 4px;
+  font-size: 11px;
+  line-height: 14px;
+}
+.hud-band-points.is-dense .hud-band-point {
+  gap: 3px;
+  padding: 0 4px;
+  font-size: 10.5px;
+  line-height: 13px;
+}
+.hud-band-point:hover {
+  border-color: var(--hud-primary-2);
+  background: #fff;
+}
+.hud-band-point:focus-visible {
+  outline: 2px solid var(--hud-primary);
+  outline-offset: -2px;
+}
+.hud-band-point-stake {
+  flex: 0 0 auto;
+  font-size: inherit;
+  color: var(--hud-primary);
+}
+.hud-band-point-name {
+  flex: 1 1 auto;
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+.hud-band-point-level {
+  flex: 0 0 auto;
+  display: inline-flex;
+  align-items: center;
+  gap: 3px;
+  color: var(--hud-muted);
+}
+.hud-band-point-level .hud-level {
+  width: 6px;
+  height: 6px;
+  margin-inline-end: 0;
+  border-radius: 1.5px;
+}
+
+/* 表头行（表格里第一个 .hud-tr，且不是 .hud-row）：滚动时吸顶，不随列表跑掉 */
+.hud-table > .hud-tr:not(.hud-row) {
+  position: sticky;
+  top: calc(-1 * var(--hud-pad-y));
+  z-index: 2;
+  padding: var(--hud-pad-y) 8px 6px;
+  background: var(--hud-bg-sticky);
+  backdrop-filter: var(--hud-blur);
+  -webkit-backdrop-filter: var(--hud-blur);
+}
+.hud-th {
+  padding: 0 0 6px;
+  border-bottom: 1px solid var(--hud-border);
+  font-size: var(--hud-fs-body);
+  font-weight: 600;
+  letter-spacing: 0.02em;
+  color: var(--hud-muted);
+  white-space: nowrap;
+}
+.hud-th span {
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+
+.hud-row {
+  width: 100%;
+  min-height: var(--hud-row-h);
+  padding: 0 8px;
+  border: none;
+  border-radius: 8px;
+  background: transparent;
+  font-family: inherit;
+  cursor: pointer;
+  /* start：RTL 下自动镜像（不用魔法 left/right） */
+  text-align: start;
+  transition: background 0.14s ease;
+}
+/* 斑马纹：行是 <button>、表头是 <div>，nth-of-type 只数 button，序号不会错位 */
+.hud-row:nth-of-type(even) {
+  background: rgba(30, 64, 175, 0.035);
+}
+.hud-row + .hud-row {
+  border-top: 1px solid rgba(30, 64, 175, 0.07);
+}
+.hud-row:hover {
+  background: rgba(30, 64, 175, 0.12);
+}
+.hud-row:focus-visible {
+  outline: 2px solid var(--hud-primary);
+  outline-offset: -2px;
+}
+
+/* ---- 造价两行（关键数值 = 金额，走 --hud-fs-key 28px 阶梯）---- */
+.hud-plan-row {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 12px;
+  padding: 10px 14px;
+  border-radius: 10px;
+  border: 1px solid var(--hud-border);
+  background: rgba(255, 255, 255, 0.66);
+}
+.hud-plan-row + .hud-plan-row {
+  margin-top: 8px;
+}
+.hud-plan-name {
+  flex: 0 0 auto;
+  font-size: var(--hud-fs-body);
+  font-weight: 600;
+  color: var(--hud-text);
+}
+.hud-plan-amount {
+  flex: 1 1 auto;
+  min-width: 0;
+  text-align: end;
+  font-size: var(--hud-fs-key);
+  font-weight: 600;
+  line-height: 1.15;
+  color: var(--hud-primary);
+  letter-spacing: 0.01em;
+  font-variant-numeric: tabular-nums;
+  word-break: break-word;
+}
+/* 未取到价（未选路段 / 清单无价）：仍是关键数值字形，只换成警示色 */
+.hud-plan-amount.is-pending {
+  color: var(--hud-warn);
+}
+
+/* ---- 图例 ---- */
+.hud-legend {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 4px 12px;
+}
+.hud-legend-item {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  font-size: var(--hud-fs-aux);
+  color: var(--hud-text);
+}
+.hud-dot {
+  width: 10px;
+  height: 10px;
+  border-radius: 3px;
+  flex: 0 0 auto;
+}
+
+/* ---- KPI 图例（演化曲线卡专用）：三条曲线各占一列，
+        曲线名 11.5px + 取值 26px（关键数值阶梯）---- */
+.hud-legend.is-kpi {
+  display: grid;
+  grid-template-columns: repeat(3, minmax(0, 1fr));
+  gap: 8px;
+  margin-bottom: 8px;
+}
+.hud-legend.is-kpi .hud-legend-item {
+  display: flex;
+  flex-direction: column;
+  align-items: flex-start;
+  gap: 2px;
+  min-width: 0;
+  padding: 6px 8px;
+  border-radius: 10px;
+  border: 1px solid var(--hud-border);
+  background: rgba(255, 255, 255, 0.66);
+}
+.hud-legend.is-kpi .hud-legend-name {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  max-width: 100%;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+  font-size: var(--hud-fs-aux);
+  color: var(--hud-muted);
+}
+.hud-legend.is-kpi .hud-legend-value {
+  font-size: 26px;
+  font-weight: 600;
+  line-height: 1.1;
+}
+.hud-dot-a {
+  background: #94a3b8;
+}
+.hud-dot-b {
+  background: var(--hud-primary-2);
+}
+.hud-dot-c {
+  background: var(--hud-primary);
+}
+.hud-dot-warn {
+  background: var(--hud-warn);
+}
+
+/* ---- 图表占位 ---- */
+.hud-chart {
+  position: relative;
+  margin-top: 8px;
+  border-radius: 10px;
+  border: 1px dashed var(--hud-border-strong);
+  background: rgba(30, 64, 175, 0.035);
+  overflow: hidden;
+}
+.hud-chart-svg {
+  display: block;
+  width: 100%;
+  height: 100%;
+}
+.hud-chart-hint {
+  position: absolute;
+  inset: 0;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  font-size: var(--hud-fs-body);
+  color: var(--hud-muted);
+  pointer-events: none;
+}
+/* 图表高度随视口长高（大屏远看更清楚），上限保证内容不溢出卡片 */
+.hud-chart-area {
+  height: clamp(52px, 6.4vh, 74px);
+}
+.hud-chart-evo {
+  height: clamp(44px, 5vh, 60px);
+}
+.hud-axis {
+  display: flex;
+  justify-content: space-between;
+  margin-top: 4px;
+  padding: 0 2px;
+  font-family: ui-monospace, 'SFMono-Regular', 'Cascadia Mono', Consolas, monospace;
+  font-size: var(--hud-fs-aux);
+  color: var(--hud-muted);
+}
+
+/* ============================================================
+   7. 居中弹框（病害详情 / 路段详情）
+   ============================================================ */
+.hud-modal-mask {
+  position: fixed;
+  inset: 0;
+  z-index: 40;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  padding: 24px;
+  pointer-events: auto;
+  background: rgba(15, 36, 71, 0.42);
+  backdrop-filter: blur(3px);
+  -webkit-backdrop-filter: blur(3px);
+}
+.hud-modal {
+  /* 加宽：1920 宽取 1560px；1440 宽取 1440-64=1376px（两侧各留 32px，不贴边） */
+  width: min(1560px, calc(100vw - 64px));
+  /* 高度只受视口限制（遮罩自身有 24px 内边距，留 48px 是上限） */
+  max-height: calc(100vh - 48px);
+  display: flex;
+  flex-direction: column;
+  border-radius: 16px;
+  background: var(--hud-bg-strong);
+  border: 1px solid var(--hud-border-strong);
+  box-shadow: 0 24px 70px rgba(15, 36, 71, 0.34);
+  overflow: hidden;
+}
+.hud-modal-head {
+  flex: 0 0 auto;
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  padding: 14px 16px;
+  border-bottom: 1px solid var(--hud-border);
+}
+.hud-modal-titles {
+  flex: 1 1 auto;
+  min-width: 0;
+  display: flex;
+  align-items: baseline;
+  gap: 8px;
+}
+.hud-modal-title {
+  font-size: 17px;
+  font-weight: 600;
+  color: var(--hud-text);
+}
+.hud-modal-sub {
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+  font-size: 12px;
+  color: var(--hud-muted);
+}
+/* 关闭按钮：弹框用 .hud-modal-close，问答面板用 .hud-ask-close（两个类不能混用，
+   否则在 DOM 里靠前的隐藏按钮会被自动化脚本先选中） */
+.hud-modal-close,
+.hud-ask-close {
+  flex: 0 0 auto;
+  width: 28px;
+  height: 28px;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  padding: 0;
+  border-radius: 9px;
+  border: 1px solid var(--hud-border-strong);
+  background: rgba(255, 255, 255, 0.8);
+  color: var(--hud-text);
+  font-family: inherit;
+  font-size: 15px;
+  line-height: 1;
+  cursor: pointer;
+}
+.hud-modal-close:hover,
+.hud-ask-close:hover {
+  background: #fff;
+  border-color: var(--hud-primary);
+  color: var(--hud-primary);
+}
+.hud-modal-body {
+  flex: 1 1 auto;
+  min-height: 0;
+  /* ★ 弹框内容一律靠加宽 + 多列栅格「一次放下」：这里**不留内部滚动区**，
+     所以是 overflow:hidden 而不是 auto（超高时宁可压缩字号/行高，见下面的压缩规则） */
+  overflow: hidden;
+  padding: 14px 16px 16px;
+  display: grid;
+  align-content: start;
+  gap: 12px;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+}
+
+/* ---- 三种弹框的分栏方案（1440×900 下都必须一次放下）----------------------
+   病害：3 列 = [图片跨 2 行] | [字段跨 2 列] / [路段上下文跨 2 列]
+   路段：2 列 = 左 [字段+等级] / [最新指标]  ·  右 [轮播跨 2 行]
+   公里段：2 行 = 上 [实测指标] | [段内病害构成]  ·  下 [段内病害点密排栅格跨 2 列]
+   ------------------------------------------------------------------------ */
+.hud-modal-body.is-disease {
+  grid-template-columns: minmax(0, 3fr) minmax(0, 4fr) minmax(0, 4fr);
+}
+.hud-modal-body.is-disease .hud-block-photo {
+  grid-column: 1;
+  grid-row: 1 / span 2;
+}
+.hud-modal-body.is-disease .hud-block-fields {
+  grid-column: 2 / -1;
+  grid-row: 1;
+}
+.hud-modal-body.is-disease .hud-block-context {
+  grid-column: 2 / -1;
+  grid-row: 2;
+}
+
+.hud-modal-body.is-segment .hud-block-carousel {
+  grid-column: 2;
+  grid-row: 1 / span 2;
+}
+
+.hud-modal-body.is-band {
+  grid-template-rows: auto minmax(0, 1fr);
+}
+.hud-modal-body.is-band .hud-block-points {
+  grid-column: 1 / -1;
+  grid-row: 2;
+}
+
+/* ---- 弹框内的紧凑刻度（只作用于 .hud-modal，卡片完全不受影响）----
+   目的：把每个块的高度压下来，配合上面的多列栅格做到「1440×900 无滚动条」。 */
+.hud-modal .hud-block {
+  padding: 8px 10px;
+}
+.hud-modal .hud-block-head {
+  margin-bottom: 6px;
+}
+.hud-modal .hud-fields {
+  grid-template-columns: repeat(auto-fill, minmax(124px, 1fr));
+  gap: 6px 8px;
+}
+.hud-modal .hud-field {
+  padding: 5px 7px;
+  gap: 2px;
+  border-radius: 8px;
+}
+.hud-modal .hud-field-val {
+  font-size: 14px;
+}
+.hud-modal .hud-metric {
+  padding: 6px 8px;
+  gap: 2px;
+}
+.hud-modal .hud-metric-value {
+  font-size: 22px;
+}
+/* 段落卡片：图片 / 轮播区吃掉剩余高度（图片别被挤扁） */
+.hud-modal .hud-block-photo,
+.hud-modal .hud-block-carousel {
+  display: flex;
+  flex-direction: column;
+}
+.hud-modal .hud-photo-frame {
+  flex: 1 1 auto;
+  height: auto;
+  min-height: 150px;
+}
+.hud-modal .hud-carousel-stage {
+  flex: 1 1 auto;
+  height: auto;
+  min-height: 190px;
+}
+/* 指标三连与下面的字段之间补一点间距（原先靠块间距，现在同块内是相邻兄弟） */
+.hud-modal .hud-metrics + .hud-fields {
+  margin-top: 8px;
+}
+
+.hud-fields {
+  display: grid;
+  grid-template-columns: repeat(auto-fill, minmax(150px, 1fr));
+  gap: 8px 12px;
+}
+.hud-field {
+  display: flex;
+  flex-direction: column;
+  gap: 3px;
+  padding: 8px 10px;
+  border-radius: 10px;
+  border: 1px solid var(--hud-border);
+  background: rgba(255, 255, 255, 0.66);
+}
+.hud-field-key {
+  font-size: var(--hud-fs-aux);
+  color: var(--hud-muted);
+}
+.hud-field-val {
+  font-size: 15px;
+  font-weight: 600;
+  color: var(--hud-text);
+}
+.hud-field-val.is-pending {
+  font-size: var(--hud-fs-body);
+  font-weight: 500;
+  color: var(--hud-warn);
+}
+
+.hud-block {
+  border-radius: 12px;
+  border: 1px solid var(--hud-border);
+  background: rgba(255, 255, 255, 0.6);
+  padding: 12px;
+}
+.hud-block-head {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  margin-bottom: 10px;
+}
+
+/* ---- 轨迹图片轮播占位 ---- */
+.hud-carousel-stage {
+  position: relative;
+  height: 190px;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  border-radius: 10px;
+  border: 1px dashed var(--hud-border-strong);
+  background: repeating-linear-gradient(
+    45deg,
+    rgba(30, 64, 175, 0.05) 0 10px,
+    rgba(30, 64, 175, 0.02) 10px 20px
+  );
+  font-size: 12.5px;
+  color: var(--hud-muted);
+}
+.hud-carousel-frame-no {
+  position: absolute;
+  inset-inline-start: 8px;
+  top: 8px;
+  padding: 1px 7px;
+  border-radius: 999px;
+  border: 1px solid var(--hud-border);
+  background: rgba(255, 255, 255, 0.85);
+  font-size: 10.5px;
+  color: var(--hud-muted);
+}
+.hud-carousel-strip {
+  display: flex;
+  flex-wrap: nowrap;
+  gap: 4px;
+  margin-top: 10px;
+  padding-bottom: 2px;
+  overflow-x: auto;
+}
+.hud-frame {
+  flex: 0 0 auto;
+  width: 30px;
+  height: 26px;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  padding: 0;
+  border-radius: 7px;
+  border: 1px solid var(--hud-border);
+  background: rgba(255, 255, 255, 0.7);
+  font-family: inherit;
+  font-size: 10.5px;
+  color: var(--hud-muted);
+  cursor: pointer;
+}
+.hud-frame:hover {
+  border-color: var(--hud-primary-2);
+  color: var(--hud-primary);
+}
+.hud-frame.is-active {
+  border-color: var(--hud-primary);
+  background: rgba(30, 64, 175, 0.08);
+  color: var(--hud-primary);
+  font-weight: 600;
+}
+.hud-carousel-actions {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  margin-top: 10px;
+}
+.hud-play {
+  padding: 7px 14px;
+  border-radius: 10px;
+  border: 1px solid var(--hud-border-strong);
+  background: rgba(255, 255, 255, 0.86);
+  color: var(--hud-primary);
+  font-family: inherit;
+  font-size: 13px;
+  font-weight: 600;
+  cursor: pointer;
+}
+.hud-play:hover {
+  background: #fff;
+  border-color: var(--hud-primary);
+}
+.hud-play.is-playing {
+  background: linear-gradient(135deg, var(--hud-primary), var(--hud-primary-2));
+  border-color: transparent;
+  color: #fff;
+}
+.hud-carousel-note {
+  font-size: 11.5px;
+  color: var(--hud-muted);
+}
+
+/* ============================================================
+   8. 视角切换（病害视角 / 路段视角）
+   ------------------------------------------------------------
+   位置在顶部带 .hud-viewband（右上角，与右列同宽）——不占用左列高度，
+   卡片本身不是 .hud-card，因此不计入「卡片覆盖占比」。
+   ============================================================ */
+.hud-viewswitch {
+  flex: 1 1 auto;
+  height: 44px;
+  display: flex;
+  align-items: center;
+  gap: 4px;
+  padding: 4px;
+  border-radius: var(--hud-radius);
+  border: 1px solid var(--hud-border);
+  background: var(--hud-bg);
+  box-shadow: var(--hud-shadow);
+  backdrop-filter: var(--hud-blur);
+  -webkit-backdrop-filter: var(--hud-blur);
+  pointer-events: auto;
+}
+
+.hud-viewswitch-btn {
+  flex: 1 1 0;
+  min-width: 0;
+  height: 100%;
+  padding: 0 8px;
+  border: none;
+  border-radius: 10px;
+  background: transparent;
+  color: var(--hud-muted);
+  font-family: inherit;
+  font-size: var(--hud-fs-body);
+  font-weight: 600;
+  white-space: nowrap;
+  cursor: pointer;
+  transition: background 0.16s ease, color 0.16s ease;
+}
+.hud-viewswitch-btn:hover {
+  color: var(--hud-text);
+}
+.hud-viewswitch-btn.is-active {
+  background: linear-gradient(135deg, var(--hud-primary), var(--hud-primary-2));
+  color: #fff;
+  box-shadow: 0 2px 8px rgba(30, 64, 175, 0.28);
+}
+
+/* ============================================================
+   9. 大数值 / 图表分组
+   ============================================================ */
+/* 三项大数值（最新 PQI / PCI / RQI）= 关键数值阶梯 */
+.hud-metrics {
+  display: grid;
+  grid-template-columns: repeat(3, minmax(0, 1fr));
+  gap: 12px;
+}
+.hud-metric {
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
+  padding: 12px;
+  border-radius: 10px;
+  border: 1px solid var(--hud-border);
+  background: rgba(255, 255, 255, 0.66);
+  text-align: center;
+}
+.hud-metric-name {
+  font-size: var(--hud-fs-aux);
+  letter-spacing: 0.06em;
+  text-transform: uppercase;
+  color: var(--hud-muted);
+}
+.hud-metric-value {
+  font-size: var(--hud-fs-key);
+  font-weight: 600;
+  line-height: 1.2;
+  color: var(--hud-primary);
+  font-variant-numeric: tabular-nums;
+}
+.hud-metric-value.is-pending {
+  font-size: var(--hud-fs-body);
+  font-weight: 500;
+  color: var(--hud-warn);
+}
+
+.hud-chart-group {
+  margin-top: 8px;
+}
+
+.hud-legend + .hud-chart-group {
+  margin-top: 8px;
+}
+
+/* 弹框里的两个区块标题 */
+.hud-block-sub {
+  font-size: var(--hud-fs-aux);
+  color: var(--hud-muted);
+}
+
+/* 弹框说明条 */
+.hud-callout {
+  border-radius: 10px;
+  border: 1px dashed var(--hud-border-strong);
+  background: rgba(30, 64, 175, 0.04);
+  padding: 12px;
+  font-size: var(--hud-fs-body);
+  line-height: 1.6;
+  color: var(--hud-muted);
+}
+
+/* 图片占位框（病害图片位） */
+.hud-photo {
+  height: 170px;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  border-radius: 10px;
+  border: 1px dashed var(--hud-border-strong);
+  background: repeating-linear-gradient(
+    45deg,
+    rgba(30, 64, 175, 0.05) 0 10px,
+    rgba(30, 64, 175, 0.02) 10px 20px
+  );
+  font-size: 12.5px;
+  color: var(--hud-muted);
+}
+
+/* ============================================================
+   10. 真实数据态新增零件（标题卡总览数字 / 列表单元格 / 工具条 /
+       状态提示 / 渐变面积图 / 真实图片与轮播 / 成因分析排版）
+   ============================================================ */
+
+/* ---- 标题卡：第二行的总览数字（← /cockpit/overview）---- */
+.hud-titlecard-sub.is-inline {
+  flex: 0 1 auto;
+  font-size: var(--hud-fs-aux);
+  letter-spacing: 0.08em;
+}
+
+.hud-metrics-inline {
+  flex: 1 1 auto;
+  min-width: 0;
+  display: flex;
+  align-items: baseline;
+  gap: 12px;
+  overflow: hidden;
+  white-space: nowrap;
+  font-family: ui-monospace, 'SFMono-Regular', 'Cascadia Mono', Consolas, monospace;
+  font-size: var(--hud-fs-aux);
+  color: var(--hud-muted);
+}
+.hud-metrics-inline.is-empty {
+  color: var(--hud-warn);
+}
+.hud-metrics-inline-item {
+  display: inline-flex;
+  align-items: baseline;
+  gap: 3px;
+}
+.hud-metrics-inline-label {
+  color: var(--hud-muted);
+}
+.hud-metrics-inline-value {
+  color: var(--hud-primary);
+  font-weight: 700;
+  font-variant-numeric: tabular-nums;
+}
+
+/* ---- 列表单元格（正文 13.5px 阶梯；数字走等宽字形对齐）---- */
+.hud-cell-text {
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+  font-size: var(--hud-fs-body);
+  color: var(--hud-text);
+}
+.hud-cell-text.is-strong {
+  font-weight: 600;
+}
+.hud-cell-text.is-warn {
+  color: var(--hud-warn);
+}
+.hud-cell-text.is-ok {
+  color: var(--hud-muted);
+}
+.hud-cell-num {
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+  text-align: end;
+  font-size: var(--hud-fs-body);
+  font-variant-numeric: tabular-nums;
+  color: var(--hud-text);
+}
+.hud-cell-num.is-zero {
+  color: #9aa9bd;
+}
+
+.hud-level {
+  display: inline-block;
+  width: 8px;
+  height: 8px;
+  margin-inline-end: 6px;
+  border-radius: 2px;
+  vertical-align: middle;
+}
+.hud-level-1 {
+  background: #f5c518;
+}
+.hud-level-2 {
+  background: #f97316;
+}
+.hud-level-3 {
+  background: #dc2626;
+}
+
+.hud-row.is-active {
+  background: rgba(30, 64, 175, 0.14);
+  box-shadow: inset 2px 0 0 var(--hud-primary);
+}
+.hud-row.is-empty {
+  opacity: 0.55;
+}
+
+.hud-inline-tag {
+  margin-inline-start: 6px;
+  padding: 1px 6px;
+  border-radius: 999px;
+  border: 1px solid var(--hud-border);
+  background: rgba(30, 64, 175, 0.06);
+  font-size: var(--hud-fs-aux);
+  font-style: normal;
+  font-weight: 500;
+  color: var(--hud-muted);
+  white-space: nowrap;
+}
+
+/* ---- 卡片内工具条（范围标签 / 筛选按钮 / 指标切换）---- */
+.hud-toolbar {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+  margin-bottom: 8px;
+}
+.hud-scope {
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+  font-size: var(--hud-fs-body);
+  font-weight: 600;
+  color: var(--hud-primary);
+}
+.hud-filter,
+.hud-metrics-switch {
+  flex: 0 0 auto;
+  display: inline-flex;
+  padding: 2px;
+  gap: 4px;
+  border-radius: 8px;
+  border: 1px solid var(--hud-border);
+  background: rgba(255, 255, 255, 0.66);
+}
+.hud-filter-btn {
+  padding: 3px 10px;
+  border: none;
+  border-radius: 6px;
+  background: transparent;
+  color: var(--hud-muted);
+  font-family: inherit;
+  font-size: var(--hud-fs-body);
+  font-weight: 600;
+  line-height: 1.5;
+  cursor: pointer;
+  white-space: nowrap;
+}
+.hud-filter-btn:hover {
+  color: var(--hud-text);
+}
+.hud-filter-btn.is-active {
+  background: linear-gradient(135deg, var(--hud-primary), var(--hud-primary-2));
+  color: #fff;
+}
+
+.hud-mini-tag {
+  flex: 0 0 auto;
+  padding: 2px 8px;
+  border-radius: 999px;
+  border: 1px solid var(--hud-border);
+  background: rgba(255, 255, 255, 0.7);
+  font-size: var(--hud-fs-aux);
+  color: var(--hud-muted);
+  white-space: nowrap;
+}
+
+/* ---- 加载 / 空 / 错误态：占用卡片剩余空间并垂直居中，不缩成一条 ---- */
+.hud-state {
+  flex: 1 1 auto;
+  min-height: 44px;
+  margin: 0;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  gap: 6px;
+  padding: 14px 16px;
+  border-radius: 10px;
+  border: 1px dashed var(--hud-border-strong);
+  background: rgba(30, 64, 175, 0.04);
+  text-align: center;
+  font-size: var(--hud-fs-body);
+  line-height: 1.55;
+  color: var(--hud-muted);
+}
+.hud-state.is-error {
+  border-color: rgba(180, 83, 9, 0.4);
+  background: rgba(180, 83, 9, 0.08);
+  color: var(--hud-warn);
+}
+.hud-state.is-loading::after {
+  content: '';
+  display: inline-block;
+  width: 12px;
+  margin-left: 4px;
+  text-align: left;
+  animation: hud-dots 1.2s steps(4, end) infinite;
+}
+@keyframes hud-dots {
+  0% { content: ''; }
+  25% { content: '.'; }
+  50% { content: '..'; }
+  75% { content: '...'; }
+}
+
+/* ---- 图例里的选中值（非 KPI 图例：辅助口径 11.5px）---- */
+.hud-legend-value {
+  font-size: var(--hud-fs-aux);
+  font-weight: 600;
+  font-variant-numeric: tabular-nums;
+}
+.hud-dot-d {
+  background: #0f766e;
+}
+
+/* ---- 真实曲线：网格 / 光标 / 面积图 ---- */
+.hud-grid line {
+  stroke: currentColor;
+  stroke-width: 0.6;
+  opacity: 0.22;
+}
+.hud-baseline {
+  stroke: currentColor;
+  stroke-width: 0.8;
+  opacity: 0.35;
+}
+.hud-cursor {
+  stroke: var(--hud-primary);
+  stroke-width: 0.9;
+  stroke-dasharray: 3 3;
+  opacity: 0.6;
+}
+.hud-chart.is-live {
+  border-style: solid;
+  cursor: crosshair;
+}
+.hud-area {
+  fill: rgba(30, 64, 175, 0.22);
+  stroke: rgba(30, 64, 175, 0.55);
+  stroke-width: 0.5;
+  cursor: pointer;
+}
+.hud-area:hover {
+  fill: rgba(30, 64, 175, 0.38);
+}
+.hud-area.is-active {
+  fill: rgba(180, 83, 9, 0.35);
+  stroke: var(--hud-warn);
+}
+.hud-area-line {
+  stroke: var(--hud-primary);
+  stroke-width: 1.2;
+  opacity: 0.75;
+}
+.hud-area-dot {
+  fill: var(--hud-primary);
+  cursor: pointer;
+}
+.hud-area-dot.is-active {
+  fill: var(--hud-warn);
+  r: 3.4;
+}
+
+/* ---- 真实图片 / 轮播 ---- */
+.hud-photo-frame {
+  position: relative;
+  height: 170px;
+  border-radius: 10px;
+  border: 1px solid var(--hud-border);
+  background: rgba(30, 64, 175, 0.04);
+  overflow: hidden;
+}
+.hud-photo-img {
+  display: block;
+  width: 100%;
+  height: 100%;
+  object-fit: cover;
+}
+.hud-photo-fallback {
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  height: 100%;
+  font-size: 12.5px;
+  color: var(--hud-warn);
+}
+.hud-carousel-img {
+  display: block;
+  width: 100%;
+  height: 100%;
+  object-fit: cover;
+}
+.hud-carousel-fallback {
+  font-size: 12.5px;
+  color: var(--hud-warn);
+}
+.hud-carousel-caption {
+  position: absolute;
+  inset-inline: 8px;
+  bottom: 8px;
+  padding: 2px 7px;
+  border-radius: 999px;
+  background: rgba(15, 36, 71, 0.62);
+  color: #fff;
+  font-size: 10.5px;
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+.hud-block-note {
+  margin: 0 0 12px;
+  font-size: var(--hud-fs-aux);
+  line-height: 1.6;
+  color: var(--hud-muted);
+}
+.hud-mono {
+  font-family: ui-monospace, 'SFMono-Regular', Consolas, monospace;
+  font-size: var(--hud-fs-body);
+}
+
+/* ---- 成因分析卡排版（复用 CauseRadar / CauseConfidenceBars 的紧凑用法）---- */
+.hud-cause-chart {
+  display: flex;
+  justify-content: center;
+  margin: 4px 0 8px;
+}
+.hud-cause-bars {
+  margin-top: 4px;
+}
+.hud-cause-list {
+  margin: 8px 0 0;
+  padding-inline-start: 16px;
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
+  font-size: var(--hud-fs-body);
+  line-height: 1.5;
+  color: var(--hud-text);
+}
+.hud-cause-meta {
+  margin-inline-start: 6px;
+  font-size: var(--hud-fs-aux);
+  color: var(--hud-muted);
+}
+.hud-cause-list b {
+  font-weight: 600;
+}
+
+/* ============================================================
+   11. 阿语（RTL）适配
+   ------------------------------------------------------------
+   只做三件事，绝不动布局数值（卡片位置 / 地图画布 / 指针事件都不受 dir 影响）：
+     1. 字体：阿语字符用系统阿拉伯字体兜底（Work Sans 不含阿语字形）；
+     2. 方向敏感的对齐/间距：一律逻辑属性（已在上面就地改成 start/end 系列），
+        少数 box-shadow 的内阴影用 [dir="rtl"] 覆盖；
+     3. 图表坐标轴保持 LTR：坐标轴上的数字/日期是「图的时间轴」，不随文字方向翻转。
+   ============================================================ */
+.globe-hud[dir='rtl'] {
+  font-family: 'Work Sans', 'Segoe UI', 'Tahoma', 'Noto Naskh Arabic', 'Traditional Arabic',
+    system-ui, -apple-system, 'Microsoft YaHei', sans-serif;
+}
+
+/* 选中行左侧强调条：RTL 下镜像到右侧 */
+.globe-hud[dir='rtl'] .hud-row.is-active {
+  box-shadow: inset -2px 0 0 var(--hud-primary);
+}
+
+/* 图表时间轴（月份/日期/桩号序列）保持从左到右，避免曲线与刻度反向 */
+.globe-hud[dir='rtl'] .hud-axis,
+.globe-hud[dir='rtl'] .hud-chart-group {
+  direction: ltr;
+}
+
+/* 数字/桩号/金额等工程口径文本保持 LTR（K0+200、123.5 元/m² 不因 RTL 拆散） */
+.globe-hud[dir='rtl'] .hud-cell-num,
+.globe-hud[dir='rtl'] .hud-mono,
+.globe-hud[dir='rtl'] .hud-metrics-inline {
+  direction: ltr;
+  unicode-bidi: isolate;
+}
+
+/* 输入框：阿语下从右到左输入 */
+.globe-hud[dir='rtl'] .hud-ask-input {
+  text-align: right;
+}
+
+/* ============================================================
+   12. ★ 列表 ↔ 地图 双向联动：常态选中态 / 「刚被选中」的一次性注意动效 /
+       「当前选中」指示条 / 「选中项不在当前列表内」提示
+   ------------------------------------------------------------
+   本节**只在文件末尾追加**：不改上面任何既有规则、不改几何令牌。
+   三级视觉层次（同一枚 --hud-* 令牌体系，深浅主题都成立）：
+     hover（.hud-row:hover，既有）  = 指针落在哪 —— 平的浅底，无边界，最轻
+     常态选中（.is-active）          = 当前操作对象 —— 3px 强调色条 + 1px 内描边
+                                     + 更实的选中底（theme.css 的 --hud-row-active）
+                                     + 行内文字加粗；持久，退出选中才消失
+     注意（.is-attention）           = 刚刚被（地图点击等）选中 —— 0.78s 一次的
+                                     强调环「呼吸」，结束时**正好回到常态选中**，
+                                     不持续闪烁（不循环、不保留类名）
+   为什么底色不用 linear-gradient：theme.css 里
+   `:root[data-theme] .globe-hud .hud-row.is-active { background: var(--hud-row-active) }`
+   权重更高且是 background 简写（会重置 background-image），在 globe-hud.css 里写渐变
+   只会被它覆盖。所以这里改成「主题令牌底 + 内描边 + 强调条 + 加粗」，
+   背景从 hover 到选中的变化由下面的 transition 平滑过渡（即"背景渐入"）。
+   无障碍：全部动画写在 @media (prefers-reduced-motion: no-preference) 内；
+   要求「减少动效」时只剩静态选中态，可辨识度不依赖动画。
+   ============================================================ */
+
+/* ---- 行的过渡：hover / 选中 / 取消选中都是渐变而不是硬切（0.14s → 0.22s）---- */
+.hud-row {
+  transition: background 0.22s ease, box-shadow 0.22s ease;
+}
+
+/* ---- 常态选中：3px 强调色条（RTL 下镜像）+ 1px 内描边 + 文字加粗 ----
+   --hud-bar-x 只承载「强调条在左还是在右」这一个方向差异，
+   于是关键帧动画也自动跟着 RTL 镜像。 */
+.hud-row.is-active {
+  --hud-bar-x: 3px;
+
+  box-shadow:
+    inset var(--hud-bar-x) 0 0 var(--hud-primary),
+    inset 0 0 0 1px var(--hud-border-strong);
+}
+
+.hud-row.is-active > .hud-cell-text,
+.hud-row.is-active > .hud-cell-num {
+  font-weight: 600;
+}
+
+.hud-row.is-active > .hud-cell-text.is-strong {
+  color: var(--hud-primary);
+}
+
+/* RTL：强调条镜像到右侧（与既有 `[dir='rtl'] .hud-row.is-active` 同口径，只是加宽到 3px） */
+.globe-hud[dir='rtl'] .hud-row.is-active {
+  --hud-bar-x: -3px;
+
+  box-shadow:
+    inset var(--hud-bar-x) 0 0 var(--hud-primary),
+    inset 0 0 0 1px var(--hud-border-strong);
+}
+
+@media (prefers-reduced-motion: no-preference) {
+  /* 「刚被选中」的一次性注意动效：强调环 0 → 2px → 0 → 2px → 0（0.78s，只跑一次）。
+     只动 box-shadow：不触发布局、不改变行高列宽，且只作用于被选中的那一行。 */
+  @keyframes hud-row-notice {
+    0% {
+      box-shadow:
+        inset var(--hud-bar-x, 3px) 0 0 var(--hud-primary),
+        inset 0 0 0 1px var(--hud-border-strong),
+        0 0 0 0 var(--hud-primary);
+    }
+    20% {
+      box-shadow:
+        inset var(--hud-bar-x, 3px) 0 0 var(--hud-primary),
+        inset 0 0 0 1px var(--hud-border-strong),
+        0 0 0 2px var(--hud-primary);
+    }
+    50% {
+      box-shadow:
+        inset var(--hud-bar-x, 3px) 0 0 var(--hud-primary),
+        inset 0 0 0 1px var(--hud-border-strong),
+        0 0 0 0 var(--hud-primary);
+    }
+    74% {
+      box-shadow:
+        inset var(--hud-bar-x, 3px) 0 0 var(--hud-primary),
+        inset 0 0 0 1px var(--hud-border-strong),
+        0 0 0 2px var(--hud-primary);
+    }
+    100% {
+      box-shadow:
+        inset var(--hud-bar-x, 3px) 0 0 var(--hud-primary),
+        inset 0 0 0 1px var(--hud-border-strong),
+        0 0 0 0 var(--hud-primary);
+    }
+  }
+
+  .hud-row.is-attention {
+    animation: hud-row-notice 0.78s ease-out 1 both;
+  }
+
+  /* 指示条内容变化时的一次轻提示（0.6s，不循环） */
+  @keyframes hud-selbar-notice {
+    0% { box-shadow: 0 0 0 0 var(--hud-primary); }
+    35% { box-shadow: 0 0 0 3px var(--hud-primary); }
+    100% { box-shadow: 0 0 0 0 var(--hud-primary); }
+  }
+
+  .hud-selbar.is-notice {
+    animation: hud-selbar-notice 0.6s ease-out 1;
+  }
+}
+
+/* ---- 卡片头部正下方的「当前选中不在本列表内」提示条 ----
+   为什么不用卡头：卡头 44px 内已经放了标题 + 关键数值 + 折叠按钮，
+   再塞一条提示会挤压既有元素；这里紧贴卡头下沿（列表第一行之前）渲染，
+   视觉上仍是"卡头区域"的一条警示，且不改变任何卡片几何。 */
+.hud-sel-hint {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  margin: 0 0 8px;
+  padding: 5px 8px;
+  border-radius: 8px;
+  border: 1px dashed var(--hud-warnchip-border, rgba(180, 83, 9, 0.3));
+  background: var(--hud-warnchip-bg, rgba(180, 83, 9, 0.1));
+  color: var(--hud-warn);
+  font-size: var(--hud-fs-aux);
+  line-height: 1.45;
+}
+
+.hud-sel-hint-icon {
+  flex: 0 0 auto;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  width: 14px;
+  height: 14px;
+  border-radius: 999px;
+  border: 1px solid currentColor;
+  font-size: 10px;
+  font-weight: 700;
+  line-height: 1;
+}
+
+.hud-sel-hint-text {
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.hud-sel-hint-value {
+  font-weight: 600;
+  color: var(--hud-text);
+}
+
+/* ---- 顶部「当前选中」指示条（常驻胶囊）----
+   位置：视角切换条下沿（18 + 44 = 62px）到两列上缘（--hud-col-top = 84px）之间的
+   那条空带，居中摆放 —— 不压左右两列、不压右上角工具条、不占地图可视区中心。
+   胶囊本体 pointer-events:none（地图仍可在它下面拖拽），只有「清除」按钮吃事件。 */
+.hud-selbar {
+  position: absolute;
+  top: calc(var(--hud-side) + 44px);
+  left: 50%;
+  transform: translateX(-50%);
+  z-index: 1;
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  max-width: min(720px, 52vw);
+  height: 22px;
+  padding: 0 9px;
+  border-radius: 999px;
+  border: 1px solid var(--hud-border);
+  background: var(--hud-bg);
+  box-shadow: var(--hud-shadow);
+  backdrop-filter: var(--hud-blur);
+  -webkit-backdrop-filter: var(--hud-blur);
+  color: var(--hud-text);
+  font-size: var(--hud-fs-aux);
+  line-height: 1.4;
+  white-space: nowrap;
+  overflow: hidden;
+  pointer-events: none;
+}
+
+.hud-selbar-label {
+  flex: 0 0 auto;
+  padding-inline-end: 8px;
+  border-inline-end: 1px solid var(--hud-border);
+  font-weight: 600;
+  letter-spacing: 0.02em;
+  color: var(--hud-muted);
+}
+
+.hud-selbar-part {
+  flex: 0 1 auto;
+  display: inline-flex;
+  align-items: center;
+  gap: 5px;
+  min-width: 0;
+}
+
+.hud-selbar-part + .hud-selbar-part {
+  padding-inline-start: 8px;
+  border-inline-start: 1px solid var(--hud-border);
+}
+
+.hud-selbar-key {
+  flex: 0 0 auto;
+  color: var(--hud-muted);
+}
+
+.hud-selbar-val {
+  flex: 0 1 auto;
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  font-weight: 600;
+  color: var(--hud-text);
+}
+
+.hud-selbar-part.is-disease .hud-selbar-val {
+  color: var(--hud-primary);
+}
+
+.hud-selbar-aux {
+  flex: 0 1 auto;
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  color: var(--hud-muted);
+  font-variant-numeric: tabular-nums;
+}
+
+.hud-selbar-aux.is-id {
+  max-width: 14ch;
+  direction: ltr;
+  unicode-bidi: isolate;
+}
+
+.hud-selbar-empty {
+  flex: 0 1 auto;
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  color: var(--hud-muted);
+}
+
+.hud-selbar-clear {
+  flex: 0 0 auto;
+  height: 16px;
+  padding: 0 7px;
+  border-radius: 999px;
+  border: 1px solid var(--hud-border);
+  background: var(--hud-bg-soft);
+  color: var(--hud-muted);
+  font-family: inherit;
+  font-size: 10.5px;
+  line-height: 1;
+  cursor: pointer;
+  pointer-events: auto;
+  transition: background 0.18s ease, color 0.18s ease, border-color 0.18s ease;
+}
+
+.hud-selbar-clear:hover {
+  border-color: var(--hud-primary);
+  color: var(--hud-primary);
+}
+
+.hud-selbar-clear:focus-visible {
+  outline: 2px solid var(--hud-primary);
+  outline-offset: 1px;
+}
+
+/* 当前选中病害的等级色点：复用既有 .hud-level 尺寸，只把外边距收掉 */
+.hud-selbar .hud-level {
+  flex: 0 0 auto;
+  margin-inline-end: 0;
+}
+
+/* 窄屏（<1180px）：视角切换条会挪到列上沿，指示条跟着压窄一点，避免与两列相撞 */
+@media (max-width: 1180px) {
+  .globe-hud .hud-selbar {
+    max-width: min(520px, 46vw);
+  }
+}
+
+/* ---- 底部桩号曲线：地图上选中的公里段 → 曲线对应点的联动高亮 ----
+   只写 theme.css 没有接管的属性（fill-opacity / stroke-width / r），
+   两个颜色属性由组件用 inline style 引用 `--hud-primary` / `--hud-primary-2` 主题令牌
+   —— 这样既跟随主题，又不会被 theme.css 里 `.hud-area` 的基础规则按权重压掉。 */
+.hud-area.is-band {
+  fill-opacity: 0.42;
+  stroke-width: 1.1;
+}
+
+.hud-area-dot.is-band {
+  r: 3.2;
+}
+
+@media (prefers-reduced-motion: no-preference) {
+  /* 「注意」动效：一次 0.78s 的透明度呼吸（不循环），配合上面 ./is-band 的静态高亮 */
+  @keyframes hud-band-notice {
+    0% { opacity: 1; }
+    30% { opacity: 0.34; }
+    62% { opacity: 1; }
+    100% { opacity: 1; }
+  }
+
+  .hud-area.is-attention,
+  .hud-area-dot.is-attention {
+    animation: hud-band-notice 0.78s ease-out 1;
+  }
+}

@@ -1,0 +1,222 @@
+/* ============================================================
+   全局滚动条（2026-09 新增）—— 全站唯一的一套滚动条观感
+   ------------------------------------------------------------
+   用户口径（原话）：所有的滚动条样式都要贴合系统样式，滚动条默认得背景样式都不要，
+   然后把滚动条优化的高级一点。落地成三条硬指标：
+     ① **任何位置都不出现系统默认的轨道底色**：track / corner 一律 transparent；
+     ② 滑块 = 一条**悬浮胶囊**：槽宽 10px，透明描边 3px + content-box 裁剪 ⇒ 可见部分 4px，
+        全圆角 999px、半透明低饱和蓝灰；悬停**加深**（并把描边 3px→2px ⇒ 视觉 6px，
+        槽宽恒为 10px，所以不会顶动内容、不会跳变）；
+     ③ 主屏（/globe）、卡塔尔大屏（/qatar）、后台管理页（/#/price-list、/#/cause …）
+        **同一套观感**，不再"每个页面各写一段滚动条"。
+
+   ★ 为什么需要"提权层"（第 3 节）与"标准属性复位"（第 4 节）—— 这两节才是全站统一的关键：
+     · 后台各业务页自己（<style scoped>）写过滚动条规则，形如
+         .side-scroll[data-v-xxxx]::-webkit-scrollbar       { width: 8px }
+         .side-scroll[data-v-xxxx]::-webkit-scrollbar-thumb { background: var(--color-border); border-radius: 4px }
+       权重 (0,2,1) **高于**本文件第 2 节的 *::-webkit-scrollbar-*（(0,0,1)），
+       只靠"加载顺序在后"只能打平权重、不可靠 ⇒ 第 3 节用 #app 前缀（#app 是 index.html 里
+       真实的挂载点，不是一个 hack 出来的空选择器）把权重抬到 (1,0,1)，与加载顺序无关地盖过它们。
+     · 同一批文件还写过**标准属性** scrollbar-width / scrollbar-color，例如
+         .side-scroll { scrollbar-width: thin; scrollbar-color: var(--color-border) transparent }
+       而 Chrome 121+ 的标准属性会**压掉** ::-webkit-scrollbar-* 伪元素写法
+       （项目已有先例：QatarDemoHud.vue 的 @supports 守卫那一段注释）⇒ 不复位的话，
+       这些页面的滚动条会退化成"系统细灰条 + 默认轨道底"，正是用户要去掉的东西
+       ⇒ 第 4 节在 Chrome / Edge / Safari 一侧把标准属性复位成 auto，
+       Firefox 一侧则由第 5 节给出 thin + 同色。两节用 @supports 守卫互相隔开，不互相压制。
+
+   ★ 权重/覆盖关系（本文件为什么压得住，且**没有用 !important**）：
+     · 第 3 节 (1,0,1) > 各业务页 scoped 规则 (0,2,1)、globe-hud.css (0,1,1)、
+       theme.css 的 :root[data-theme] .globe-hud .hud-card-body::-webkit-scrollbar-thumb (0,3,1)
+       —— id 权重永远先比，所以与谁先加载无关。
+     · 整个文件**零 !important**：全部靠 id 权重与 @supports 分区解决。
+
+   ★ 与其它文件的边界（跨任务约定，勿越界）：
+     · 本文件**不定义、不改动** --qd-scroll-*（卡塔尔任务）与 --hud-scroll*（theme.css），
+       只在**色板上与它们对齐**：浅色 = 硬蓝 rgba(30,64,175) 的淡染 0.3 / 悬停 0.5，
+       暗色 = 灰蓝 rgba(148,178,220) 的 0.34 / 悬停 0.56。三处同值 ⇒ 三个页面滚动条一样深。
+     · 卡塔尔页 QatarDemoHud.vue 一行未改：它自己的滚动条规则挂在 .qd-* 上，
+       轨道色来自 --qd-scroll-track（主题任务会把它设成 transparent）。
+       注意它的权重 (0,2,1) 低于本文件第 3 节，所以卡塔尔页实际由本文件统一接管，
+       但两侧取值同源 ⇒ 观感一致（不冲突）。
+     · globe-hud.css 里那组旧滚动条规则已改为引用本文件的 --scroll-* 变量，不再各写一套颜色。
+   ============================================================ */
+
+/* ============================================================
+   1. 变量：浅色基准 + 暗色覆盖 + "跟随系统"兜底
+   ------------------------------------------------------------
+   与 theme.css 第 38-85 行同一口径：tokens/变量以浅色为基准，暗色只覆盖同名变量；
+   而"属性还没写入"（直接打开 /#/price-list 这类后台页时还没有任何 JS 写过
+   <html data-theme>）时按系统偏好选值，并排除用户手动选过的浅色。
+   ---- */
+:root {
+  /* 轨道底色：**永远透明**（用户明确要求"滚动条默认得背景样式都不要"） */
+  --scroll-track: transparent;
+  /* 滑块（浅色）：低饱和蓝灰、半透明 —— 与 .globe-hud 的 --hud-scroll 同值 */
+  --scroll-thumb: rgba(30, 64, 175, 0.3);
+  --scroll-thumb-hover: rgba(30, 64, 175, 0.5);
+}
+
+:root[data-theme='dark'] {
+  /* 滑块（暗色）：浅灰蓝、半透明 —— 与暗色 --hud-scroll 同值 */
+  --scroll-thumb: rgba(148, 178, 220, 0.34);
+  --scroll-thumb-hover: rgba(148, 178, 220, 0.56);
+}
+
+/* 同一套暗色值再挂一份到"跟随系统"的选择器上（theme.css 相同取舍）：
+   CSS 无法把一段声明同时挂在两个选择器上，故刻意复制一份
+   —— 改色时上面 [data-theme='dark'] 与此处必须同步。 */
+@media (prefers-color-scheme: dark) {
+  :root:not([data-theme='light']) {
+    --scroll-thumb: rgba(148, 178, 220, 0.34);
+    --scroll-thumb-hover: rgba(148, 178, 220, 0.56);
+  }
+}
+
+/* ============================================================
+   2. 基础层：低特异度的全局伪元素
+   ------------------------------------------------------------
+   一个 * 前缀就把这些全覆盖了：html / body 的页面级滚动条（视口滚动条由 html 上的伪元素渲染）、
+   任何 overflow:auto|scroll 的容器（后台页的侧栏列表、表格滚动区、弹窗正文、抽屉、下拉面板）、
+   <textarea>（浏览器按 UA 样式给它 overflow:auto，同样吃这套）、以及将来新加的滚动容器。
+   凡是 overflow 变出滚动条的元素，都是"元素 + 伪元素"，所以不需要逐个点名。
+   ---- */
+*::-webkit-scrollbar {
+  /* 槽宽：横竖一致 10px（系统默认约 15px，细一档但不过分） */
+  width: 10px;
+  height: 10px;
+  /* 槽本身也不留底色 */
+  background: transparent;
+}
+
+*::-webkit-scrollbar-track {
+  /* 系统默认的轨道底色彻底去掉（用户的核心诉求之一） */
+  background: var(--scroll-track);
+}
+
+*::-webkit-scrollbar-corner {
+  /* 两轴同时可滚时，右下角那个方角不留白块 */
+  background: transparent;
+}
+
+*::-webkit-scrollbar-button {
+  /* 去掉系统两端的小箭头按钮（Windows 上最显眼的"系统味"） */
+  display: none;
+  width: 0;
+  height: 0;
+}
+
+*::-webkit-scrollbar-thumb {
+  /* 3px 透明描边 + content-box 裁剪 ⇒ 10px 槽里只画出 4px 宽的胶囊 */
+  border: 3px solid transparent;
+  border-radius: 999px;
+  background: var(--scroll-thumb);
+  /* 顺序不能调：background 是简写，会重置 background-clip，必须写在它后面 */
+  background-clip: content-box;
+}
+
+*::-webkit-scrollbar-thumb:hover {
+  /* 悬停：加深 + 稍微变粗（描边 3px→2px ⇒ 视觉 4px→6px；槽宽仍是 10px，不跳变） */
+  background: var(--scroll-thumb-hover);
+  border-width: 2px;
+  background-clip: content-box;
+}
+
+/* ============================================================
+   3. 提权层：与第 2 节**逐字相同**的一套，只把选择器换成 #app / #app *
+   ------------------------------------------------------------
+   作用：盖过各业务页 <style scoped> 里自带的滚动条规则（最高 (0,2,1)）与
+   theme.css 的那几条 (0,3,1) —— 见文件头。没有用 !important，靠 id 权重。
+   ★ 值必须与第 2 节保持同步（与 theme.css"两套主题值要同步"同样的取舍），
+     所以这里刻意不引入新颜色，一律引用 --scroll-* 变量。
+   ---- */
+#app::-webkit-scrollbar,
+#app *::-webkit-scrollbar {
+  width: 10px;
+  height: 10px;
+  background: transparent;
+}
+
+#app::-webkit-scrollbar-track,
+#app *::-webkit-scrollbar-track {
+  background: var(--scroll-track);
+}
+
+#app::-webkit-scrollbar-corner,
+#app *::-webkit-scrollbar-corner {
+  background: transparent;
+}
+
+#app::-webkit-scrollbar-button,
+#app *::-webkit-scrollbar-button {
+  display: none;
+  width: 0;
+  height: 0;
+}
+
+#app::-webkit-scrollbar-thumb,
+#app *::-webkit-scrollbar-thumb {
+  border: 3px solid transparent;
+  border-radius: 999px;
+  background: var(--scroll-thumb);
+  background-clip: content-box;
+}
+
+#app::-webkit-scrollbar-thumb:hover,
+#app *::-webkit-scrollbar-thumb:hover {
+  background: var(--scroll-thumb-hover);
+  border-width: 2px;
+  background-clip: content-box;
+}
+
+/* ============================================================
+   4. Chrome / Edge / Safari：把"标准属性"复位成初值，让第 2/3 节的伪元素接管
+   ------------------------------------------------------------
+   为什么必须复位：后台各业务页写过 scrollbar-width: thin / scrollbar-color: var(--color-border)，
+   而 Chrome 121+ 里标准属性会压掉 ::-webkit-scrollbar-*（见文件头）⇒ 不复位的话，
+   /#/price-list、/#/knowledge、/#/patrol 这些页面的滚动条会退回"系统细条 + 默认轨道底"。
+   为什么复位成 auto 而不是 thin/具体颜色：auto 是这两个属性的**初值**，等于"没写过"，
+   伪元素写法才会生效 —— 一旦写成 thin 或具体颜色，胶囊条就没了（那是 Firefox 一侧的写法，见第 5 节）。
+   ★ 这一节属于"被既有样式挡住"的情形，但依旧没有动用 !important：
+     靠 #app 的 id 权重 (1,0,0) 就足够盖过 (0,2,0) / (0,3,0)。 */
+@supports selector(::-webkit-scrollbar) {
+  html,
+  body,
+  #app,
+  #app * {
+    scrollbar-width: auto;
+    scrollbar-color: auto;
+  }
+}
+
+/* ============================================================
+   5. Firefox（不支持 ::-webkit-scrollbar 的环境）：标准属性 = 细条 + 同一套颜色
+   ------------------------------------------------------------
+   ★ @supports not selector(::-webkit-scrollbar) 这个守卫是**必须**的：
+     Chrome 121+ 同时认标准属性与伪元素，而标准属性会压掉伪元素写法；
+     没有守卫的话，Chrome 里那条胶囊就会被换成系统细条（项目先例见 QatarDemoHud.vue 同段注释）。
+   scrollbar-color 的第二个值是**轨道**颜色，同样给 transparent（不留底色）。 */
+@supports not selector(::-webkit-scrollbar) {
+  html,
+  body,
+  #app,
+  #app * {
+    scrollbar-width: thin;
+    scrollbar-color: var(--scroll-thumb) transparent;
+  }
+}
+
+/* 5b. 保险：万一某个 Firefox 版本也"声称支持"::-webkit-scrollbar（近年它为兼容网站做过
+       部分实现），上面那个守卫就不成立、第 4 节反而会生效，把 Firefox 拉回默认宽度
+       ⇒ 这里用只有 Firefox 认的特性查询，再压一次 thin + 同色。
+       选择器权重与第 4 节相同 (1,0,0)，靠"写在它后面"获胜；若将来 Firefox 去掉
+       -moz-appearance，本段自动失效，对其它浏览器没有任何影响。 */
+@supports (-moz-appearance: none) {
+  html,
+  body,
+  #app,
+  #app * {
+    scrollbar-width: thin;
+    scrollbar-color: var(--scroll-thumb) transparent;
+  }
+}

@@ -36,6 +36,27 @@ DISEASE_ALIASES = {
     # BVR 巡查类型新增（2026-09 业务确认：单列病种，暂不挂细目单价 → 只出方案不出金额）
     "补丁": ("patch", "补丁"),
     "块状裂缝": ("block_crack", "块状裂缝"),
+    # 卡塔尔 Ashghal GeoPackage 的英文病种名（名称直接来自甲方数据，阶段 1 ETL 写入
+    # patrol_risk_point.children_risk_type）。不补这些别名，平台通用解析
+    # resolve_disease_code('Longitudinal cracking') 会回落成 unclassified，
+    # 导致 /cockpit/diseases 的 disease_code 全塌成一类、by_disease 分组失效。
+    # 匹配是「别名 in 原文」+ 最长优先，中文名不含这些英文串，对既有租户无影响。
+    "Longitudinal cracking": ("crack_longitudinal", "纵向裂缝"),
+    "Transverse cracking": ("crack_transverse", "横向裂缝"),
+    "Mesh cracking": ("crack_mesh", "网状裂缝"),
+    "Alligator cracking": ("crack_alligator", "龟裂"),
+    "Surface spalling": ("spalling", "表面剥落"),
+    "Damaged flush kerb": ("kerb_damage", "路缘石损坏"),
+    "Edge drop-off": ("edge_dropoff", "边缘塌陷"),
+    "Lane drop-off": ("lane_dropoff", "车道凹陷"),
+    "Potholes": ("pothole", "坑槽"),
+    "Bleeding": ("bleeding", "泛油"),
+    "Ravelling": ("raveling", "松散"),
+    "Raveling": ("raveling", "松散"),
+    "Rutting": ("rut", "车辙"),
+    "Patching": ("patch", "补丁"),
+    "Depression": ("depression", "凹陷"),
+    "Shoving": ("shoving", "拥包"),
 }
 
 # 标准码 → 标准名
@@ -58,12 +79,15 @@ TREATMENT_TERMS = {
 def normalize_disease(raw: str) -> tuple:
     """录入端归一：原文病害 → (code, 标准名)。未知原文 → (None, 原文去空白)。
     匹配规则：原文包含任一别名（最长优先），解决"泥浆翻冒""翻浆冒泥"等口语写法。
+    大小写不敏感：卡塔尔的病种名是英文（Longitudinal cracking 等），
+    大小写不一致（录入端常见）不应导致归一失败；中文 alias.lower() 是恒等变换，不影响既有租户。
     """
     text = (raw or "").strip()
     if not text:
         return None, ""
+    low = text.lower()
     for alias in sorted(DISEASE_ALIASES, key=len, reverse=True):
-        if alias in text:
+        if alias.lower() in low:
             code, name = DISEASE_ALIASES[alias]
             return code, name
     return None, text
@@ -72,11 +96,13 @@ def normalize_disease(raw: str) -> tuple:
 def resolve_query(query: str) -> list:
     """提问端解析：扫描 query 命中哪些病种别名。
     返回 [{code, name, word}]，多个并存（多病害场景）；按别名长度降序去重。
+    同样大小写不敏感（英文 query 与英文病种名大小写常不一致）。
     """
     out = []
     seen = set()
+    low = (query or "").lower()
     for alias in sorted(DISEASE_ALIASES, key=len, reverse=True):
-        if alias in (query or ""):
+        if alias.lower() in low:
             code, name = DISEASE_ALIASES[alias]
             if code not in seen:
                 seen.add(code)

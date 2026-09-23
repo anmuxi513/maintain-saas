@@ -2,13 +2,15 @@
 import { ref, computed, onMounted, watch } from 'vue'
 
 import { API_BASE as API } from '../apiBase'
+// 业务词条（中/EN/ع）；只翻界面文案，租户名/集合名/条目正文等数据原样保留
+import { bizT as t } from '../i18n/business'
 
 /* ================= 模块结构 ================= */
-// 模块定义：通过集合名前缀与租户表把集合归类到业务模块
+// 模块定义：通过集合名前缀与租户表把集合归类到业务模块（label/desc 走词条，随语言切换）
 const MODULES = [
-  { key: 'tenant', label: '租户数据', desc: '各租户历史台账案例（Excel 导入后进入对应租户集合）' },
-  { key: 'general', label: '通用知识', desc: '通用养护规范精选条目（全局共享知识）' },
-  { key: 'spec', label: '路面规范', desc: '行业规范全文（JTG5310 / CJJ36 / 水泥 / 沥青）' },
+  { key: 'tenant', labelKey: 'vec.mod.tenant', descKey: 'vec.mod.tenantDesc' },
+  { key: 'general', labelKey: 'vec.mod.general', descKey: 'vec.mod.generalDesc' },
+  { key: 'spec', labelKey: 'vec.mod.spec', descKey: 'vec.mod.specDesc' },
 ]
 
 /* ================= 数据 ================= */
@@ -22,10 +24,17 @@ const sourceFilter = ref('all')  // 来源/分类筛选（二级筛选）
 const loading = ref(false)
 const error = ref(null)
 
-const MODULE_LABELS = { general_maintain: '通用养护规范', jtg5310_full: 'JTG5310 决策规范', cjj36_full: 'CJJ36 城镇道路', cement_pavement_full: 'JTJ073.1 水泥路面', asphalt_spec_full: 'JTG5142 沥青路面' }
+// 集合名 → 易读名（词条 key；集合名本身是数据，不做翻译）
+const MODULE_LABELS = {
+  general_maintain: 'vec.pack.generalMaintain',
+  jtg5310_full: 'vec.pack.jtg5310',
+  cjj36_full: 'vec.pack.cjj36',
+  cement_pavement_full: 'vec.pack.cement',
+  asphalt_spec_full: 'vec.pack.asphalt',
+}
 
 /* 当前模块说明（模块行内一行展示） */
-const activeModuleDesc = computed(() => MODULES.find((m) => m.key === activeModule.value)?.desc || '')
+const activeModuleDesc = computed(() => t(MODULES.find((m) => m.key === activeModule.value)?.descKey || ''))
 
 /* ============ 归类：集合 → 模块 ============ */
 const byModule = computed(() => {
@@ -47,10 +56,7 @@ const moduleSources = computed(() => {
       .map((t) => ({ key: t.collection, label: t.name, sub: `${t.code} · ${t.collection}` }))
   }
   const names = byModule.value[activeModule.value] || []
-  return names.map((n) => {
-    const short = n.replace('collection_', '')
-    return { key: n, label: MODULE_LABELS[short] || short, sub: n }
-  })
+  return names.map((n) => ({ key: n, label: keyLabel(n), sub: n }))
 })
 
 /* ============ 加载 ============ */
@@ -72,7 +78,7 @@ async function loadCollections() {
     if (!resp.ok) throw new Error(`HTTP ${resp.status}`)
     collections.value = await resp.json()
   } catch (e) {
-    error.value = `加载失败：${e.message}`
+    error.value = t('vec.err.load', { msg: e.message })
   } finally {
     loading.value = false
   }
@@ -100,7 +106,7 @@ async function fetchPoints() {
       sourceFilter.value = 'all'
     }
   } catch (e) {
-    if (seq === reqSeq) error.value = `数据加载失败：${e.message}`
+    if (seq === reqSeq) error.value = t('vec.err.points', { msg: e.message })
   } finally {
     if (seq === reqSeq) loading.value = false
   }
@@ -174,10 +180,10 @@ function metaTags(payload) {
     .map(([k, v]) => ({ key: k, value: String(v).slice(0, 60) }))
 }
 
-/* 数据源名友好显示 */
+/* 数据源名友好显示（集合名是数据，只把已知集合映射成可翻译的易读名） */
 function keyLabel(k) {
   const short = String(k).replace('collection_', '')
-  return MODULE_LABELS[short] || short
+  return MODULE_LABELS[short] ? t(MODULE_LABELS[short]) : short
 }
 
 function moduleBadgeCount() {
@@ -196,14 +202,14 @@ onMounted(async () => {
   <div class="kb-browse">
     <div class="kb-head">
       <div>
-        <h2 class="kb-title">向量知识库</h2>
-        <p class="kb-desc muted">按业务模块查阅：租户台账案例 / 通用知识 / 路面规范，支持关键词与分类筛选</p>
+        <h2 class="kb-title">{{ t('vec.title') }}</h2>
+        <p class="kb-desc muted">{{ t('vec.desc') }}</p>
       </div>
     </div>
 
     <!-- 一级：模块切换 + 模块说明（一行展示） -->
     <div class="mod-bar">
-      <nav class="mod-tabs" role="tablist" aria-label="知识模块">
+      <nav class="mod-tabs" role="tablist" :aria-label="t('vec.modulesAria')">
         <button
           v-for="m in MODULES"
           :key="m.key"
@@ -213,7 +219,7 @@ onMounted(async () => {
           :aria-selected="m.key === activeModule"
           @click="switchModule(m.key)"
         >
-          <span class="mod-name">{{ m.label }}</span>
+          <span class="mod-name">{{ t(m.labelKey) }}</span>
           <span class="mod-count mono">{{ m.key === 'tenant' ? byModule.tenant.length : (byModule[m.key] || []).length }}</span>
         </button>
       </nav>
@@ -234,7 +240,7 @@ onMounted(async () => {
             <span class="src-label">{{ s.label }}</span>
             <span class="src-sub mono">{{ s.sub }}</span>
           </button>
-          <p v-if="!moduleSources.length" class="muted src-empty">该模块暂无数据源（注册租户/导入数据/seed 后出现）</p>
+          <p v-if="!moduleSources.length" class="muted src-empty">{{ t('vec.srcEmpty') }}</p>
         </div>
       </aside>
 
@@ -245,33 +251,33 @@ onMounted(async () => {
           <div class="data-title">
             <span class="data-name">{{ keyLabel(activeKey) }}</span>
             <span class="data-side">
-              <span v-if="loading && points.length" class="updating">查询中…</span>
-              <span class="badge badge-running mono">{{ filteredPoints.length }} / {{ points.length }} 条</span>
+              <span v-if="loading && points.length" class="updating">{{ t('vec.querying') }}</span>
+              <span class="badge badge-running mono">{{ t('vec.nPoints', { shown: filteredPoints.length, total: points.length }) }}</span>
             </span>
           </div>
           <div class="filters">
-            <input v-model="search" class="input search-input" type="search" placeholder="关键词筛选（如：坑槽 / 灌缝 / 强度）" />
+            <input v-model="search" class="input search-input" type="search" :placeholder="t('vec.searchPlaceholder')" />
             <select v-if="sourceOptions.length > 1" v-model="sourceFilter" class="input source-select">
-              <option value="all">全部分类</option>
+              <option value="all">{{ t('vec.allCategories') }}</option>
               <option v-for="s in sourceOptions.slice(1)" :key="s" :value="s">{{ s }}</option>
             </select>
           </div>
         </div>
 
         <!-- 列表 -->
-        <div v-if="!activeKey" class="empty muted">从左侧选择一个数据源查看内容</div>
-        <div v-else-if="loading" class="loading muted">加载数据…</div>
+        <div v-if="!activeKey" class="empty muted">{{ t('vec.pickSource') }}</div>
+        <div v-else-if="loading" class="loading muted">{{ t('vec.loading') }}</div>
         <div v-else-if="error" class="err-box" role="alert">{{ error }}</div>
         <div v-else-if="!filteredPoints.length" class="empty muted">
-          {{ !points.length ? (search.trim() ? '无符合关键词的数据' : '该数据源暂无内容') : '当前分类下无匹配数据' }}
+          {{ !points.length ? (search.trim() ? t('vec.noKeywordMatch') : t('vec.sourceEmpty')) : t('vec.noCategoryMatch') }}
         </div>
         <div v-else class="points-scroll">
           <article v-for="(p, i) in filteredPoints" :key="p.id" class="point-card">
             <div class="point-meta">
               <span class="point-id mono">#{{ i + 1 }}</span>
-              <span v-for="t in metaTags(p.payload)" :key="t.key" class="tag" :title="`${t.key}: ${t.value}`">{{ t.key }}: {{ t.value }}</span>
+              <span v-for="tag in metaTags(p.payload)" :key="tag.key" class="tag" :title="`${tag.key}: ${tag.value}`">{{ tag.key }}: {{ tag.value }}</span>
             </div>
-            <p class="point-text">{{ p.payload?.text || '（无正文）' }}</p>
+            <p class="point-text">{{ p.payload?.text || t('vec.noBody') }}</p>
           </article>
         </div>
       </section>
