@@ -5,7 +5,9 @@
 //   · 尺寸语义不变：圆点直径 = sizeX，色带宽 = sizeZ、长 = sizeX（圆头包含在 sizeX 内）；
 //   · 接缝端（同一条路上相邻段的拼接处）用**方端硬切**，与邻段的硬边互补 ⇒
 //     既不会出现缝隙，也不会因重叠叠出暗线（接缝判定见 OverlayLayer.resolveBandEnds）；
-//   · emphasis 实例（全场景 1~2 个）由 uTime 驱动脉冲光环，其余实例完全静止、不额外耗时；
+//   · emphasis 实例（全场景 1~2 个）由 uTime 驱动动效，其余实例完全静止、不额外耗时：
+//     圆点 = 从点边缘外扩的光环；**色带 = 沿色带自身边框（含圆头 / 斜接端）向外扩散的细涟漪**
+//     （★2026-09-24 重做，参数与口径见下面 `BandRipplePeriod` 那一段）；
 //   · 全部是每实例常量级的 ALU 运算：无纹理采样、无循环、无 dependent texture read。
 
 in vec4 vColor;
@@ -91,30 +93,69 @@ const float DotRimStrength = 0.50;
 /** 色带轮廓提亮强度 */
 const float BandRimStrength = 0.40;
 
-/* ── ★2026-09-23 图片标记（sprite）：图集几何常量 ───────────────────────────────
- * 图集 3 格横排（轻 / 中 / 重），每格是**正方形**，格内圆环的圆心与半径已由
- * `local/脚本/research/build_disease_markers.py` 归一化到固定位置：
- *   · 环心（格内 UV，v 从上往下）= (0.5, 58/144 ≈ 0.403)
- *   · 环半径（UV）                 = 51.75/144 ≈ 0.359
- * 改图集/改比例 → 这三个常量必须一起改（脚本里有同名说明）。
+/* ── ★2026-09-24 选中色带的动效重做：**贴着色带边框向外扩散的细涟漪** ────────────────
+ * 用户口径原话：「可以直接以**路网的边框**然后**向外扩散脉冲**的效果，**不需要太夸张**」。
  *
- * ⚠️2026-09-24：`SpriteBadgeCenter` / `SpriteBadgeRadius` **当前没有任何分支使用** ——
- *   它们原本只服务于"图钉上的选中光环"，那个光环已按用户要求删掉（选中只看贴地脉冲）。
- *   保留这两个常量是为了**记录图集里环的几何**（改图集时必须一起核对），不是死代码遗漏。
+ * 与被替换掉的旧实现（`offset = mix(0.06, 0.42, grow) * halfSize.y` 的"沿带宽方向把整条
+ * 带子外扩 + 主体整体提亮"）的三点区别：
+ *   ① 基准从"色带宽度方向放大"改成**色带自身的闭合轮廓**（`outlineD`：圆头端 = 弧形、
+ *      方端 = 斜接端面，跟着 `vMiter` 的几何走）⇒ 涟漪与路网边框同形，不是"一块放大的面"；
+ *   ② 涟漪**只画在轮廓外侧**（`smoothstep(-aa, 0, outlineD)`）⇒ 色带本体一个像素都不变白，
+ *      选中段的静态外观（业务侧给的 α=1 + 提亮）保持不动；
+ *   ③ 是"细线"不是"光管"：线宽 0.95 → 0.55 m（且不小于 1 px），2 圈错相，峰值 α 0.50。
+ *
+ * 参数取值（带宽现为统一 10 m ⇒ 半宽 5 m，故线宽 ≈ 带宽的 5.5%~9.5%，落在"克制"区间）：
+ *   · 圈数 2（`BandRippleLoops`）、周期 2.1 s（用户要求的 1.8~2.4 s 内）；
+ *   · 单圈从边框向外扩 2.2 m（"扩几米"），外扩时线宽同步收细；
+ *   · 颜色只把**该段档位本色**往白提 0.22，不引入新色系、不加饱和度。
  */
-const float SpriteBase = 2.0;
-const float SpriteCells = 3.0;
+const float BandRipplePeriod = 2.1;
+/** 同时在跑的圈数（也用作错相步长 1/圈数） */
+const int BandRippleLoops = 2;
+/** 单圈从边框向外扩的距离（米） */
+const float BandRippleReachM = 2.2;
+/** 刚离开边框时的线宽（米） */
+const float BandRippleWidthM = 0.95;
+/** 扩到最远时的线宽（米）：越往外越细 */
+const float BandRippleTailM = 0.55;
+/** 涟漪峰值 α（还要乘要素自身的 α） */
+const float BandRipplePeakAlpha = 0.50;
 /**
- * sprite 形状码的上界 = `SpriteBase + (格子数 - 1) + 0.1` = **4.1**（与 overlay.vert 的
- * `SpriteMaxCode` 同值）。
- *
- * ⚠️⚠️ 2026-09-24 修：这里原来写的是 `SpriteBase + SpriteCells + 0.1` = **5.1** —— 多算了 1，
- *   而 `GroundRing` 的码正好是 **5**，于是"贴地圆形脉冲"会被 sprite 分支抢先接住：
- *   按 `floor(5 - 2 + 0.5) = 3` 夹到最后一格去读图集，成为一个 18×(sizeY=0→1) 像素的
- *   细条 —— **实际等于看不见**（选中病害脚下的地面脉冲一直是失效的）。
- *   现在区间与顶点着色器严格一致：**2/3/4 = 图集三格**，5 = 地面脉冲，6 = 路灯亮灯光晕。
+ * 与 `overlay.vert` 的 `PulseMargin` **同值**：emphasis 实例在**半宽方向**上多出来的几何余量
+ * （几何 = 要素的 1.8 倍半宽）。外扩距离按它封顶，保证涟漪画不满时会被几何四边形切掉 ——
+ * ⚠️ 改 vert 里那个常量时必须一起改这里（两处漂移 ⇒ 涟漪要么被切、要么白留一大圈 overdraw）。
  */
-const float SpriteMaxCode = SpriteBase + (SpriteCells - 1.0) + 0.1;
+const float EmphMarginHalfWidths = 1.80;
+
+/* ── ★2026-09-24 图片标记（sprite）：图集几何常量 ───────────────────────────────
+ * 图集 **17 格横排**（每格 144×144），格序：
+ *   0/1/2   AI 病害 轻 / 中 / 重（青 / 橙 / 红）
+ *   3/4/5   人工巡检病害 轻 / 中 / 重（用户新给的扁平图标）
+ *   6       聚合徽标底（深蓝圆 + 白描边），7..16 = 数字 0..9（叠在徽标上）
+ * 生成脚本：`local/脚本/research/build_marker_atlases.py`；格内 UV 原点在左上、v 向下。
+ *
+ * 形状码与格的对应（**分段映射，不是一条线性式子** —— 这是改 6 格时最容易踩的坑）：
+ *   病害码 2/3/4   → 格 0/1/2   （`DiseaseSpriteBase`）
+ *   巡检码 7/8/9   → 格 3/4/5   （`ManualSpriteBase`）
+ *   徽标码 12      → 格 6
+ *   数字码 13..22  → 格 7..16
+ * 三个区间**互不相邻**：5 = 贴地脉冲、6 = 路灯亮光夹在中间，区间不能合并写。
+ *
+ * ⚠️ 环心/半径常量（`SpriteBadgeCenter` / `SpriteBadgeRadius`）当前没有分支使用：
+ *   它们原本只服务于"图钉上的选中光环"，那个光环已按用户要求删除（选中只看贴地脉冲）。
+ *   保留是为了记录图集里环的几何，改图集时要一起核对。
+ */
+const float SpriteBase = 2.0;             // 病害码基（2/3/4）
+const float SpriteCells = 17.0;           // 图集总格数（UV 分母，必须与 PNG 实际格数一致）
+/** 病害 sprite 码上界 = 2 + (3-1) + 0.1 = **4.1**（与 overlay.vert 同值） */
+const float DiseaseSpriteMaxCode = 4.1;
+/** 人工巡检 sprite 码基与上界：7/8/9 → 格 3/4/5 */
+const float ManualSpriteBase = 7.0;
+const float ManualSpriteMaxCode = 9.1;
+/** 聚合徽标码 12 → 格 6；数字码 13+digit → 格 7+digit */
+const float ClusterBadgeCode = 12.0;
+const float ClusterDigitBase = 13.0;
+const float ClusterDigitMaxCode = 22.1;
 const vec2 SpriteBadgeCenter = vec2(0.5, 0.403);
 const float SpriteBadgeRadius = 0.359;
 
@@ -178,12 +219,33 @@ void main() {
 	//   现在病害点的选中反馈**只保留贴地脉冲**（形状码 5 = GroundRing，见下面那个分支；
 	//   业务侧只在"该闪的那一个"上推 `pulse:<risk_id>`）。图钉本身与未选中时长得一样。
 	//   ⚠️ 路网色带 / 设施点 / 巡检点仍走各自的 `emphasis` 分支（本分支的删除不影响它们）。
-	if (vShape > 1.9 && vShape < SpriteMaxCode) {
+	// ★2026-09-24：**四个互不相邻的区间**（图钉/巡检/聚合徽标/聚合数字）——
+	//   中间的 5（贴地脉冲）、6（路灯亮光）不能被吞进来，所以只能分开写，不能写成一个大区间。
+	if ((vShape > 1.9 && vShape < DiseaseSpriteMaxCode)
+			|| (vShape > ManualSpriteBase - 0.1 && vShape < ManualSpriteMaxCode)
+			|| (vShape > ClusterBadgeCode - 0.1 && vShape < ClusterBadgeCode + 0.1)
+			|| (vShape > ClusterDigitBase - 0.1 && vShape < ClusterDigitMaxCode)) {
 		if (uSpriteReady < 0.5) {
 			discard;
 		}
 
-		float cell = clamp(floor(vShape - SpriteBase + 0.5), 0.0, SpriteCells - 1.0);
+		// **分段映射**：病害 2/3/4 → 格 0/1/2；巡检 7/8/9 → 格 3/4/5；
+		// 徽标 12 → 格 6；数字 13+digit → 格 7+digit。
+		// ⚠️ 绝对不要写成 `floor(vShape - SpriteBase + 0.5)`（那是"一条线性式子"的老写法）：
+		//   6 格/17 格图集下它会把巡检码映到格 5/6/7、把数字码映到格 11/12…，全画错格。
+		float cell;
+		if (vShape < 5.0) {
+			cell = vShape - SpriteBase;                                  // 2/3/4 → 0/1/2
+		} else if (vShape < 10.0) {
+			cell = (vShape - ManualSpriteBase) + 3.0;                    // 7/8/9 → 3/4/5
+		} else if (vShape < 12.5) {
+			cell = 6.0;                                                  // 徽标底 → 6
+		} else {
+			cell = (vShape - ClusterDigitBase) + 7.0;                    // 13+digit → 7+digit
+		}
+
+		cell = clamp(cell, 0.0, SpriteCells - 1.0);
+
 		vec2 cellUv = clamp(vSpriteUv, 0.0, 1.0);
 		vec4 sprite = texture(tSprite, vec2((cell + cellUv.x) / SpriteCells, cellUv.y));
 
@@ -267,6 +329,10 @@ void main() {
 	// jointCut = 接缝端的硬切（1 = 保留，0 = 切掉；圆点恒为 1）
 	float d = 1e6;
 	float jointCut = 1.0;
+	// outlineD = **闭合轮廓**的有符号距离（米，> 0 在轮廓外侧、0 正好在边框上）。
+	// 只有色带会填它，且**只服务于选中色带的涟漪** —— 见下面色带 SDF 之后的注释
+	// （`d` 刻意不含端面，不能拿来当"边框"用）。非色带的 emphasis 实例永远是 1e6（无涟漪）。
+	float outlineD = 1e6;
 
 	if (isDot) {
 		// 圆盘 SDF。用椭圆通用式（sizeX == sizeZ 时就是正圆），直径严格 = sizeX
@@ -303,6 +369,32 @@ void main() {
 		float keepStart = startRound > 0.5 ? 1.0 : miterKeep(m, halfSize.x, vMiter.x, 0.0);
 		float keepEnd = endRound > 0.5 ? 1.0 : miterKeep(m, halfSize.x, vMiter.y, 1.0);
 		jointCut = keepStart * keepEnd;
+
+		// ★2026-09-24：**闭合轮廓**的 SDF（只给选中色带的涟漪当基准，不影响上面那个 `d`）。
+		//   为什么不能用 `d`：`d` 的侧边是最长条 SDF、**端面不参与**（那是故意的，见上方注释：
+		//   端面进距离场会在接缝处叠出抗锯齿暗线）。但"以路网边框为基准向外扩散"要求涟漪
+		//   在端头也能收口 —— 拿 `d` 当基准的话，涟漪会顺着两条侧边一直画到几何四边形边缘，
+		//   冲出路段端头很远（几何在 x 方向留了 1.8 倍半长）。
+		//   所以这里另算一条：侧边 + 端面（圆头端 = 并上圆盘；方端/斜接端 = 与端面半空间求交，
+		//   端面法线取 `vMiter` 的同一个角度 ⇒ **斜接端跟着几何走**，转角处涟漪也贴着切口）。
+		//   正负号约定：> 0 在轮廓外、0 在边框上（下面涟漪用 `max(outlineD, 0)`）。
+		outlineD = abs(m.y) - halfSize.y;
+
+		if (startRound > 0.5) {
+			float capCenterMinus = -(halfSize.x - capRadius);
+			outlineD = min(outlineD, length(vec2(m.x - capCenterMinus, m.y)) - capRadius);
+		} else {
+			// 起点侧：轮廓外 = `s·y − c·(x + halfX)`（与 miterKeep 的 crossValue 同式，取反号）
+			outlineD = max(outlineD, sin(vMiter.x) * m.y - cos(vMiter.x) * (m.x + halfSize.x));
+		}
+
+		if (endRound > 0.5) {
+			float capCenterPlus = halfSize.x - capRadius;
+			outlineD = min(outlineD, length(vec2(m.x - capCenterPlus, m.y)) - capRadius);
+		} else {
+			// 终点侧：轮廓外 = `s·y + c·(x − halfX)`
+			outlineD = max(outlineD, sin(vMiter.y) * m.y + cos(vMiter.y) * (m.x - halfSize.x));
+		}
 	}
 
 	// 1px 抗锯齿：d 的单位就是米，fwidth(d) 就是"一个像素对应多少米"
@@ -328,37 +420,61 @@ void main() {
 		float phase = fract(uTime / PulsePeriod);
 		float grow = 1.0 - (1.0 - phase) * (1.0 - phase);   // ease-out：先快后慢
 		float fade = sin(phase * Pi);                        // 首尾都为 0 ⇒ 循环处无跳变、不闪烁
-		float halo = 0.0;
 
 		if (isDot) {
-			// 圆点：一圈从点边缘向外扩张并淡出的光环。
+			// 圆点：一圈从点边缘向外扩张并淡出的光环（口径未动）。
 			// ringOffset 是相对**点边缘**的外扩距离（0 → r0），于是光环中心线的半径从 r0
 			// 长到 2r0（= 2 倍半径），环越来越细；最大范围 2r0 + ringWidth ≈ 2.1r0，
 			// 正好落在 emphasis 实例的几何余量（2.8r0）之内。
 			float r0 = min(halfSize.x, halfSize.y);
 			float ringOffset = mix(0.0, 1.0, grow) * r0;
 			float ringWidth = mix(0.30, 0.12, phase) * r0;
-			halo = (1.0 - smoothstep(0.0, max(ringWidth, 1e-4), abs(d - ringOffset))) * fade;
-		} else {
-			// ★2026-09-23 收敛（用户反馈"太显眼，要高级一点"）：选中色带改成**贴身细描边**——
-			//   · 外扩幅度 1.60 → **0.42** 倍半宽：不再甩出一大圈，只在色带轮廓外侧轻轻扩一点；
-			//   · 环宽度 0.55/0.95 → **0.30/0.13** 倍半宽：越走越细，像描边而不是"发光管"；
-			//   · 亮度/提白与 α 系数一起下调（见下面 haloAlpha / color 的 0.30 / 0.20），
-			//     整体从"高亮脉冲"变成"克制的呼吸描边"。
-			float offset = mix(0.06, 0.42, grow) * halfSize.y;
-			float haloWidth = mix(0.30, 0.13, phase) * halfSize.y;
-			halo = (1.0 - smoothstep(0.0, max(haloWidth, 1e-4), abs(d - offset))) * fade;
-		}
+			float halo = (1.0 - smoothstep(0.0, max(ringWidth, 1e-4), abs(d - ringOffset))) * fade;
+			// 呼吸：主体亮度/不透明度极小幅度起伏（±6%），克制、不闪烁
+			float breathe = 0.06 * sin(phase * 2.0 * Pi);
 
-		// 呼吸：主体亮度/不透明度极小幅度起伏（±6%），克制、不闪烁
-		float breathe = 0.06 * sin(phase * 2.0 * Pi);
-		color *= 1.0 + breathe;
-		// 光环强度跟着要素自身的不透明度走（低透明要素不会突然跳出一个亮圈）
-		// ★2026-09-23 收敛：0.55 → **0.30**，并且提白 0.35×0.8 → **0.20×0.6**
-		//   （只看得出"轮廓在轻轻呼吸"，不会抢走色带本身的颜色）。
-		float haloAlpha = halo * 0.30 * clamp(vColor.a, 0.0, 1.0);
-		alpha = clamp(alpha * (1.0 + breathe * 0.5) + haloAlpha, 0.0, 1.0);
-		color = mix(color, mix(color, vec3(1.0), 0.20), halo * 0.6);
+			color *= 1.0 + breathe;
+			// 光环强度跟着要素自身的不透明度走（低透明要素不会突然跳出一个亮圈）
+			float haloAlpha = halo * 0.30 * clamp(vColor.a, 0.0, 1.0);
+
+			alpha = clamp(alpha * (1.0 + breathe * 0.5) + haloAlpha, 0.0, 1.0);
+			color = mix(color, mix(color, vec3(1.0), 0.20), halo * 0.6);
+		} else {
+			// ★2026-09-24 选中色带：**贴着色带边框向外扩散的细涟漪**。
+			//   旧实现（`offset = mix(0.06, 0.42, grow) * halfSize.y`：沿带宽方向把整条带子
+			//   外扩 + 主体整体提亮 + 呼吸）按用户口径「不需要太夸张」整段去掉：
+			//   它既不是"沿路网边框"，又会把整条带子的颜色抬起来。
+			//   现在的口径（参数见文件头 BandRipplePeriod 那一段）：
+			//     · 基准 = `outlineD`（闭合轮廓 SDF，含圆头弧线 / 斜接端面）⇒ 与路网边框同形；
+			//     · 只在轮廓**外侧**画（`outward`），带内一个像素都不碰 ⇒ 静态高亮完全不变；
+			//     · 线宽不小于 1 个像素（`aa` = fwidth(d) = 一个像素多少米）：缩远了还是细线；
+			//     · 外扩距离按几何余量（`EmphMarginHalfWidths`）封顶，涟漪既画不满整块四边形，
+			//       也不会被几何切掉。
+			float outsideD = max(outlineD, 0.0);
+			float outward = smoothstep(-aa, 0.0, outlineD);   // 轮廓外 = 1、带内 = 0（1 px 过渡）
+			float reach = min(BandRippleReachM, EmphMarginHalfWidths * halfSize.y * 0.75);
+			float ripplePhase = fract(uTime / BandRipplePeriod);
+			float ripple = 0.0;
+
+			for (int i = 0; i < BandRippleLoops; i++) {
+				// 2 圈错相跑：每圈从边框（offset = 0）扩到 reach、越往外越细、首尾亮度为 0
+				float p = fract(ripplePhase + float(i) / float(BandRippleLoops));
+				float pGrow = 1.0 - (1.0 - p) * (1.0 - p);
+				float offset = mix(0.0, reach, pGrow);
+				float width = max(mix(BandRippleWidthM, BandRippleTailM, pGrow), aa);
+
+				ripple = max(ripple,
+					(1.0 - smoothstep(0.0, max(width, 1e-4), abs(outsideD - offset))) * sin(p * Pi));
+			}
+
+			ripple *= outward;
+
+			float rippleAlpha = ripple * BandRipplePeakAlpha * clamp(vColor.a, 0.0, 1.0);
+
+			alpha = clamp(alpha + rippleAlpha, 0.0, 1.0);
+			// 颜色：只把该段的**档位本色**往白提一点（不做整体提亮、不引入别的色系）
+			color = mix(color, mix(color, vec3(1.0), 0.22), ripple * 0.85);
+		}
 	}
 
 	// 预乘 alpha 输出：配合 blend(color: One/OneMinusSrcAlpha, alpha: One/OneMinusSrcAlpha)，

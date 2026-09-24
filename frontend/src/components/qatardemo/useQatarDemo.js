@@ -46,6 +46,8 @@ import {
   applyLayers,
   bindLayerSync,
   colorBasis,
+  // ★2026-09-25：点聚合徽标 → "钻进这一簇"（见 handleFeaturePick 的 cluster: 分支）
+  focusCluster,
   layersState,
   setColorBasis,
   setManualPoints,
@@ -191,6 +193,11 @@ const st = reactive({
      * 两个值都是 `/qa/facility-summary.cards` 的真字段，前端只做"读哪个字段"，不重算。
      */
     facBarsBasis: 'count',
+    /**
+     * ★第九轮：路段弹框里「未来 3 年衰减」当前看哪个情景。
+     * 与右栏的 `st.decayScenario` **分开**：弹框可能开在另一段上，共用一个字段会互相覆盖。
+     */
+    segScenario: 'performance',
   },
 
   // ---- 弹框 / 轮播 ----
@@ -198,7 +205,27 @@ const st = reactive({
   /** 人工巡检弹框要展示的那一行（openManualModal 写入；弹框组件直接读它） */
   manualRow: null,
   carousel: { playing: false, seq: 1, count: 0 },
-  segmentModalDraft: { code: '', detail: null },
+  /**
+   * 路段弹框（`QdSegmentModal`）的**弹框专属取数**落点（★第九轮扩容）。
+   *
+   * 为什么不再只放 `detail`：弹框现在还要展示近 12 个月趋势 / 未来 3 年衰减 /
+   * LCMS 病种雷达 / 病害级成因分析，而 `st.trend` / `st.predict` / `st.lcmsRadar` /
+   * `st.defectDetail` 是**右栏与底部面板**跟着 `st.selectedSegment` / `st.selectedRoad`
+   * 走的那一份 —— 弹框可能开在"不是当前选中段"的那一段上（路网行双击、地图点色带），
+   * 共用字段会让两边数字互相覆盖。所以弹框单独存一份，接口与字段口径完全一样。
+   *
+   * `pending` = 弹框专属取数是否还在路上：弹框里的空态要靠它区分"加载中"与"确实没有"。
+   */
+  segmentModalDraft: {
+    code: '',
+    detail: null,
+    trend: null,
+    predict: null,
+    radar: null,
+    /** `/qa/defect-detail`：该段**未修复的第一条病害**的分析结果（病害级，见 openSegmentModal） */
+    defect: null,
+    pending: false,
+  },
 
   // ---- 悬浮问答 ----
   ask: { open: false, question: '', answer: '', busy: false, error: '', asked: '' },
@@ -1266,12 +1293,20 @@ const facilityBarsTotal = computed(() => {
  * 第三轮 ④：LCMS 病种雷达（**新接口** `/qa/lcms-radar?road_name=`）。
  * 取数时机：路网列表到位后按"当前道路"取一次；`selectedRoad` 变化（左栏点行 / 地图点段）时再取。
  */
-const lcmsRadarAxes = computed(() => (st.lcmsRadar?.axes || []).map((axis) => ({
+/**
+ * 第三轮 ④：LCMS 病种雷达的 6 轴映射。
+ *
+ * ★第九轮：抽成 `lcmsRadarAxesOf(raw)` —— 右栏那份（`st.lcmsRadar`）与**路段弹框**那份
+ *   （`st.segmentModalDraft.radar`）共用同一套映射，口径不会漂。
+ */
+const lcmsRadarAxesOf = (raw) => (raw?.axes || []).map((axis) => ({
   code: String(axis.code || ''),
   name: axis.name || axis.code || '',
   value: Number(axis.value) || 0,
   count: Number(axis.count) || 0,
-})))
+}))
+
+const lcmsRadarAxes = computed(() => lcmsRadarAxesOf(st.lcmsRadar))
 
 /** 拉 LCMS 雷达（路名空时用"当前道路"，与右栏其余卡片同一口径） */
 export const fetchLcmsRadar = async (roadName = '') => {
@@ -1496,33 +1531,33 @@ const causeDimName = (code) => {
  * 成因雷达 6 轴。
  * ★ 接口 `radar.dims[].name` **不是本地化的**（实测 lang=en/zh 都返回 'traffic'/'climate' 这类 key），
  *   所以轴名按 `ref-dict.domains.cause_dim` 的 `name`（后端已按 lang 解析）查；查不到才回落 dims[].name。
+ *
+ * ★第九轮：抽成 `radarAxesOf(raw)` —— 右栏那份（`st.defectDetail`）与**路段弹框**那份
+ *   （`draft.defect`，即"该段未修复的第一条病害"）共用同一套映射。
  */
-const radarAxes = computed(() => {
-  const dims = st.defectDetail?.radar?.dims || []
-  const values = st.defectDetail?.radar?.values || []
+const radarAxesOf = (raw) => {
+  const dims = raw?.radar?.dims || []
+  const values = raw?.radar?.values || []
 
   return dims.map((dim, index) => ({
     key: dim.key,
     label: causeDimName(dim.key) || dim.name || dim.key,
     value: Number(values[index]) || 0,
   }))
-})
+}
 
-const confidenceBars = computed(() =>
-  (st.defectDetail?.confidence || []).map((c) => ({
-    key: c.key,
-    label: causeDimName(c.key) || c.key,
-    value: Number(c.value) || 0,
-    weight: c.weight,
-  }))
-)
-
-const causeText = computed(() => st.defectDetail?.cause_text || '')
+/** 成因置信度条（`/qa/defect-detail.confidence`）；抽成函数的原因同 `radarAxesOf` */
+const confidenceOf = (raw) => (raw?.confidence || []).map((c) => ({
+  key: c.key,
+  label: causeDimName(c.key) || c.key,
+  value: Number(c.value) || 0,
+  weight: c.weight,
+}))
 
 /** 经济型 / 性能型 / 长远型三型并列（方案本体 + 该型造价来自 /qa/defect-detail.plans） */
-const planSlots = computed(() => {
+const planSlotsOf = (raw) => {
   const cats = st.refDict?.domains?.plan_category || []
-  const plans = st.defectDetail?.plans || []
+  const plans = raw?.plans || []
 
   return PLAN_ORDER.map((code) => {
     const hit = plans.find((p) => p.plan_type === code) || null
@@ -1540,7 +1575,15 @@ const planSlots = computed(() => {
       unit: hit?.unit || '',
     }
   })
-})
+}
+
+const radarAxes = computed(() => radarAxesOf(st.defectDetail))
+
+const confidenceBars = computed(() => confidenceOf(st.defectDetail))
+
+const causeText = computed(() => st.defectDetail?.cause_text || '')
+
+const planSlots = computed(() => planSlotsOf(st.defectDetail))
 
 /** 选中方案的四类投入（工具 / 器械 / 材料 / 人力），来自 `ref-dict.plans[].resources` */
 const planResources = computed(() => {
@@ -1587,9 +1630,11 @@ const evolution = computed(() => {
 })
 
 // ---- 路段级（P6 后 3 个模块）----
-const trend = computed(() => {
-  const raw = st.trend
-
+/**
+ * `/qa/segment-trend` → 折线序列。
+ * ★第九轮：抽成函数，右栏那份（`st.trend`）与路段弹框那份（`draft.trend`）共用同一套映射。
+ */
+const trendSeriesOf = (raw) => {
   if (!raw) return null
 
   const axis = (raw.axis || []).map((a) => a.ym || '')
@@ -1604,7 +1649,9 @@ const trend = computed(() => {
       { key: 'traffic', label: t('qd.trend.traffic'), unit: t('qd.trend.unit.vpd'), values: (raw.traffic || []).map(Number) },
     ],
   }
-})
+}
+
+const trend = computed(() => trendSeriesOf(st.trend))
 
 /** 百米桩切分方案（4 列）：本段的桶（`is_own_bucket`）优先 + 同路其他百米桩 */
 const sliceRows = computed(() => {
@@ -1634,14 +1681,20 @@ const sliceRows = computed(() => {
   }))
 })
 
-/** 未来 3 年衰减：`/qa/predict`（qa_predict_index，4 情景 × 37 月） */
-const decay = computed(() => {
-  const item = (st.predict?.items || [])[0]
+/**
+ * 未来 3 年衰减：`/qa/predict`（qa_predict_index，4 情景 × 37 月）→ 3 条线。
+ *
+ * ★第九轮：抽成 `decaySeriesOf(raw, scenario)` —— 右栏那份（`st.predict` + `st.decayScenario`）
+ *   与**路段弹框**那份（`draft.predict` + `st.ui.segScenario`）共用同一套映射与同一套对照线口径。
+ *   `scenario` 由调用方显式传入 ⇒ 弹框能按段独立切情景，不去写右栏那个字段。
+ */
+const decaySeriesOf = (raw, wanted) => {
+  const item = (raw?.items || [])[0]
 
   if (!item?.series) return null
 
-  const scenario = ['no_repair', 'economic', 'performance', 'longterm'].includes(st.decayScenario)
-    ? st.decayScenario
+  const scenario = ['no_repair', 'economic', 'performance', 'longterm'].includes(wanted)
+    ? wanted
     : 'performance'
   const main = item.series[scenario] || []
   const baseline = item.series.no_repair || []
@@ -1656,6 +1709,10 @@ const decay = computed(() => {
     : { key: 'no-repair-pci', label: `${t('qd.decay.baseline')} · ${t('qd.decay.pci')}`, values: baseline.map((p) => Number(p.pci)), dashed: true }
 
   return {
+    scenario,
+    /** `/qa/predict` 的真值字段（弹框卡头副标题用，不参与画线） */
+    pci_now: item.pci_now,
+    pci_at_36: item.pci_at_36,
     months: main.map((p) => Number(p.month_offset)),
     lines: [
       { key: `${scenario}-pci`, label: `${t(`qd.curve.${scenario}`)} · ${t('qd.decay.pci')}`, values: main.map((p) => Number(p.pci)) },
@@ -1663,10 +1720,17 @@ const decay = computed(() => {
       third,
     ],
   }
-})
+}
+
+const decay = computed(() => decaySeriesOf(st.predict, st.decayScenario))
 
 export const pickDecayScenario = (code) => {
   st.decayScenario = code
+}
+
+/** ★第九轮：路段弹框里「未来 3 年衰减」的情景切换（只写 `st.ui.segScenario`，不动右栏那个） */
+export const pickSegmentScenario = (code) => {
+  st.ui.segScenario = code
 }
 
 /** 严重程度分类（路段弹框）：severity code → 本地化名（ref-dict.domains.severity） */
@@ -1701,6 +1765,81 @@ const carouselFrame = computed(() => {
 
   return frames[index]
 })
+
+// ===========================================================================
+// ★第九轮：路段弹框（`QdSegmentModal.vue`）的专属投影
+//
+// 口径（**红线**）：这里只做"读哪个字段 / 映射成什么显示名"，
+//   **不重算任何业务数值**；所有数字都能在下面注释点名的接口字段里逐字找到。
+// ===========================================================================
+/** 弹框那一段的 `/qa/segment-detail` 整体（段信息 + 评定 + 分项分数 + 病害 + 轨迹帧） */
+const segmentModalDetail = computed(() => st.segmentModalDraft.detail || null)
+/** `/qa/segment-detail.score`：`score_pci` / `score_lcms` / `score_final` / `defect_count` / `composite_grade` */
+const segmentModalScore = computed(() => segmentModalDetail.value?.score || null)
+const segmentModalSegment = computed(() => segmentModalDetail.value?.segment || null)
+const segmentModalQuality = computed(() => segmentModalDetail.value?.quality_latest || null)
+
+/** 「综合等级」后端给的是**中文枚举**（优/良/中/次/差）⇒ 查表成本页三语（EN/AR 下不能残留 CJK） */
+const GRADE_BY_ZH = { 优: 'excellent', 良: 'good', 中: 'fair', 次: 'poor', 差: 'bad' }
+const segmentModalGrade = computed(() => {
+  const key = GRADE_BY_ZH[String(segmentModalScore.value?.composite_grade || '')]
+
+  // 查不到就返回空串，由模板显示「—」——**不拿中文原文顶上去**（否则 EN/AR 会残留 CJK）
+  return key ? t(`qd.grade.${key}`) : ''
+})
+
+/**
+ * 该段**自己的**病害清单（不掺兜底段）。
+ * 为什么不用 `defectRows`：那个是"左栏当前渲染的那一份"，本段零病害时会回落到同路的兜底段；
+ * 而弹框标题写的就是这一段，必须只显示本段的（零病害 → 明确空态）。
+ */
+const segmentModalDefects = computed(() =>
+  (segmentModalDetail.value?.defects || [])
+    .map((d) => mapDefectRow(d, segmentModalSegment.value?.road_name))
+)
+
+/** 严重程度分布（`/qa/segment-detail.severity_dist` + `ref-dict.domains.severity` 的显示名/颜色） */
+const severityClassesOf = (dist) => {
+  const dict = st.refDict?.domains?.severity || []
+
+  return dict.map((s) => ({
+    code: s.code,
+    label: s.name || t(`qd.sev.${s.code}`),
+    count: Number((dist || {})[s.code] || 0),
+    color: s.extra?.color || '#94a3b8',
+  }))
+}
+const segmentModalSeverity = computed(() => severityClassesOf(segmentModalDetail.value?.severity_dist))
+
+/** 弹框那一段在 `/qa/road-list?granularity=segment` 里的真值行（`composite_grade` / 分档要用） */
+const segmentModalRow = computed(() => segments.value
+  .find((s) => String(s.segment_code) === String(st.segmentModalDraft.code)) || null)
+
+/** 该段在当前「上色口径」下落在哪一档（口径 = 地图色带 / 右栏分档表同一套 `TIER_RULES` + `tierOf`） */
+const segmentModalTier = computed(() => (segmentModalRow.value ? tierOf(segmentModalRow.value, colorBasis.key) : ''))
+
+/** 近 12 个月趋势（弹框专属那份 `/qa/segment-trend?months=12`，映射口径与右栏 `trend` 同一函数） */
+const segmentModalTrend = computed(() => trendSeriesOf(st.segmentModalDraft.trend))
+
+/** 未来 3 年衰减（弹框专属那份 `/qa/predict?limit=1`，情景取 `st.ui.segScenario`） */
+const segmentModalDecay = computed(() => decaySeriesOf(st.segmentModalDraft.predict, st.ui.segScenario))
+
+/** LCMS 病种雷达 6 轴（弹框专属那份 `/qa/lcms-radar?road_name=`） */
+const segmentModalRadarAxes = computed(() => lcmsRadarAxesOf(st.segmentModalDraft.radar))
+const segmentModalRadar = computed(() => st.segmentModalDraft.radar || null)
+
+/**
+ * ★★ **病害级**数据（口径必须点名）：`/qa/defect-detail` 的响应对象。
+ * 分析对象 = **该段未被修复的第一条病害**（`/qa/segment-detail.defects` 接口已按未修复优先排序），
+ * 见 `openSegmentModal`。这些雷达/置信度/三型方案都是**一条病害**的，不是路段级的，
+ * 卡片副标题会写出病害号，绝不冒充路段级。
+ */
+const segmentModalAnalysis = computed(() => st.segmentModalDraft.defect || null)
+const segmentModalAnalysisDefect = computed(() => segmentModalAnalysis.value?.defect || null)
+const segmentModalCauseAxes = computed(() => radarAxesOf(segmentModalAnalysis.value))
+const segmentModalConfidence = computed(() => confidenceOf(segmentModalAnalysis.value))
+const segmentModalCauseText = computed(() => segmentModalAnalysis.value?.cause_text || '')
+const segmentModalPlans = computed(() => planSlotsOf(segmentModalAnalysis.value))
 
 // ---- 验收句柄要用的几项 ----
 const overlayCounts = computed(() => cockpitState.overlay?.byPrefix || countByFeaturePrefix([]))
@@ -2112,6 +2251,51 @@ export const openManualModal = async (row) => {
   if (st.manualDetail?.item?.object_id !== id) st.manualDetail = null
 }
 
+/**
+ * 路段弹框的**弹框专属取数**（★第九轮扩容）。
+ *
+ * 为什么单独一份、不直接复用 `st.trend` / `st.predict` / `st.lcmsRadar`：
+ *   那几个是**右栏与底部面板**跟着 `st.selectedSegment` / `st.selectedRoad` 走的口径；
+ *   而弹框可能开在"不是当前选中段"的那一段上（路网行双击 / 地图点色带），
+ *   共用一个字段会让两边数字互相覆盖。这里每次按 `code` 现取，接口与参数一字不改。
+ *
+ * 另：病害级成因分析（`/qa/defect-detail`）也放在这里，分析对象 =
+ *   **该段未被修复的第一条病害**（`/qa/segment-detail.defects` 已按未修复优先排序），
+ *   取法与 `selectSegment` 完全一致；同样**只写弹框自己那份**（`draft.defect`），
+ *   不覆盖右栏的 `st.defectDetail` / `st.activeDefectRiskId`。
+ */
+const fetchSegmentModal = async (code) => {
+  // 已经是同一个段就直接复用（与改前 `openSegmentModal` 的复用口径一致，省一次请求）
+  const detail = st.segmentDetail?.segment?.segment_code === code
+    ? st.segmentDetail
+    : await qaGet('/qa/segment-detail', { segment_code: code }, '/qa/segment-detail')
+  const road = detail?.segment?.road_name || ''
+  const [trend, predict, radar] = await Promise.all([
+    qaGet('/qa/segment-trend', { segment_code: code, months: 12 }, '/qa/segment-trend'),
+    qaGet('/qa/predict', { segment_code: code, limit: 1 }, '/qa/predict'),
+    road ? qaGet('/qa/lcms-radar', { road_name: road }, '/qa/lcms-radar') : Promise.resolve(null),
+  ])
+
+  // 分析对象：本段第一条病害（接口已按未修复优先排序 ⇒ 就是"未被修复的第一条"）。零病害时为空。
+  const riskId = String(detail?.defects?.[0]?.risk_id || '')
+  const defect = riskId
+    ? await qaGet('/qa/defect-detail', { risk_id: riskId }, '/qa/defect-detail')
+    : null
+
+  return { detail, trend, predict, radar, defect, riskId }
+}
+
+/**
+ * 打开路段详情弹框。
+ *
+ * ★第九轮扩容：弹框不再只有"段信息 + 轨迹轮播"，还展示近 12 个月趋势 / 未来 3 年衰减 /
+ *   LCMS 病种雷达 / 分数分档区间表 / **病害级**成因分析 + 三型方案 —— 数据见 `fetchSegmentModal`。
+ *
+ * 交互口径**一个都没改**（回归红线）：
+ *   · `markPulse('segment', code)` ⇒ 只有这一段色带闪；
+ *   · `closeModal()` **不清** `pulseOwner` ⇒ 关掉弹框后地图上那一个要素仍保持闪烁；
+ *   · 仍然把该段详情写回 `st.segmentDetail`（与改前逐字一致：左栏"当前路段"跟着走）。
+ */
 export const openSegmentModal = async (segmentCode) => {
   const code = String(segmentCode || st.selectedSegment || '')
 
@@ -2122,13 +2306,14 @@ export const openSegmentModal = async (segmentCode) => {
   markPulse('segment', code)
   st.carousel.playing = false
   st.carousel.seq = 1
-  st.segmentModalDraft = { code, detail: null }
+  st.segmentModalDraft = { code, detail: null, trend: null, predict: null, radar: null, defect: null, pending: true }
 
-  const detail = st.segmentDetail && st.segmentDetail.segment?.segment_code === code
-    ? st.segmentDetail
-    : await loadInto('segmentDetail', '/qa/segment-detail', { segment_code: code })
+  const { detail, trend: trendRaw, predict, radar, defect } = await fetchSegmentModal(code)
 
-  st.segmentModalDraft = { code, detail }
+  st.segmentModalDraft = { code, detail, trend: trendRaw, predict, radar, defect, pending: false }
+
+  // 与改前一致：该段详情回写全局那份（左栏「当前路段」病害列表跟着走）
+  if (detail) st.segmentDetail = detail
 
   if (!st.selectedSegment) st.selectedSegment = code
 
@@ -2700,6 +2885,17 @@ const pickModalOf = (geo) => {
 export const handleFeaturePick = async (featureId) => {
   const id = String(featureId || '')
 
+  // ★2026-09-25：**点聚合徽标/数字 → 钻进这一簇**（用户要求「点簇标就放大」）。
+  //   簇不是一条业务记录 ⇒ ① 不写选中态、② 不开弹框、③ 不动左栏列表、④ 不换标签，
+  //   只让相机飞到簇心（视距 × 0.45，下限 250 m）；簇标位置由聚合方案本身给出，不做屏幕反算。
+  if (id.startsWith('cluster:')) {
+    const focus = focusCluster(id)
+
+    if (!focus) return null
+
+    return { type: 'cluster', id: focus.id, count: focus.count, distance: focus.distance }
+  }
+
   // 病害密度热力格（`heat:density:<row>_<col>`）：只是密度可视化，**不是路段**
   // （直接 selectSegment 会去请求不存在的 segment_code → 404 污染 errors），所以忽略。
   if (id.startsWith('heat:density:')) return null
@@ -2887,13 +3083,15 @@ export const reloadForLang = async () => {
   ensureDeviceSelection()
 
   // 路段弹框里那份详情（可能不是当前选中段）也要按新语言重取
+  // ★第九轮：弹框现在是**整份弹框专属取数**（详情 / 趋势 / 预测 / 病种雷达 / 病害级分析），
+  //   显示名全是后端按 lang 解析的 ⇒ 切语言必须整份重取，否则会残留旧语言文本。
   if (modalCode) {
-    const detail = st.segmentDetail?.segment?.segment_code === modalCode
-      ? st.segmentDetail
-      : await loadInto('segmentDetail', '/qa/segment-detail', { segment_code: modalCode })
+    const { detail, trend: trendRaw, predict, radar, defect } = await fetchSegmentModal(modalCode)
 
-    st.segmentModalDraft = { code: modalCode, detail }
+    st.segmentModalDraft = { code: modalCode, detail, trend: trendRaw, predict, radar, defect, pending: false }
     st.carousel.count = (detail?.track_frames || []).length
+
+    if (st.carousel.seq > st.carousel.count) st.carousel.seq = st.carousel.count ? 1 : 0
   }
 }
 
@@ -3455,6 +3653,29 @@ export const useQatarDemo = () => ({
   trackFrames: trackFrames,
   carouselFrame: carouselFrame,
   panelCounts: panelCounts,
+
+  // ---- ★第九轮：路段弹框的专属投影（见文件里同名注释；数字全部来自上面点名的接口字段）----
+  segmentModalDetail: segmentModalDetail,
+  segmentModalSegment: segmentModalSegment,
+  segmentModalQuality: segmentModalQuality,
+  segmentModalScore: segmentModalScore,
+  segmentModalGrade: segmentModalGrade,
+  segmentModalSeverity: segmentModalSeverity,
+  segmentModalDefects: segmentModalDefects,
+  segmentModalRow: segmentModalRow,
+  segmentModalTier: segmentModalTier,
+  segmentModalTrend: segmentModalTrend,
+  segmentModalDecay: segmentModalDecay,
+  segmentModalRadar: segmentModalRadar,
+  segmentModalRadarAxes: segmentModalRadarAxes,
+  /** ★ 以下 5 项都是**病害级**（分析对象 = 该段未修复的第一条病害），不是路段级 */
+  segmentModalAnalysis: segmentModalAnalysis,
+  segmentModalAnalysisDefect: segmentModalAnalysisDefect,
+  segmentModalCauseAxes: segmentModalCauseAxes,
+  segmentModalConfidence: segmentModalConfidence,
+  segmentModalCauseText: segmentModalCauseText,
+  segmentModalPlans: segmentModalPlans,
+  pickSegmentScenario: pickSegmentScenario,
 
   overlayCounts: overlayCounts,
   heatAlpha: heatAlpha,

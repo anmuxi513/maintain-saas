@@ -91,6 +91,13 @@ export const OverlayShapeCode = {
 	 * 贴地四边形 + 片元里画 3 圈同心扩张环，比"整块要素放大"克制得多；
 	 * 与 sprite（站起来的图钉 billboard）是两种不同的选中表达，常一起用。
 	 * ⚠️ 码值必须 > sprite 的上界（2 + 格子数 - 1 = 4），所以取 5。
+	 *
+	 * ★2026-09-24：**本形状的世界尺寸在顶点着色器里另有一个"屏幕最小直径 46 px"下限**
+	 *   （`overlay.vert` 的 `RingCode` / `RingMinScreenPx`）—— 原因是同一锚点上的 sprite 是
+	 *   屏显恒定尺寸、而 ring 按米算，缩到 2000 m 时 18 m 只剩十几像素、与图钉脱节
+	 *   （用户报的"缩小地图展示层级就偏移了"）。所以 ring 的 `sizeX/sizeZ`（米）是
+	 *   **上限口径里的米制值**，实际生效的世界尺寸 = `max(米制尺寸, 最小屏显直径对应的米数)`。
+	 *   其余形状码不受影响。
 	 */
 	GroundRing: 5,
 	/**
@@ -105,11 +112,56 @@ export const OverlayShapeCode = {
 	 *   （overlay.vert 的 `SpriteMinCode`/`SpriteMaxCode` + `LampGlowCode`、
 	 *   overlay.frag 的 sprite / ring 分支边界）。
 	 */
-	LampGlow: 6
+	LampGlow: 6,
+	/**
+	 * ★2026-09-24：**人工巡检病害标记**（用户新给的青/橙/红扁平图钉）。
+	 * 与病害图钉同一套 billboard 逻辑，只是**格段不同**：码 7/8/9 → 图集格 3/4/5。
+	 *   · 业务侧 shape = `'sprite-manual'`，`sprite` 传 0/1/2（轻/中/重）；
+	 *   · 为什么不复用 `SpriteBase + sprite`：图集已经扩到 17 格、落格是**分段映射**
+	 *     （`overlay.frag` 里按码段算格号），一条线性式子会把巡检码算到别的格上。
+	 */
+	ManualSpriteBase: 7,
+	/**
+	 * ★2026-09-24：**聚合徽标**（簇的数量圆徽标）与**聚合数字**（0~9 逐位叠加）。
+	 *
+	 * 为什么要有它们：病害点 + 人工巡检点缩远了会挤成一团（563 + 339 个），
+	 * 聚合后每簇只画**一个圆徽标 + 若干数字位**。
+	 *   · 徽标码 12 → 图集格 6（深蓝圆 + 白描边）；数字码 13+digit → 格 7+digit；
+	 *   · 两者都是**以锚点为中心**的 billboard（和灯晕一样），数字再叠 `offsetX/offsetY`（像素）
+	 *     横向排开 —— 像素偏移复用实例缓冲里那两个空着的斜接分量（见 overlay.vert），
+	 *     所以实例 stride 仍是 15，不需要改缓冲布局。
+	 */
+	ClusterBadge: 12,
+	ClusterDigitBase: 13
 } as const;
 
-/** 图片标记图集里的格子数（与 overlay.frag 的 `SpriteCells` 必须一致） */
-export const OverlaySpriteCellCount = 3;
+/**
+ * 图片标记图集里的格子数（与 overlay.frag 的 `SpriteCells` 必须一致）。
+ * 格序：0/1/2 AI 病害 · 3/4/5 人工巡检 · 6 聚合徽标底 · 7..16 数字 0..9（共 17 格）。
+ */
+export const OverlaySpriteCellCount = 17;
+
+/**
+ * ★2026-09-25：**屏显恒定像素的 billboard 类形状**（实例 [4] 分量传的是像素高度，不是世界高的倍数）。
+ *
+ * 打包装箱时只有这些形状需要走「像素高度」分支，其余贴地图元该分量恒为 1
+ * —— 判定必须与 `overlay.vert` 的 billboard 分支接受码段严格一致。
+ */
+export function isBillboardShape(shape: ResolvedShape): boolean {
+	return shape === 'sprite'
+		|| shape === 'sprite-manual'
+		|| shape === 'lamp'
+		|| shape === 'cluster-badge'
+		|| shape === 'cluster-digit';
+}
+
+/**
+ * ★2026-09-25：**聚合类形状**（徽标 / 数字位）—— 唯一会把实例 [13]/[14] 当
+ * 「屏幕像素偏移」用的形状，其余形状这两个分量仍是色带接缝的斜接量。
+ */
+export function isClusterShape(shape: ResolvedShape): boolean {
+	return shape === 'cluster-badge' || shape === 'cluster-digit';
+}
 
 /**
  * 贴地图元的几何四边形相对要素尺寸的**最大放大倍数**。
@@ -176,13 +228,25 @@ export interface OverlayFeatureParams {
 	 *   'lamp'   ★2026-09-24：**路灯亮灯光晕**（程序化 billboard：相机朝向 + 屏幕恒定像素、
 	 *            面片以锚点为中心）。尺寸是**像素**（`sizeX` = `sizeY` = 光晕边长），
 	 *            `color` = 灯光颜色、`alpha` = 亮度；`lift` = 灯泡离地高度（米）。
+	 *   'sprite-manual' ★2026-09-24：**人工巡检图钉**，与 `'sprite'` 同逻辑，只是落到图集的
+	 *            3/4/5 格（码 7/8/9）—— 不需要分两个 shape 的话，业务侧也可以用 `'sprite'`
+	 *            之外的名字来区分"落哪一段格子"。
+	 *   'cluster-badge' / 'cluster-digit' ★2026-09-24：**聚合簇的圆徽标与数字位**，
+	 *            都是"以锚点为中心"的 billboard；数字额外用 `offsetX/offsetY`（像素）排开。
 	 */
-	shape?: 'dot' | 'band' | 'sprite' | 'ring' | 'lamp';
+	shape?: 'dot' | 'band' | 'sprite' | 'sprite-manual' | 'ring' | 'lamp' | 'cluster-badge' | 'cluster-digit';
 	/**
-	 * ★2026-09-23：图片标记的图集格号（0 / 1 / 2 …），只有 `shape === 'sprite'` 时有意义。
-	 * 越界会被夹到 `[0, OverlaySpriteCellCount - 1]`。
+	 * ★2026-09-23：图片标记的图集格号，`shape` 为 `'sprite'` / `'sprite-manual'` / `'cluster-digit'`
+	 * 时有意义（聚合徽标固定落格 6，不用这个字段）。越界会被夹到 `[0, OverlaySpriteCellCount - 1]`。
 	 */
 	sprite?: number;
+	/**
+	 * ★2026-09-24：**屏幕像素偏移**（只对聚合徽标/数字有意义，单位 px，**右正、上正**）。
+	 * 一个圆心徽标 + N 个数字位靠它横向排开；内部复用实例缓冲里那两个空分量，不新增 stride。
+	 * ⚠️ 方向口径见 `overlay.vert`：偏移加在**视图空间**的 x/y 上（+x 向右、+y 向上）。
+	 */
+	offsetX?: number;
+	offsetY?: number;
 	/**
 	 * ★2026-09-22 新增：是否播放脉冲动效（默认 'none'）。'pulse' 由 uTime 驱动，
 	 * 给「选中态」表达用 —— 常态只有 1~2 个实例是 'pulse'，其余实例在 GPU 上完全静止。
@@ -217,6 +281,13 @@ export interface OverlayFeatureParams {
 	drawLayer?: number;
 }
 
+/**
+ * ★2026-09-24：已解析要素的形状联合类型（业务契约 `OverlayFeatureParams.shape` 去掉可选性）。
+ * 抽成别名是因为新增了巡检图钉 / 聚合徽标 / 聚合数字，再到处复制联合类型容易漏改。
+ */
+export type ResolvedShape =
+	'dot' | 'band' | 'sprite' | 'sprite-manual' | 'ring' | 'lamp' | 'cluster-badge' | 'cluster-digit';
+
 interface ResolvedFeature {
 	/** 相对图层原点的本地坐标（米） */
 	x: number;
@@ -233,7 +304,7 @@ interface ResolvedFeature {
 	alpha: number;
 	featureId: string | number;
 	/** ★新增：已解析的图元形状（缺省按 sizeX === sizeZ 推断） */
-	shape: 'dot' | 'band' | 'sprite' | 'ring' | 'lamp';
+	shape: ResolvedShape;
 	/** ★新增：是否播放脉冲动效 */
 	emphasis: boolean;
 	/** ★新增：绘制层级（0 = 路网色带 / 1 = 病害点 / 2 = 其余），同组内从小到大画 */
@@ -249,6 +320,12 @@ interface ResolvedFeature {
 	miterEnd: number;
 	/** ★2026-09-23：图片标记的图集格号（只有 shape === 'sprite' 时有意义） */
 	sprite: number;
+	/**
+	 * ★2026-09-25：聚合簇的**屏幕像素偏移**（右正上正，只对 cluster-badge / cluster-digit 生效）。
+	 * 打包时写进实例缓冲 [13]/[14]（那两个分量原本承载色带接缝斜接量，两种用途互斥）。
+	 */
+	offsetX: number;
+	offsetY: number;
 }
 
 interface InstanceGroup {
@@ -372,8 +449,12 @@ export default class OverlayLayer extends RenderableObject3D {
 		// 否则是细长条 ⇒ 圆角带。这就是"老调用方一行不改也能正确渲染"的默认值来源。
 		// ★2026-09-23：'sprite'（图片标记）与 'ring'（贴地圆形脉冲）必须由业务**显式**指定，不参与推断。
 		// ★2026-09-24：'lamp'（路灯亮灯光晕）同理 —— 它是 billboard，不能按 sizeX===sizeZ 被推断成圆点。
-		const shape: 'dot' | 'band' | 'sprite' | 'ring' | 'lamp' =
-			(feature.shape === 'sprite' || feature.shape === 'ring' || feature.shape === 'lamp')
+		// 本轮新增的 'sprite-manual' / 'cluster-badge' / 'cluster-digit' 也全部必须**显式**指定。
+		const pick = (value: unknown): value is ResolvedShape => typeof value === 'string'
+			&& (value === 'sprite' || value === 'sprite-manual' || value === 'ring'
+				|| value === 'lamp' || value === 'cluster-badge' || value === 'cluster-digit');
+		const shape: ResolvedShape =
+			pick(feature.shape)
 				? feature.shape
 				: (feature.shape ?? (feature.sizeX === feature.sizeZ ? 'dot' : 'band'));
 
@@ -393,10 +474,11 @@ export default class OverlayLayer extends RenderableObject3D {
 			emphasis: feature.emphasis === 'pulse',
 			// ★2026-09-22：绘制层级 —— 缺省按形状推断（色带 = 0 路网、圆点 = 1 病害点），
 			// 业务要"其余要素在最上层"时显式传 2（设施点 / 特殊设施 / 巡检点 / 巡游线）。
-			// ★2026-09-24：'lamp'（路灯亮灯光晕）缺省即 2 —— 灯光要压在路网与病害点之上。
+			// ★2026-09-24：'lamp'（灯晕）与聚合徽标/数字缺省即 2 —— 灯光与簇标压在路网、病害点之上。
 			drawLayer: Number.isFinite(feature.drawLayer)
 				? feature.drawLayer
-				: (shape === 'band' ? 0 : (shape === 'lamp' ? 2 : 1)),
+				: (shape === 'band' ? 0
+					: (shape === 'lamp' || shape === 'cluster-badge' || shape === 'cluster-digit' ? 2 : 1)),
 			// 默认两端都是接缝（方端硬切）= 与改造前完全一致的观感，是**安全侧默认值**
 			roundStart: false,
 			roundEnd: false,
@@ -407,7 +489,10 @@ export default class OverlayLayer extends RenderableObject3D {
 			// ★2026-09-23：图集格号（越界夹住，避免一个错值画出别的图）
 			sprite: Number.isFinite(feature.sprite)
 				? Math.max(0, Math.min(OverlaySpriteCellCount - 1, Math.round(feature.sprite)))
-				: 0
+				: 0,
+			// ★2026-09-24：聚合簇的**屏幕像素偏移**（写进下面那两个空着的斜接分量）
+			offsetX: Number.isFinite(feature.offsetX) ? Number(feature.offsetX) : 0,
+			offsetY: Number.isFinite(feature.offsetY) ? Number(feature.offsetY) : 0
 		};
 	}
 
@@ -558,6 +643,11 @@ export default class OverlayLayer extends RenderableObject3D {
 			return OverlayShapeCode.SpriteBase + feature.sprite;
 		}
 
+		// ★2026-09-23：人工巡检标记 —— 码 = ManualSpriteBase + 图集格号（7/8/9）
+		if (feature.shape === 'sprite-manual') {
+			return OverlayShapeCode.ManualSpriteBase + feature.sprite;
+		}
+
 		// ★2026-09-23：贴地圆形脉冲（选中态）
 		if (feature.shape === 'ring') {
 			return OverlayShapeCode.GroundRing;
@@ -566,6 +656,15 @@ export default class OverlayLayer extends RenderableObject3D {
 		// ★2026-09-24：路灯亮灯光晕（程序化 billboard，锚点在中心）
 		if (feature.shape === 'lamp') {
 			return OverlayShapeCode.LampGlow;
+		}
+
+		// ★2026-09-25：聚合点「数字圆徽标」（中心锚定，码恒 12）+ 徽标上的数字（码 = 13 + 数字）
+		if (feature.shape === 'cluster-badge') {
+			return OverlayShapeCode.ClusterBadge;
+		}
+
+		if (feature.shape === 'cluster-digit') {
+			return OverlayShapeCode.ClusterDigitBase + feature.sprite;
 		}
 
 		// 1 + 0.25 ×（起点是接缝） + 0.5 ×（终点是接缝）
@@ -838,7 +937,8 @@ export default class OverlayLayer extends RenderableObject3D {
 				// ★2026-09-23：sprite 的 sizeY 是**屏显像素高度**（顶点着色器做屏幕恒定尺寸），
 				// 其余贴地图元的 y 分量恒为 1（它们的高度由 lift 承担，不参与渲染）。
 				// ★2026-09-24：lamp（路灯亮灯光晕）同样是屏幕恒定像素的 billboard，一起走这条分支。
-				array[offset + 4] = (feature.shape === 'sprite' || feature.shape === 'lamp') ? feature.sizeY : 1;
+				// ★2026-09-25：人工巡检标记 / 聚合徽标 / 聚合数字 也是 billboard，同样传像素高度。
+				array[offset + 4] = isBillboardShape(feature.shape) ? feature.sizeY : 1;
 				array[offset + 5] = feature.sizeZ;
 			}
 
@@ -851,8 +951,15 @@ export default class OverlayLayer extends RenderableObject3D {
 			// 立体盒子组恒用 Box 码（该组的几何是单位盒子，圆角/圆头都不适用于它）
 			array[offset + 11] = group.isBox ? OverlayShapeCode.Box : this.getShapeCode(feature);
 			array[offset + 12] = feature.emphasis ? 1 : 0;
-			array[offset + 13] = group.isBox ? 0 : feature.miterStart;
-			array[offset + 14] = group.isBox ? 0 : feature.miterEnd;
+			// ★2026-09-25：聚合徽标/数字复用 [13]/[14] 两个分量承载**屏幕像素偏移**
+			// （顶点着色器只对聚合类形状取用，其他形状仍按原本的接缝斜接量解读）。
+			if (!group.isBox && isClusterShape(feature.shape)) {
+				array[offset + 13] = feature.offsetX ?? 0;
+				array[offset + 14] = feature.offsetY ?? 0;
+			} else {
+				array[offset + 13] = group.isBox ? 0 : feature.miterStart;
+				array[offset + 14] = group.isBox ? 0 : feature.miterEnd;
+			}
 		}
 
 		// 只把有效数据上传（截断到实际长度），避免把扩容预留的垃圾数据喂给 GPU

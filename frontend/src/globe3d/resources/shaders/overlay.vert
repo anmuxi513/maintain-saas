@@ -62,16 +62,28 @@ uniform float uTanHalfFovY;
 /** 叠加层抬离地面的高度（米）与"抬升→视线深度"的换算系数：见 overlay.frag 的遮挡判据 */
 uniform float uOverlayLiftM;
 uniform float uLiftDepthScale;
-/** 图集格号上限（= 格子数 - 1），越界即夹住（与 OverlayLayer.OverlaySpriteCellCount 一致） */
-const float SpriteMaxCell = 2.0;
 /**
- * ★2026-09-23：sprite 形状码的判定区间。
- *   sprite 码 = `2 + 图集格号` ⇒ 2 / 3 / 4；
- *   左边界取 **1.9**（不是 1.5！）：色带的"两端接缝"码是 1.75，用 1.5 会把色带误判成 sprite
- *   （见下面的注释与 OverlayShapeCode 的说明）。
+ * ★2026-09-24：sprite（图钉 / 巡检 / 聚合徽标 / 聚合数字）的形状码判定区间。
+ *
+ * 图集已扩到 **17 格**（0/1/2 病害、3/4/5 巡检、6 徽标底、7..16 数字 0..9），
+ * 形状码是**分段映射**（片元里按段算格号），所以这里要四个互不相邻的区间：
+ *   病害 2/3/4 · 巡检 7/8/9 · 徽标 12 · 数字 13..22
+ * 左边界取 **1.9**（不是 1.5！）：色带的"两端接缝"码是 1.75，用 1.5 会把色带误判成 sprite。
+ * ⚠️ 中间的 5（贴地脉冲）、6（路灯亮光）不能被吞进来 —— 区间分开写，别合并。
  */
 const float SpriteMinCode = 1.9;
-const float SpriteMaxCode = 2.0 + SpriteMaxCell + 0.1;
+const float DiseaseSpriteMaxCode = 4.1;
+const float ManualSpriteMinCode = 6.9;
+const float ManualSpriteMaxCode = 9.1;
+const float ClusterBadgeCode = 12.0;
+const float ClusterDigitMinCode = 12.9;
+const float ClusterDigitMaxCode = 22.1;
+
+/** 本实例是不是"聚合徽标 / 聚合数字"（这两个要走像素偏移，见下面的 offsetPx） */
+bool isClusterCode(float code) {
+	return (code > ClusterBadgeCode - 0.1 && code < ClusterBadgeCode + 0.1)
+		|| (code > ClusterDigitMinCode && code < ClusterDigitMaxCode);
+}
 
 /**
  * ★2026-09-24：**路灯亮灯光晕**的形状码（= OverlayLayer.OverlayShapeCode.LampGlow）。
@@ -81,6 +93,44 @@ const float SpriteMaxCode = 2.0 + SpriteMaxCell + 0.1;
  * 不能用 `> SpriteMinCode && < 6.1` 这种合并写法（那会把 ring 当成 billboard 画）。
  */
 const float LampGlowCode = 6.0;
+
+/**
+ * ★2026-09-24：**贴地圆形脉冲**的形状码（= OverlayLayer.OverlayShapeCode.GroundRing = 5）。
+ *
+ * ── 为什么需要它（修用户报的 bug）──────────────────────────────────────────────
+ * 用户原话：「这个标记点的闪烁效果我放大层级他才正好在标记点下方，我缩小地图展示层级他就偏移了。」
+ * 根因：**标记与脉冲锚在同一个世界坐标（同 lat/lon、同为 lift = 0.4 m），但尺寸口径不同**：
+ *   · 病害标记 = sprite（码 2/3/4）：`sizeX/sizeY` 是**屏显像素**（现 64 px），
+ *     世界尺寸 = 像素 × (2·tan(fovY/2)/视口高) × 视线深度 ⇒ 缩放到任何层级在屏幕上都一样大，
+ *     且面片是**从锚点向上长**（见上面 billboard 分支）⇒ 徽章永远浮在锚点上方约 64 px；
+ *   · 贴地脉冲 = ring（本码 5）：`sizeX/sizeZ` 是**米**（业务给 18 m）⇒
+ *     近景 18 m ≈ 100+ px，环包住水滴尖，看着正好在标记点下方；
+ *     远景 18 m ≈ 13 px，缩成锚点上的一个小点，而徽章仍浮在上方 64 px
+ *     ⇒ 用户看到的"偏移 / 和标记点脱节"。位置其实一直是对的（圆心就在锚点）。
+ *
+ * ── 修法 ──────────────────────────────────────────────────────────────────────
+ * 给 ring 的**世界尺寸**取 `max(米制尺寸, 最小屏显直径对应的米数)`（见下面 RingMinScreenPx）：
+ * 几何**仍是贴地四边形**（语义与 drawLayer 不变，绝不改成 billboard / 屏幕空间 sprite），
+ * 圆心仍精确落在锚点上 ⇒ 近景不变（18 m 米制尺寸占主导，还是那个贴地涟漪），
+ * 远景变成"屏幕恒定 ≈ 46 px"的地面椭圆，永远贴在标记点下方。
+ */
+const float RingCode = 5.0;
+
+/**
+ * ★2026-09-24：贴地脉冲（ring）的**屏幕最小直径**（像素）。
+ *
+ * 46 px 的出处：病害标记图 PNG（`frontend/public/markers/disease_markers.png`，整图 64 px 见方，
+ * 业务常量 `DISEASE_MARKER_PX = 64`）里那圈**地面涟漪的宽度 ≈ 0.72 × 64 ≈ 46 px**。
+ * 取同一个数，远景时贴地脉冲就与图钉自带的那圈涟漪同宽，两者看着仍是一体的。
+ * ⚠️ 改 `DISEASE_MARKER_PX`（业务侧，现 64）时必须一起改这个数（≈ 0.72 × 新值），
+ *    否则远景下脉冲又和图钉的涟漪对不齐。
+ *
+ * 效果（实测见 local/脚本/research/probe_pulse_zoom.py）：
+ *   · 近景（250 m 飞到该点）：18 m ＞ 46 px 对应的米数 ⇒ 尺寸不变，仍是 18 m 贴地涟漪；
+ *   · 远景（默认 2000 m 视距）：环变成屏幕恒定 ≈ 46 px 的地面椭圆（修复前约 13 px），圆心仍在锚点。
+ * ⚠️ 只影响 ring 一个形状码，其它码（色带 1~1.75 / sprite 2/3/4 / 光晕 6 / 盒子 -1）一律走原路径。
+ */
+const float RingMinScreenPx = 46.0;
 
 /** 几何四边形相对要素尺寸的最大放大倍数（与 OverlayLayer.ts 的 OverlayGeometryExtent 一致，改一处必须改另一处） */
 const float GeometryExtent = 4.6;
@@ -109,27 +159,40 @@ void main() {
 	//   · 锚点 = 要素位置（贴地点），面片从锚点**向上**长 ⇒ 图钉的尖正好落在点位上；
 	//   · `sizeX`/`sizeY` 在这里是**像素**宽度/高度（贴地图元是米）。
 	//
-	// ⚠️⚠️ 判据必须用 **SpriteMinCode / SpriteMaxCode**，别写成 `> 1.5 && < 4.5`：
+	// ⚠️⚠️ 判据必须用下面这几个常量，别写成 `> 1.5 && < 4.5`：
 	//   色带的"两端都是接缝"码正好是 **1.75**，用 1.5 当左边界会把那一整类色带
 	//   误送进 sprite 分支（按"米的尺寸"当像素画图钉）⇒ 路网会整片消失/糊掉
-	//   （2026-09-23 实测踩过）。sprite 码是 **2/3/4 三个整数**，所以左边界取 1.9。
-	// 两个**互不相邻**的区间：sprite（2/3/4，图集图钉）与 lamp（6，程序化亮灯光晕）
-	if ((instanceShape > SpriteMinCode && instanceShape < SpriteMaxCode)
+	//   （2026-09-23 实测踩过）。
+	// 四个区间：病害图钉 2/3/4 · 巡检图钉 7/8/9 · 聚合徽标 12 · 聚合数字 13..22
+	//   + 路灯亮光 6（程序化光晕，不走图集）—— 中间的 5 是贴地脉冲，绝不能被吞进来。
+	if ((instanceShape > SpriteMinCode && instanceShape < DiseaseSpriteMaxCode)
+			|| (instanceShape > ManualSpriteMinCode && instanceShape < ManualSpriteMaxCode)
+			|| (isClusterCode(instanceShape))
 			|| (instanceShape > LampGlowCode - 0.1 && instanceShape < LampGlowCode + 0.1)) {
 		// 几何是 ±QuadHalfExtent 的方片（躺在 XZ 平面上）⇒ 归一化成 [-1,1] 的方形坐标
 		vec2 quad = vec2(position.x, position.z) / QuadHalfExtent;
 		/** 本实例是不是"路灯亮灯光晕"（以锚点为中心），否则是图钉（底边贴锚点、向上长） */
 		float isLampGlow = abs(instanceShape - LampGlowCode) < 0.5 ? 1.0 : 0.0;
+		/** 聚合徽标/数字：**以锚点为中心**（徽标圆心 = 簇心），数字再叠像素偏移 */
+		float isCluster = isClusterCode(instanceShape) ? 1.0 : 0.0;
+		float centerAnchor = max(isLampGlow, isCluster);
 
 		vec4 anchor = modelViewMatrix * vec4(instancePosition, 1.0);
 		float depth = max(-anchor.z, 1.0);
 		float metersPerPixel = 2.0 * uTanHalfFovY / max(uViewportSize.y, 1.0);
 		vec2 sizeWorld = max(instanceScale.xy, vec2(1.0)) * metersPerPixel * depth;
 
+		// ★聚合徽标/数字的**像素偏移**：`instanceMiter` 这两个分量对贴地图元是"斜接半转角"，
+		//   对 billboard 图元（sprite/lamp）本来恒为 0、没人用 ⇒ 这里复用它当 `offsetPx(x, y)`：
+		//   一个圆心徽标 + N 个数字各自带 ±几十 px 的横向偏移，就能拼出"圆底 + 精确数字"的簇标，
+		//   不需要给实例缓冲加分量（stride 仍是 15）。
+		vec2 offsetPx = isCluster > 0.5 ? instanceMiter : vec2(0.0);
+
 		vec3 viewPosition = anchor.xyz + vec3(
-			quad.x * sizeWorld.x * 0.5,
-			// 图钉：底边贴锚点、向上铺满高度；光晕：**以锚点为中心**（罩在灯泡上）
-			mix((quad.y * 0.5 + 0.5), quad.y * 0.5, isLampGlow) * sizeWorld.y,
+			quad.x * sizeWorld.x * 0.5 + offsetPx.x * metersPerPixel * depth,
+			// 图钉：底边贴锚点、向上铺满高度；光晕/簇标：**以锚点为中心**
+			mix((quad.y * 0.5 + 0.5), quad.y * 0.5, centerAnchor) * sizeWorld.y
+				+ offsetPx.y * metersPerPixel * depth,
 			0.0
 		);
 
@@ -153,7 +216,23 @@ void main() {
 		vHalfSize = vec2(0.5);
 		vLocalMeters = vec2(0.0);
 	} else {
-		vec2 halfSize = max(abs(instanceScale.xz), vec2(0.001)) * 0.5;
+		// 贴地图元的 XZ 尺寸口径 = **米**（`instanceScale.x/z`），与 sprite 的"像素"完全不同。
+		// ★2026-09-24：ring（贴地脉冲）额外有一个**屏幕最小直径**下限，修"远景下脉冲与标记点脱节"
+		//   （根因与效果见文件头 RingCode / RingMinScreenPx 的注释）。
+		vec2 sizeMeters = vec2(instanceScale.x, instanceScale.z);
+
+		if (abs(instanceShape - RingCode) < 0.5) {
+			// 与 sprite billboard 分支**同一条口径**：世界尺寸 = 像素 × (2·tan(fovY/2)/视口高) × 视线深度。
+			// 深度取**锚点**的视线深度（脉冲围着自己的锚点铺开），下限 1.0 防病态值。
+			float anchorDepth = max(-(modelViewMatrix * vec4(instancePosition, 1.0)).z, 1.0);
+			float metersPerPixel = 2.0 * uTanHalfFovY / max(uViewportSize.y, 1.0);
+
+			// 米制尺寸占主导时（近景的 18 m）max 取到的是原值 ⇒ 近景观感一字不变；
+			// 只有缩远了米制尺寸落到下限以下，环才被抬到"屏幕恒定 RingMinScreenPx"。
+			sizeMeters = max(abs(sizeMeters), vec2(RingMinScreenPx * metersPerPixel * anchorDepth));
+		}
+
+		vec2 halfSize = max(abs(sizeMeters), vec2(0.001)) * 0.5;
 		float emph = step(0.5, instanceEmphasis);
 
 		// 相对外扩量：普通实例 0.30（几何 = 1.6 倍要素尺寸）；emphasis 1.80（几何 = 4.6 倍）
@@ -170,11 +249,14 @@ void main() {
 
 		// 按实例把放大的几何收缩到「要素尺寸 + 余量」
 		scaled = vec3(
-			position.x * instanceScale.x * factor.x,
+			position.x * sizeMeters.x * factor.x,
 			position.y * instanceScale.y,
-			position.z * instanceScale.z * factor.y
+			position.z * sizeMeters.y * factor.y
 		);
 
+		// ★ vHalfSize 与 vLocalMeters 必须基于**同一个** sizeMeters：片元里的 ring 分支用
+		//   `length(vLocalMeters) / min(vHalfSize)` 算归一化半径 ⇒ 抬起 sizeMeters 就等于把
+		//   整圈涟漪等比放大，无需改 overlay.frag。
 		vHalfSize = halfSize;
 		// 片元要用的是**未旋转**的本地米坐标（形状在本地坐标系里定义，靠旋转整体朝向）
 		vLocalMeters = scaled.xz;

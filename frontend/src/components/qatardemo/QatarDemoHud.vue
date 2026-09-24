@@ -365,6 +365,122 @@ const onPointerUp = async (event) => {
   if (hit?.featureId) await demo.handleFeaturePick(String(hit.featureId))
 }
 
+// ---- ★2026-09-25：鼠标移入「可点要素」→ 指针变成"可点击"（用户要求）----
+/**
+ * 悬停拾取：把鼠标位置喂给**同一个** `pickGlobeOverlay`（与点击用的是同一条判定），
+ * 命中就 `cursor: pointer`，移开就还原。
+ *
+ * ① **rAF 节流 + 单飞标志 + 最小间隔**：拾取是 async 的（内部要拿到叠加层通道，并逐个投影
+ *    要素算屏幕距离 —— 一次要过 ~1800 条色带），每次 `pointermove` 都发起会把主线程塞满 ——
+ *    所以一帧最多一次、上一次没回来之前不再发、且**两次之间至少隔 `HOVER_MIN_INTERVAL_MS`**
+ *    （鼠标提示不需要 60 Hz；70 ms ≈ 14 Hz，肉眼看不出延迟，成本降到 1/4 以下）。
+ * ② **不抢引擎的光标**：引擎 `CursorStyleSystem` 自己会把 canvas 设成 `grab` / `grabbing`
+ *    / `pointer`。本侧只在"命中"时把值改成 `pointer` 并**记下改之前的原值**，移开时**精确还原**；
+ *    按下鼠标（拖拽开始）时立刻交还所有权 —— 拖地图过程中鼠标样式仍由引擎决定。
+ * ③ 命令式改 `canvas.style.cursor` 而不是绑 `:style`：canvas 是引擎的（还可能被引擎搬走
+ *    宿主），Vue 不该接管它的内联样式。
+ */
+const HOVER_PICK_PX = 24
+/** 两次悬停拾取之间的最小间隔（毫秒）：见 ① */
+const HOVER_MIN_INTERVAL_MS = 70
+
+let hoverFrame = 0
+let hoverTimer = 0
+let hoverBusy = false
+let hoverPoint = null
+let hoverLastAt = 0
+/** 我们接管光标之前的原值（null = 当前没接管）；移开/按下时用它精确还原 */
+let hoverSavedCursor = null
+
+/** 交还光标所有权（还原成"我们改之前"的那个值；引擎没给过就退回它自己的静止态 grab） */
+const releaseHoverCursor = () => {
+  if (hoverSavedCursor === null) return
+
+  const canvas = document.getElementById('canvas')
+
+  if (canvas) canvas.style.cursor = hoverSavedCursor || 'grab'
+
+  hoverSavedCursor = null
+}
+
+const applyHoverCursor = (hit) => {
+  const canvas = document.getElementById('canvas')
+
+  if (!canvas) return
+
+  if (hit) {
+    if (hoverSavedCursor === null) hoverSavedCursor = canvas.style.cursor || ''
+    canvas.style.cursor = 'pointer'
+
+    return
+  }
+
+  releaseHoverCursor()
+}
+
+const runHoverPick = async () => {
+  hoverFrame = 0
+
+  const point = hoverPoint
+
+  hoverPoint = null
+
+  if (!point || hoverBusy) return
+  // 最小间隔（见 ①）：太密没意义，而且每次都要把整批要素投影一遍
+  if (hoverLastAt && Date.now() - hoverLastAt < HOVER_MIN_INTERVAL_MS) {
+    if (!hoverTimer) {
+      hoverTimer = window.setTimeout(() => {
+        hoverTimer = 0
+
+        if (hoverPoint) hoverFrame = window.requestAnimationFrame(runHoverPick)
+      }, HOVER_MIN_INTERVAL_MS)
+    }
+
+    return
+  }
+
+  hoverBusy = true
+
+  try {
+    const hit = await pickGlobeOverlay(point.x, point.y, HOVER_PICK_PX)
+
+    applyHoverCursor(Boolean(hit?.featureId))
+  } catch (error) {
+    applyHoverCursor(false)
+  } finally {
+    hoverLastAt = Date.now()
+    hoverBusy = false
+
+    // 期间又移动过：补一帧（否则停在"上次结果"上）
+    if (hoverPoint && !hoverFrame) hoverFrame = window.requestAnimationFrame(runHoverPick)
+  }
+}
+
+const onPointerMove = (event) => {
+  // 拖拽中不改光标（引擎会切 grabbing，先交还所有权）
+  if (pressedAt) {
+    hoverPoint = null
+    releaseHoverCursor()
+
+    return
+  }
+
+  if (event.target && event.target.id !== 'canvas') {
+    hoverPoint = null
+    applyHoverCursor(false)
+
+    return
+  }
+
+  hoverPoint = { x: event.clientX, y: event.clientY }
+
+  if (!hoverFrame) hoverFrame = window.requestAnimationFrame(runHoverPick)
+}
+
+const onPointerLeave = () => {
+  hoverPoint = null
+  applyHoverCursor(false)
+}
 // ---- 顶栏控件 ----
 const toggleViewContainer = (event) => {
   // 容器本身也可点（验收脚本可能直接点 [data-role="qd-view-toggle"]）
@@ -493,6 +609,9 @@ onMounted(async () => {
     // 用 capture=false 的冒泡监听：引擎自己在 canvas 上的拖拽监听不受影响
     host.addEventListener('pointerdown', onPointerDown)
     host.addEventListener('pointerup', onPointerUp)
+    // ★2026-09-25：悬停改光标（可点要素提示，见 onPointerMove 的注释）
+    host.addEventListener('pointermove', onPointerMove)
+    host.addEventListener('pointerleave', onPointerLeave)
   }
 
   // 第五轮：「地图控件」面板的点外部 / Esc 关闭（document 级，capture 保证先于业务点击判定）
@@ -508,6 +627,18 @@ onBeforeUnmount(() => {
   if (host) {
     host.removeEventListener('pointerdown', onPointerDown)
     host.removeEventListener('pointerup', onPointerUp)
+    host.removeEventListener('pointermove', onPointerMove)
+    host.removeEventListener('pointerleave', onPointerLeave)
+  }
+
+  if (hoverFrame) {
+    window.cancelAnimationFrame(hoverFrame)
+    hoverFrame = 0
+  }
+
+  if (hoverTimer) {
+    window.clearTimeout(hoverTimer)
+    hoverTimer = 0
   }
 
   document.removeEventListener('pointerdown', onDocPointerDownCapture, true)
@@ -936,16 +1067,22 @@ onBeforeUnmount(() => {
                 </div>
 
                 <!-- ★第八轮：**路灯照明**（用户要求「白天不亮灯、晚上亮灯、坏的路灯不亮」）。
-                     `auto` = 跟着引擎的地图时间/太阳高度角走；白天/夜间是给演示现场用的手动档
-                     （评审时不必等到天黑也能看到亮灯效果）。状态读数见 `__qatarLayers.lighting()`。 -->
-                <div class="qd-map-panel-block is-row">
+                     `auto` = 跟着**引擎发布的光照状态**（`sunHeight`，见 useQatarLayers.computeIsNight）；
+                     白天/夜间是给演示现场用的手动档（评审时不必等到天黑也能看到亮灯效果）。
+                     ★第九轮（用户：「路灯照明那个控件样式优化一下」）：
+                       三档从"三枚独立 chip"改成**一个紧凑分段控件**（与顶栏 2D/3D 同一形制：
+                       底槽 + 浮起的小块），"当前状态"缩成**一个状态点 + 两个字的轻提示**
+                       （原来那枚和 chip 同级的孤立状态字已被撤掉）。
+                       验收锚点一个没动：`data-role="qd-light-toggle"` + `data-light`、
+                       `data-role="qd-light-state"` + `data-night`。 -->
+                <div class="qd-map-panel-block is-row qd-light-row">
                   <span class="qd-map-panel-label">{{ t('qd.light.title') }}</span>
-                  <span class="qd-layers" role="group" :aria-label="t('qd.light.title')">
+                  <span class="qd-light-seg" role="group" :aria-label="t('qd.light.title')">
                     <button
                       v-for="mode in LIGHT_MODES"
                       :key="mode"
                       type="button"
-                      class="qd-chip qd-layer-btn"
+                      class="qd-light-seg-btn"
                       :class="{ 'is-active': lightingState.mode === mode }"
                       data-role="qd-light-toggle"
                       :data-light="mode"
@@ -955,10 +1092,14 @@ onBeforeUnmount(() => {
                   </span>
                   <!-- 现在到底按白天还是晚上处理：`auto` 档下跟着引擎走，这里给个明示 -->
                   <span
-                    class="qd-light-state mono"
+                    class="qd-light-state"
                     data-role="qd-light-state"
                     :data-night="lightingState.isNight ? '1' : '0'"
-                  >{{ lightingState.isNight ? t('qd.light.night') : t('qd.light.day') }}</span>
+                    :title="t('qd.light.title')"
+                  >
+                    <i class="qd-light-dot" aria-hidden="true"></i>
+                    <span class="qd-light-state-text">{{ lightingState.isNight ? t('qd.light.night') : t('qd.light.day') }}</span>
+                  </span>
                 </div>
               </div>
             </span>
@@ -2313,15 +2454,88 @@ onBeforeUnmount(() => {
    ========================================================================== */
 .qd-map-ctrl { position: relative; display: inline-flex; flex-shrink: 0; }
 
-/* ★第八轮：照明档的"当前状态"小字（白天 / 夜间）—— 与面板里的 chip 同字号、低饱和 */
+/* ★第九轮（用户：「路灯照明那个控件样式优化一下，现在看着有点奇怪」）
+   --------------------------------------------------------------------------
+   原来这一行是"标签 + 三枚 `.qd-chip qd-layer-btn` + 一枚 `.qd-light-state` 小字"：
+   · 三枚 chip 走的是**图层开关**那套（`justify-content: flex-start` 的 2 列网格），
+     放进 `is-row` 里既不占满也不是分段控件，看着像"三个没对齐的按钮"；
+   · 那枚状态字和 chip **同级**孤立在右边，既不是控件也不是标签，最容易读成"第四枚按钮"。
+   现在：
+   · 三档 = **一个分段控件**（`.qd-light-seg`，与顶栏 2D/3D 的 `.qd-view-toggle` 同一形制：
+     底槽 `--qd-ctl-track` + 1px 描边 + 内 2px 边距 + 浮起小块），选中块与全屏选中态同一套；
+   · 状态 = **一个 6px 圆点 + 两个字的轻提示**（`.qd-light-state` 收紧成"点 + 小字"，
+     不再和 chip 抢视觉权重），`margin-inline-start: auto` 贴右边缘。
+   颜色只用 `--qd-*` 令牌 ⇒ 深浅两套主题都正常，也不会出现 Element Plus 默认蓝。 */
+.qd-light-row { justify-content: flex-start; gap: 8px; }
+
+.qd-light-seg {
+  display: inline-flex;
+  gap: 2px;
+  padding: 2px;
+  height: calc(var(--qd-ctl-h) + 2px);
+  box-sizing: border-box;
+  border-radius: var(--qd-ctl-r);
+  border: 1px solid var(--qd-ctl-bd);
+  background: var(--qd-ctl-track);
+  box-shadow: var(--qd-ctl-shadow);
+  flex: 0 0 auto;
+}
+.qd-light-seg-btn {
+  min-width: 0;
+  padding: 0 10px;
+  border: none;
+  border-radius: var(--qd-ctl-r-sm);
+  background: transparent;
+  color: var(--qd-ctl-fg);
+  font-family: inherit;
+  font-size: 11px;
+  font-weight: 600;
+  letter-spacing: 0.01em;
+  line-height: 1;
+  white-space: nowrap;
+  cursor: pointer;
+  transition: background var(--qd-ctl-ease), color var(--qd-ctl-ease), box-shadow var(--qd-ctl-ease);
+}
+.qd-light-seg-btn:hover:not(.is-active) { color: var(--qd-ctl-fg-hover); }
+/* 选中块与全屏选中态**同一套**（实心强调色 + on-accent 文字）—— 不再有第二套视觉答案 */
+.qd-light-seg-btn.is-active {
+  background: var(--qd-accent);
+  color: var(--qd-on-accent);
+  box-shadow: 0 1px 3px color-mix(in srgb, var(--qd-accent) 34%, transparent);
+}
+.qd-light-seg-btn:focus-visible {
+  outline: none;
+  box-shadow: 0 0 0 2px var(--qd-ctl-ring);
+}
+
+/* 「当前状态」：小圆点 + 极短状态字（不是一枚按钮，所以不画边框、不吃 hover） */
 .qd-light-state {
-  padding: 0 6px;
+  margin-inline-start: auto;
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+  flex: 0 0 auto;
+  padding: 0;
   color: var(--qd-sub);
   font-size: 10px;
+  font-weight: 600;
   letter-spacing: 0.02em;
   white-space: nowrap;
+  cursor: default;
+}
+.qd-light-dot {
+  width: 6px;
+  height: 6px;
+  border-radius: 50%;
+  background: var(--qd-sub);
+  opacity: 0.5;
 }
 .qd-light-state[data-night='1'] { color: var(--qd-accent); }
+.qd-light-state[data-night='1'] .qd-light-dot {
+  background: var(--qd-accent);
+  opacity: 1;
+  box-shadow: 0 0 0 3px color-mix(in srgb, var(--qd-accent) 22%, transparent);
+}
 .qd-map-panel {
   position: absolute;
   top: calc(100% + 6px);

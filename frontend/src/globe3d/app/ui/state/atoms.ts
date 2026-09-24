@@ -58,6 +58,13 @@ export interface AtomsCollection {
 	mapTimeMode: SyncedAtom<number>;
 	/** 当前导航模式（0=Ground/3D，2=Slippy/2D），见 NavigationMode */
 	navigationMode: SyncedAtom<number>;
+	/**
+	 * ★2026-09-25 新增：引擎自己的光照状态 = `MapTimeSystem.sunDirection.y`
+	 * （`>= 0` ⇒ 引擎在渲染夜色）。语义与理由见 `UISystemState.sunHeight` 的注释；
+	 * 由 `MapTimeSystem.update()` 每帧写入（值不变时 `VueUI.setStateFieldValue` 会直接返回，
+	 * 不会产生无谓的 Vue 更新）。
+	 */
+	sunHeight: SyncedAtom<number>;
 	resourcesLoadingProgress: SyncedAtom<number>;
 	resourceInProgressPath: SyncedAtom<string>;
 	renderGraph: SyncedAtom<RenderGraphSnapshot>;
@@ -83,6 +90,7 @@ export const getAtoms = (
 		mapTimeMultiplier: new SyncedAtom('mapTimeMultiplier', commonStorage),
 		mapTimeMode: new SyncedAtom('mapTimeMode', commonStorage),
 		navigationMode: new SyncedAtom('navigationMode', commonStorage),
+		sunHeight: new SyncedAtom('sunHeight', commonStorage),
 		resourcesLoadingProgress: new SyncedAtom('resourcesLoadingProgress', commonStorage),
 		resourceInProgressPath: new SyncedAtom('resourceInProgressPath', commonStorage),
 		renderGraph: new SyncedAtom('renderGraph', commonStorage),

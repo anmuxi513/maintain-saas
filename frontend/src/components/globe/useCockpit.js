@@ -209,7 +209,9 @@ export const FEATURE_PREFIX = {
 export const countByFeaturePrefix = (features) => {
   // ★2026-09-24：新增 `lamp`（路灯亮灯光晕，`lamp:<device_code>`）—— 大屏在"晚上"会推这批要素，
   //   不单列就会被算进 `other`，读数上看着像"有一批不明要素"。
-  const out = {disease: 0, heat: 0, tourLine: 0, tourCursor: 0, facility: 0, lamp: 0, other: 0}
+  // ★2026-09-25：新增 `cluster`（病害点/巡检点的聚合徽标 + 数字位，`cluster:<id>`）—— 同一个理由：
+  //   大屏缩远时会推几十上百个簇标，不单列同样会被算进 `other`（`other` 只应在异常时非 0）。
+  const out = {disease: 0, heat: 0, tourLine: 0, tourCursor: 0, facility: 0, lamp: 0, cluster: 0, other: 0}
 
   for (const item of features || []) {
     const id = String(item?.featureId ?? '')
@@ -217,6 +219,7 @@ export const countByFeaturePrefix = (features) => {
     if (id.startsWith(FEATURE_PREFIX.disease)) out.disease += 1
     else if (id.startsWith('facility:')) out.facility += 1
     else if (id.startsWith('lamp:')) out.lamp += 1
+    else if (id.startsWith('cluster:')) out.cluster += 1
     else if (id.startsWith(FEATURE_PREFIX.heat)) out.heat += 1
     else if (id.startsWith(FEATURE_PREFIX.tourLine)) out.tourLine += 1
     else if (id.startsWith(FEATURE_PREFIX.tourCursor)) out.tourCursor += 1

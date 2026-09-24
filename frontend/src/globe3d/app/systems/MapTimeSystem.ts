@@ -219,5 +219,16 @@ export default class MapTimeSystem extends System {
 		}
 
 		this.windowLightThreshold = MathUtils.clamp(this.sunDirection.y * 5. + 0.2, 0, 1);
+
+		/**
+		 * ★2026-09-25：把**引擎自己的光照状态**发布给 Vue（业务侧靠它决定"路灯亮不亮"）。
+		 *
+		 * 口径就是上面那个 if 的判据本身：`sunDirection.y >= 0` ⇒ 走的是"月光"那一支
+		 * （`lightIntensity = 0`）⇒ 场景是**夜色**。这里发布 raw 值而不是 0/1，是为了让
+		 * 验收/调试能直接看到"太阳方向到底在哪一侧"，不会被二值化掩盖掉边界抖动。
+		 * 值没变时 `VueUI.setStateFieldValue` 会直接 return，每帧写不产生额外开销。
+		 * 注意：**不改任何光照算法**（强度/环境光/阈值一个都没动）。
+		 */
+		this.systemManager.getSystem(UISystem).setStateFieldValue('sunHeight', this.sunDirection.y);
 	}
 }

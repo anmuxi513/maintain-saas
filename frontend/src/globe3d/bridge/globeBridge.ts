@@ -250,8 +250,16 @@ interface OverlayResolvedFeatureLike {
 	 * 拾取时必须把参考点往上挪，否则"点在图钉上"会判不中（见 pickGlobeOverlay）。
 	 * ★2026-09-24：'ring' = 贴地圆形脉冲、'lamp' = 路灯亮灯光晕（同样是 billboard，
 	 * 但锚点在中心；两者都**不参与拾取**，见 pickGlobeOverlay 的前缀跳过）。
+	 * ★2026-09-25：'sprite-manual' = 人工巡检图钉（与 'sprite' 同逻辑，只落图集另一段格）；
+	 * 'cluster-badge' / 'cluster-digit' = 病害聚合簇的圆徽标与数字位（**中心锚定**，
+	 * 数字另有 `offsetX/offsetY` 设备像素偏移）。
+	 * ⚠️ 注意 `sizeY` 的单位：billboard 类是**设备像素**，贴地图元是米。
+	 * （拾取时按 `window.devicePixelRatio` 折成 CSS 像素再比屏幕距离。）
 	 */
-	shape: 'dot' | 'band' | 'sprite' | 'ring' | 'lamp';
+	shape: 'dot' | 'band' | 'sprite' | 'sprite-manual' | 'ring' | 'lamp' | 'cluster-badge' | 'cluster-digit';
+	/** ★2026-09-25：聚合类形状的**屏幕像素偏移**（右正上正，与 overlay.vert 的 offsetPx 同义） */
+	offsetX?: number;
+	offsetY?: number;
 }
 
 interface MatrixLike {
@@ -554,6 +562,9 @@ export const pickGlobeOverlay = async (
 
 	/** 命中优先级：数值小的先赢（同距离时偏爱更细的病害点） */
 	const priorityOf = (featureId: string): number => {
+		// ★2026-09-25：聚合徽标/数字**最优先** —— 它比单点大得多，压在点位上方；
+		//   点它就是"要钻进这一簇"，不该被徽标底下的某颗病害点抢走命中。
+		if (featureId.startsWith('cluster:')) return -1;
 		if (featureId.startsWith('disease:')) return 0;
 		if (featureId.startsWith('heat:')) return 2;
 
@@ -623,9 +634,24 @@ export const pickGlobeOverlay = async (
 			//   锚点在图片下边缘，肉眼看到的圆环图标其实在锚点上方约 `sizeY/2` 像素处。
 			//   这里不在世界坐标里挪（尺寸随视距变），而是**投影后把参考点往上抬半张图** ——
 			//   等价于"点在图标上就算命中"，与 overlay.vert 的 billboard 完全对应。
-			const spriteHalfCssPx = feature.shape === 'sprite'
-				? (Number(feature.sizeY) || 0) / (window.devicePixelRatio || 1) * 0.5
+			// ★2026-09-25：人工巡检图钉（'sprite-manual'）走**同一条**口径；聚合徽标/数字
+			//   是**中心锚定**（不抬半张图），再叠它们自己的设备像素偏移。
+			const devicePixelRatio = window.devicePixelRatio || 1;
+			const isPinnedSprite = feature.shape === 'sprite' || feature.shape === 'sprite-manual';
+			const isClusterShape = feature.shape === 'cluster-badge' || feature.shape === 'cluster-digit';
+			const spriteHalfCssPx = isPinnedSprite
+				? (Number(feature.sizeY) || 0) / devicePixelRatio * 0.5
 				: 0;
+			// 聚合类的像素偏移（overlay.vert：右正 **上** 正）→ CSS 像素；屏幕 y 向下，故取负
+			const clusterOffsetXCssPx = isClusterShape ? (Number(feature.offsetX) || 0) / devicePixelRatio : 0;
+			const clusterOffsetYCssPx = isClusterShape ? -(Number(feature.offsetY) || 0) / devicePixelRatio : 0;
+			// 聚合徽标/数字的命中半径：把"徽标半张图"算进去，点数字也能命中同一簇
+			const clusterRadiusCssPx = isClusterShape
+				? Math.max((Number(feature.sizeY) || 0) / devicePixelRatio * 0.5, 22)
+				: 0;
+			const hitThreshold = isClusterShape
+				? (maxDistancePx + clusterRadiusCssPx) ** 2
+				: threshold;
 
 			const distance = (() => {
 				if (group.kind === 'marker') {
@@ -634,16 +660,18 @@ export const pickGlobeOverlay = async (
 					return p ? (p.sx - screenX) ** 2 + (p.sy - screenY) ** 2 : Number.POSITIVE_INFINITY;
 				}
 
-				if (feature.shape === 'sprite') {
+				if (isPinnedSprite || isClusterShape) {
 					const p = projectLocal(feature.x, localY, feature.z);
 
 					if (!p) {
 						return Number.POSITIVE_INFINITY;
 					}
 
-					const cy = p.sy - spriteHalfCssPx;
+					// billboard 的锚点：图钉抬半张图（底边贴锚点），聚合类不抬、加自己的像素偏移
+					const cx = p.sx + clusterOffsetXCssPx;
+					const cy = p.sy - spriteHalfCssPx + clusterOffsetYCssPx;
 
-					return (p.sx - screenX) ** 2 + (cy - screenY) ** 2;
+					return (cx - screenX) ** 2 + (cy - screenY) ** 2;
 				}
 
 				// 平面组：本地 +x 轴按 yaw 旋转后的长轴两端
@@ -664,7 +692,7 @@ export const pickGlobeOverlay = async (
 				return mid ? (mid.sx - screenX) ** 2 + (mid.sy - screenY) ** 2 : Number.POSITIVE_INFINITY;
 			})();
 
-			if (distance > threshold) {
+			if (distance > hitThreshold) {
 				continue;
 			}
 

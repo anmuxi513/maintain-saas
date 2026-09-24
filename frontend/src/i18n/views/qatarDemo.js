@@ -470,6 +470,53 @@ const ROWS = [
   ['qd.bottom.source.manual', '人工巡检序列', 'Manual inspection series', 'سلسلة الفحص اليدوي'],
   /* 设施详情居中弹框（第四轮新增的第三态弹框） */
   ['qd.modal.facility.title', '设施详情', 'Facility detail', 'تفاصيل المرفق'],
+
+  /* ================= 第九轮新增（路段弹框内容扩容 + 企业级栅格）=================
+     口径不变：只放**界面文案**。道路名 / 管理单位 / 病害名 / 方案类型名这些实体显示名
+     仍用接口按 lang 解析的 `*_name`（后端给什么就显示什么），本表不重译。
+
+     ★ 口径点名（改之前先读）：下面 `qd.seg.cause.*` / `qd.seg.plans.title` 这几条对应的
+       卡片数据是**病害级**的（`/qa/defect-detail`），分析对象 =
+       **该段未被修复的第一条病害**（见 `useQatarDemo.openSegmentModal`）。
+       文案里必须点出"病害级 / 分析对象 = 病害 N 号"，**不许说成路段级**。 */
+  /* ① 段概况带：基本信息 + 关键分数 */
+  ['qd.seg.overview', '路段概况', 'Segment overview', 'نظرة عامة على المقطع'],
+  ['qd.seg.width', '宽度', 'Width', 'العرض'],
+  ['qd.seg.lanes', '车道数', 'Lanes', 'المسارات'],
+  ['qd.seg.highway', '公路等级', 'Road class', 'تصنيف الطريق'],
+  ['qd.seg.surveyDate', '调查日期', 'Survey date', 'تاريخ المسح'],
+  ['qd.seg.grade', '综合等级', 'Composite grade', 'الدرجة المركبة'],
+  ['qd.seg.density', '病害密度', 'Defect density', 'كثافة العيوب'],
+  ['qd.seg.share', '占比 {p}', '{p} share', 'الحصة {p}'],
+  ['qd.seg.frames', '轨迹帧', 'Track frames', 'إطارات المسار'],
+  ['qd.seg.kpi.lcms', 'LCMS', 'LCMS', 'LCMS'],
+  ['qd.seg.kpi.final', '综合评分', 'Composite score', 'الدرجة المركبة'],
+  ['qd.seg.kpi.defects', '病害数', 'Defects', 'العيوب'],
+  ['qd.seg.pending', '未修复 {n}', '{n} pending', '{n} غير مُصلَح'],
+  /* ② 该段病害清单（行点击沿用既有 openDefectModal 联动，不另造联动） */
+  ['qd.seg.defectList.title', '该段病害清单', 'Defects in this segment', 'عيوب هذا المقطع'],
+  ['qd.seg.defectList.sub', '本段 {total} 条 · 未修复 {pending}', '{total} here · {pending} pending', '{total} هنا · {pending} غير مُصلَح'],
+  ['qd.seg.defectList.empty', '本段暂无病害记录', 'No defects recorded for this segment', 'لا توجد عيوب مسجلة لهذا المقطع'],
+  ['qd.seg.col.type', '病种', 'Defect type', 'نوع العيب'],
+  ['qd.seg.col.severity', '严重程度', 'Severity', 'الخطورة'],
+  ['qd.seg.col.stake', '桩号', 'Stake', 'الموقع'],
+  ['qd.seg.col.status', '状态', 'Status', 'الحالة'],
+  /* ③ 分数分档区间表：本段落在哪一档（口径 = 地图色带 / 右栏那张表同一套 TIER_RULES + tierOf） */
+  ['qd.seg.tier.own', '本段', 'This segment', 'هذا المقطع'],
+  /* ④ 近 12 个月趋势 + 未来 3 年衰减（弹框专属取的那一份，与右栏口径同一映射函数） */
+  ['qd.seg.trend.title', '近 12 个月趋势', 'Last-12-month trend', 'اتجاه آخر 12 شهرًا'],
+  ['qd.seg.predict.title', '未来 3 年衰减预测', '3-year decay forecast', 'توقع التدهور خلال 3 سنوات'],
+  ['qd.seg.predict.sub', 'PCI 现值 {now} · 36 月后 {at36}', 'PCI now {now} · {at36} at 36 mo', 'PCI الآن {now} · {at36} بعد 36 شهرًا'],
+  /* ⑤ 现场照片：`/qa/segment-detail.track_scope` 的真值口径（本段 / 同路最近） */
+  ['qd.seg.photos.sub', '共 {n} 帧', '{n} frames', '{n} إطارًا'],
+  ['qd.seg.photos.scope.segment', '本段轨迹帧', 'Segment frames', 'إطارات هذا المقطع'],
+  ['qd.seg.photos.scope.road', '同路最近轨迹帧', 'Nearest frames on the same road', 'أقرب إطارات على نفس الطريق'],
+  /* ⑥ **病害级**成因分析 + 三型方案（分析对象是一条病害，不是路段） */
+  ['qd.seg.cause.title', '成因分析（病害级）', 'Cause analysis (defect level)', 'تحليل الأسباب (مستوى العيب)'],
+  ['qd.seg.cause.target', '分析对象 = 病害 {id}', 'Analysis target = defect {id}', 'هدف التحليل = العيب {id}'],
+  ['qd.seg.cause.targetFull', '分析对象 = 病害 {id} · {disease} · {stake}', 'Analysis target = defect {id} · {disease} · {stake}', 'هدف التحليل = العيب {id} · {disease} · {stake}'],
+  ['qd.seg.cause.empty', '本段暂无病害，无法做病害级成因分析', 'No defect in this segment — defect-level cause analysis unavailable', 'لا يوجد عيب في هذا المقطع — يتعذر تحليل الأسباب على مستوى العيب'],
+  ['qd.seg.plans.title', '三型方案对比（病害级）', 'Plan comparison (defect level)', 'مقارنة الخطط (مستوى العيب)'],
 ]
 
 const buildLang = (index) => Object.fromEntries(ROWS.map((row) => [row[0], row[index]]))

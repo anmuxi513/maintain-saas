@@ -71,12 +71,17 @@
  *    点一下开关即可看到它出现。
  */
 import { onScopeDispose, reactive, watch } from 'vue'
-// ★第八轮：路灯"白天不亮 / 晚上亮灯"要判太阳高度角 —— 用引擎同一份算法（`MapTimeSystem`
-//   也是 `suncalc`）与同一个库，避免"引擎说天黑了、本侧说还是白天"的分叉。
+// ★第八轮：路灯"白天不亮 / 晚上亮灯"要判"现在是白天还是晚上"。
+// ★第九轮（用户：「亮灯逻辑根据当地地图的引擎来」）：**首选口径改成读引擎发布的字段**
+//   `sunHeight`（= `MapTimeSystem.sunDirection.y`，见 `computeIsNight` 的段注释）。
+//   这里的 `suncalc` 因此只剩**兜底**用途（引擎没起来 / 旧引擎包没有该字段时，用与
+//   `MapTimeSystem` 同一套算法同一个库自算一遍），正常路径不再走它 —— 但**不能删**：
+//   删了就没兜底，字段一读不到演示就整片不亮灯。见 `computeIsNight()` ② 段。
 import SunCalc from 'suncalc'
 
 import {
   clearGlobeFacilities,
+  getGlobeActions,
   getGlobeFacilityState,
   getGlobeUI,
   NAV_MODE_SLIPPY,
@@ -94,7 +99,9 @@ import {
 //   （如 `trafficLightMock` 的路口度统计），默认行为未变。
 import {
   buildRibbonQuads,
+  latOfMercatorNorth,
   linkRoadEnds,
+  MERCATOR_WORLD,
   mercatorEast,
   mercatorNorth,
   ribbonEndContinuations,
@@ -189,33 +196,48 @@ export const setColorBasis = (key) => {
 
 // ---------------------------------------------------------------------------
 // ★第八轮：路灯"白天不亮 / 晚上亮灯"（用户要求）
+// ★第九轮：亮灯逻辑改为**跟引擎自己的光照状态**（用户原话：「他的亮灯逻辑根据当地地图的
+//   引擎来，暗色就亮、浅色不亮」）
 // ---------------------------------------------------------------------------
 /**
- * 照明口径（三档）：`auto` = 跟着**引擎自己的时间/光照**走；`day` / `night` = 手动锁死。
+ * 照明口径（三档）：`auto` = 跟着**引擎发布的光照状态**走；`day` / `night` = 手动锁死。
  *
- * 为什么以"引擎的光照"为准而不是另设一个钟：引擎 `MapTimeSystem` 本来就用
- * **地图时间 + SunCalc** 算太阳高度角，`sunDirection.y ≥ 0`（太阳在地平线下）时把场景切成
- * **月光照明**（`lightIntensity = 0`、`ambientIntensity = 0.1`）。也就是说"这个 3D 场景现在是白天还是晚上"
- * 引擎自己就有答案 —— 路灯跟着它走，画面才自洽（不会出现"场景是白天、满街灯却亮着"）。
+ * ★第九轮改法：不再由本侧"复算一遍太阳"（老实现按 `mapTimeMode` 猜预设 + 用 suncalc 算高度角），
+ *   而是**只读引擎发布的字段** `sunHeight`（= `MapTimeSystem.sunDirection.y`，见
+ *   `globe3d/app/ui/UISystemState.ts`）：
+ *     · `sunHeight >= 0` ⇒ 引擎那一帧走的是"月光"分支（`lightIntensity = 0`）⇒ **夜色** ⇒ 亮灯；
+ *     · `sunHeight < 0`  ⇒ 引擎在渲染白天（`lightIntensity = 10`）⇒ **不亮**。
+ *   这样"场景是白天、满街灯却亮着"在原理上不可能出现 —— 两个判断读的是**同一个变量**。
  *
- * `day` / `night` 是给演示用的手动档：投影/评审现场不必等到天黑也能看到亮灯效果。
+ * `day` / `night` 是给演示用的手动档（语义不变）：投影/评审现场不必等到天黑也能看到亮灯效果。
  */
 export const LIGHT_MODES = ['auto', 'day', 'night']
 export const lightingState = reactive({ mode: 'auto', isNight: false, evaluatedAt: 0 })
 
 /**
- * 演示区域中心（度）—— SunCalc 需要经纬度。卡塔尔那 8 条路整个范围约 6.6 × 11.8 km，
+ * 演示区域中心（度）—— **只给下面的兜底路径用**。卡塔尔那 8 条路整个范围约 6.6 × 11.8 km，
  * 在这个尺度上太阳高度角的差异 < 0.02°，取范围中心即可（不引入任何业务数值）。
  */
 const QA_SUN_LAT = 25.29
 const QA_SUN_LON = 51.44
 
 /**
- * 现在是不是"晚上"—— 口径与引擎 `MapTimeSystem.update()` 逐条对齐：
- *   · `mapTimeMode === 0`（Dynamic，默认）：太阳高度角 > 0 ⇒ 白天；≤ 0 ⇒ 晚上（引擎此时用月光照明）；
- *   · `mapTimeMode > 0`（StaticPresets）：预设 3（`mode === 4`）的太阳方向 y = +1 ⇒ 引擎判为"夜里"，
- *     其余三个预设都是白天 —— 与 `getTargetSunAndMoonDirection()` 的 4 个预设一一对应。
- * 引擎还没起来 / 读不到时按 **白天** 处理（不出灯光，最保守）。
+ * 现在是不是"晚上"。
+ *
+ * ① **首选：读引擎发布的字段**（`ui.atoms.sunHeight.value`，取不到再退回 `getStateFieldValue`）
+ *    —— 引擎说夜色就亮、说白天就不亮，与画面里"地图暗不暗"同源（用户要求的"根据引擎来"）。
+ *
+ * ② **兜底（为什么还留着 suncalc）**：字段读不到的场景是真实存在的 ——
+ *    引擎还没启动（`getGlobeUI()` 为 null）、跑的是**没带这个字段的旧引擎包**（发布字段是本轮新加的），
+ *    或热更新期间 UI 状态还没建好。这种情况下"完全不出灯"会让演示直接哑火，
+ *    所以退回**与 `MapTimeSystem` 同一套算法同一个库**（suncalc + 同一个判定方向）自算一遍：
+ *      · `mapTimeMode > 0`（静态预设）⇒ 只有预设 3（`mode === 4`，太阳方向 y = +1）是夜里，
+ *        与 `StaticPresets` 的 4 条一一对应；
+ *      · `mapTimeMode === 0`（Dynamic）⇒ 太阳高度角 ≤ 0 视为夜里。
+ *    本侧最后一次直接依赖 `suncalc` 的地方就是这一处 —— **只为兜底**，正常路径不参与。
+ *    兜底还取不到就按**白天**处理（不出灯光，最保守）。
+ *
+ * @returns {boolean} 是否按"晚上"处理（= 要不要推路灯光晕）
  */
 const computeIsNight = () => {
   if (lightingState.mode === 'day') return false
@@ -225,6 +247,20 @@ const computeIsNight = () => {
 
   if (!ui) return false
 
+  // ---- ① 引擎发布的光照状态（首选口径：≥0 = 引擎在渲染夜色）----
+  let sunHeight = null
+
+  try {
+    sunHeight = ui.atoms?.sunHeight?.value
+
+    if (!Number.isFinite(sunHeight)) sunHeight = ui.getStateFieldValue('sunHeight')
+  } catch {
+    sunHeight = null
+  }
+
+  if (Number.isFinite(sunHeight)) return sunHeight >= 0
+
+  // ---- ② 兜底：引擎字段读不到 ⇒ 用与引擎同一套算法（suncalc）自算一遍 ----
   let mode = 0
   let time = Date.now()
 
@@ -275,9 +311,19 @@ export const setLightMode = (mode) => {
   return lightingState.mode
 }
 
-/** 照明自检周期（毫秒）：见 `bindLayerSync` 里的定时器注释 */
-const LIGHT_POLL_MS = 60000
+/**
+ * 照明自检周期（毫秒）：见 `bindLayerSync` 里的定时器注释。
+ *
+ * ★第九轮：60 s → **2 s**。理由：口径改成"读引擎发布的 `sunHeight`"之后，**引擎那边一变
+ *   本侧就必须跟着变**（拖地图时间滑杆 / 切静态预设 / 真实时间过日落），60 s 的延迟会让
+ *   "地图已经黑了、灯还亮着 40 秒"变成肉眼可见的不一致（实测：把引擎切到夜景预设后，
+ *   60 s 档下前端 `isNight` 要等下一轮才翻，探针当场判红）。2 s 的成本 = 每轮读一个 number
+ *   （兜底路径才多一次 SunCalc 调用，微秒级），且**只有状态真的变了**才重推叠加层。
+ */
+const LIGHT_POLL_MS = 2000
 let lightPollTimer = null
+/** ★2026-09-25：聚合档位自检定时器（见 `bindLayerSync` 里的注释） */
+let clusterPollTimer = null
 /** 大屏还在不在（`stop()`/作用域销毁后不再空转） */
 let startedForLighting = true
 
@@ -288,6 +334,11 @@ const stopLightPoll = () => {
   if (lightPollTimer) {
     window.clearInterval(lightPollTimer)
     lightPollTimer = null
+  }
+
+  if (clusterPollTimer) {
+    window.clearInterval(clusterPollTimer)
+    clusterPollTimer = null
   }
 }
 
@@ -352,6 +403,14 @@ const DISEASE_IDLE_ALPHA = 0.78
  * 38 → **64**：用户反馈 38 px 时图钉太小、"地面涟漪基本看不见"，64 px 下圆环约 46 px、涟漪也读得出来。
  */
 const DISEASE_MARKER_PX = 64
+/**
+ * ★2026-09-25：**选中 / 正在闪**的那一个标记放大到这个屏显边长（px）。
+ *
+ * 用户要求「选中的那个点大一点」—— 与"脚下那道贴地脉冲"配合：脉冲说明"是哪个点位"，
+ * 放大说明"就是这一颗"。64 → 88（整张图，图中圆环直径 ≈ 0.72 × 88 ≈ 63 px）。
+ * 病害图钉与人工巡检图钉**同一口径**（两处都用这一个常量）。
+ */
+const MARKER_SELECT_PX = 88
 /** 严重度 → 图集格号（0 = 轻 / 1 = 中 / 2 = 重，见 build_disease_markers.py 的生成顺序） */
 const DISEASE_MARKER_CELL = {1: 0, 2: 1, 3: 2}
 /**
@@ -385,16 +444,25 @@ const FACILITY_SIZE_M = 5
 
 /**
  * 人工巡检点（第二轮新增前缀 `manual:`）：按严重度三色，与病害点同一套色相。
- * 尺寸用 5（比病害点 4.5 略大）：设备/巡检点位在演示视距下要"看得见"，但不压过病害点。
  *
  * ★ 第七轮：抬升 10 → **0.4 m**（贴地；不再用抬升分层，见 `OVERLAY_POINT_LIFT_M` 的口径），
  *   并补上**选中反馈**：命中 `cockpitState.qaManual`（= UI 侧 `st.manualRow.object_id` 的镜像）
  *   的那一个点走统一选中样式（提亮 + α=1）。
  * ★ 第八轮：**闪烁**改由唯一归属 `cockpitState.pulseKind/pulseId` 决定（点巡检点才闪那一个，
  *   且关掉弹框后仍保持闪 —— `closeModal()` 会清 `st.manualRow`，但不清 `pulseId`）。
+ * ★2026-09-25：**改成图片图钉**（用户给的青/橙/红扁平图钉）。
+ *   老实现是"5 m 贴地圆点 + 按严重度上色"，缩到 2000 m 视距只有 1~2 px ⇒ 与病害图钉
+ *   一样看不见；改成**屏幕恒定像素的 billboard**（`shape: 'sprite-manual'`，码 7/8/9 →
+ *   图集 3/4/5 格）之后，任何缩放级别都与病害图钉同量级。
+ *   `color` 从此只当 alpha 用（颜色来自图片），`MANUAL_SIZE_M`（米）随之废弃 ——
+ *   尺寸语义换成 `MANUAL_MARKER_PX`（**设备像素**，与病害图钉同一口径）。
  */
-const MANUAL_SIZE_M = 5
+const MANUAL_MARKER_PX = 64
+/** 严重度 → 图集格号（0/1/2 = 青/橙/红；引擎里码 = 7 + 格号） */
+const MANUAL_MARKER_CELL = { light: 0, medium: 1, severe: 2 }
 const MANUAL_LIFT_M = 0.4
+/** 选中/闪烁时的贴地脉冲直径（米）——与病害点同一口径（`DISEASE_PULSE_M`） */
+const MANUAL_PULSE_M = 18
 const SEVERITY_COLOR = {
   light: [0.24, 0.72, 0.45],
   medium: [0.95, 0.66, 0.20],
@@ -639,16 +707,23 @@ const diseasePoints = () => {
 
     if (![lat, lon].every(Number.isFinite)) continue
 
+    // ★2026-09-25：已被聚合簇吸收的点**不再单独画图钉**（簇里只留一个圆徽标 + 数字），
+    //   否则徽标底下还压着几十颗图钉，聚合等于没做。被选中/正在闪的那一个永远不被吸收
+    //   （见 `pinnedKeys()`），用户点了谁就一定看得见谁。
+    if (activeClusterPlan?.memberIndex.has(`disease:${item.risk_id}`)) continue
+
     const level = Number(item.risk_level) || 1
     const selected = selectedId !== '' && String(item.risk_id) === selectedId
     const blinking = pulseId !== '' && String(item.risk_id) === pulseId
+    // ★2026-09-25：选中/正在闪的那一个**放大**（用户要求「选中的那个点大一点」）
+    const markerPx = (selected || blinking) ? MARKER_SELECT_PX : DISEASE_MARKER_PX
 
     const feature = {
       lat,
       lon,
-      sizeX: DISEASE_MARKER_PX,
-      sizeY: DISEASE_MARKER_PX,
-      sizeZ: DISEASE_MARKER_PX,
+      sizeX: markerPx,
+      sizeY: markerPx,
+      sizeZ: markerPx,
       yaw: 0,
       // 颜色来自图片：这里给白色，只保留 alpha 通道（选中态由引擎的光环/亮度表达）
       color: [1, 1, 1],
@@ -775,25 +850,33 @@ const manualPointsFeatures = () => {
 
     if (![lat, lon].every(Number.isFinite)) continue
 
+    // ★2026-09-25：与病害点同一条聚合口径 —— 被簇吸收的点不再单独画图钉
+    //   （被选中/正在闪的那一个永远不被吸收，见 `pinnedKeys()`）
+    if (activeClusterPlan?.memberIndex.has(`manual:${row.object_id}`)) continue
+
     const selected = selectedManual !== '' && String(row.object_id) === selectedManual
     // ★第八轮：闪烁只属于"当前该闪的那一个巡检点"（关掉巡检弹框后仍保持闪：
     // `pulseId` 不会被 `closeModal()` 清掉，只有下一次点选才会换归属）
     const blinking = cockpitState.pulseKind === 'manual'
       && String(cockpitState.pulseId ?? '') === String(row.object_id)
-    const baseColor = SEVERITY_COLOR[manualSeverityKey(row)]
+    const severity = manualSeverityKey(row)
+    // ★2026-09-25：选中/闪烁放大（与病害点同一个常量）
+    const markerPx = (selected || blinking) ? MARKER_SELECT_PX : MANUAL_MARKER_PX
     const feature = {
       lat,
       lon,
-      sizeX: MANUAL_SIZE_M,
-      sizeY: 0,
-      sizeZ: MANUAL_SIZE_M,
+      sizeX: markerPx,
+      sizeY: markerPx,
+      sizeZ: markerPx,
       yaw: 0,
-      color: (selected || blinking) ? lighten(baseColor, POINT_SELECT_LIGHTEN) : baseColor,
+      // 颜色来自图片（青/橙/红三格）：这里给白色，只当 alpha 用
+      color: [1, 1, 1],
       alpha: (selected || blinking) ? 1 : 0.95,
       lift: MANUAL_LIFT_M,
       featureId: `manual:${row.object_id}`,
-      // 圆点（前缀 `manual:` 保持不变，拾取口径不动）
-      shape: 'dot',
+      // 图片图钉（billboard，屏幕恒定像素）—— 落图集 3/4/5 格（引擎码 7/8/9）
+      shape: 'sprite-manual',
+      sprite: MANUAL_MARKER_CELL[severity] ?? 1,
       // ★绘制层级 2 = "其余要素最上层"（同上：色带 0 / 病害点 1 / 其余 2）
       drawLayer: 2,
       object_id: row.object_id,
@@ -801,6 +884,25 @@ const manualPointsFeatures = () => {
 
     // 选中反馈：只给当前该闪的那一个巡检点
     if (blinking) feature.emphasis = 'pulse'
+
+    // ★2026-09-25：闪烁的那一个在**脚下**补一道贴地圆形脉冲（与病害点同款、只有一道动画）——
+    //   图钉本身是屏幕恒定像素，缩远了"放大"并不明显；贴地脉冲才是"就是这一颗"的稳定提示。
+    if (blinking) {
+      out.push({
+        lat,
+        lon,
+        sizeX: MANUAL_PULSE_M,
+        sizeY: 0,
+        sizeZ: MANUAL_PULSE_M,
+        yaw: 0,
+        color: SEVERITY_COLOR[severity],
+        alpha: 0.85,
+        lift: MANUAL_LIFT_M,
+        featureId: `pulse:manual:${row.object_id}`,
+        shape: 'ring',
+        drawLayer: 2,
+      })
+    }
 
     out.push(feature)
   }
@@ -1082,13 +1184,359 @@ const LAYER_BUILDERS = {
   heat: heatCells,
 }
 
+// ---------------------------------------------------------------------------
+// ★2026-09-25：**病害点 / 人工巡检点的聚合**（用户：「没有看到聚合效果」）
+// ---------------------------------------------------------------------------
+/**
+ * 聚合口径（一句话）：**同一屏幕格里的 ≥2 个点合成一个圆徽标 + 数字**，点徽标即钻进这一簇。
+ *
+ * ① **格边长按视距换算，不按经纬度固定**：格边长（米）= `CLUSTER_CELL_PX × metersPerPixel`，
+ *    而 `metersPerPixel` 由引擎按 **同一套口径**给出（`UIActions.getOverlayMetrics`，
+ *    与 `overlay.vert` 的 `2·uTanHalfFovY/uViewportSize.y` 逐字对应）⇒ "屏幕格 78 px"
+ *    在任何缩放级别都成立：缩远了整片糊成一簇，拉近了自动散成一颗颗（不需要任何手调阈值）。
+ * ② **只读引擎、不改引擎热路径**：`getOverlayMetrics()` 是**按需 getter**（业务侧 250 ms 轮询一次），
+ *    引擎每帧不做任何额外写入；只有"格边长档位"真的跳档（1/6 个八度，≈12%）才重推一次叠加层。
+ * ③ **落点 = 成员平均位置**（不是格中心）：徽标要压在点云上，用格中心会在格偏侧时"飘出去"。
+ * ④ 被**选中 / 正在闪**的那一个点**永不吸收**（`pinnedKeys()`）—— 点谁就一定看得见谁，
+ *    哪怕它正处在一大团簇里（这也是"点病害点 → 图钉 + 贴地脉冲"这套选中反馈的前提）。
+ * ⑤ 徽标 = `shape: 'cluster-badge'`（图集第 6 格，深蓝圆 + 白描边），数字 = `shape: 'cluster-digit'`
+ *    （图集 7+d 格），靠 **`offsetX/offsetY` 设备像素偏移**横向排开 —— 两者都是**中心锚定**
+ *    的 billboard，所以徽标圆心正好落在簇心、数字落在徽标里。
+ */
+/** 目标"屏幕格"边长（设备像素）：一个格里的点会被合成一簇 */
+const CLUSTER_CELL_PX = 78
+/** ≥2 个点才合成簇（单点照旧画自己的图钉） */
+const CLUSTER_MIN_POINTS = 2
+/** 档位量化步长（八度）：1/6 ≈ 12% ⇒ 连续缩放时最多每 12% 重算一次 */
+const CLUSTER_BAND_STEP = 1 / 6
+/** 格边长档位的轮询周期（毫秒）：见上面 ② */
+const CLUSTER_POLL_MS = 250
+/** 徽标圆的最小直径（设备像素；点数多时按数字宽度自动变大） */
+const CLUSTER_BADGE_MIN_PX = 48
+/** 数字字高（设备像素）与相邻数字的间距（设备像素） */
+const CLUSTER_DIGIT_PX = 22
+const CLUSTER_DIGIT_TRACKING_PX = 2
+/**
+ * 图集读数（`local/脚本/research/measure_cluster_cells.py` 实测，144 px 格）：
+ *   · 徽标圆直径 / 格边长 = 126/144 = 0.875（所以"想要直径 D 的圆"要给它 D/0.875 的面片）；
+ *   · 数字字形高 / 格边长 = 0.4875、宽 / 格边长 = 下面这张按 0..9 的实测表。
+ * 用实测值而不是"估一个"，是为了让"圆心徽标 + 数字"在任何点数下都排得匀（不叠、不飘）。
+ */
+const CLUSTER_BADGE_CIRCLE_RATIO = 0.875
+const CLUSTER_DIGIT_HEIGHT_RATIO = 0.4875
+const CLUSTER_DIGIT_WIDTH_RATIO = [0.3472, 0.2083, 0.3194, 0.3125, 0.3681, 0.3056, 0.3403, 0.3333, 0.3472, 0.3403]
+/** 徽标抬升（米）：与病害点同一口径（贴地，只避免与路面共面） */
+const CLUSTER_LIFT_M = 0.4
+/** 徽标底色（与图集第 6 格一致；实际颜色来自图片，这里只用于"数字也是白色"的一致性说明） */
+const CLUSTER_COLOR = [1, 1, 1]
+
+/** 当前这次装配用的聚合方案（由 `buildVisibleFeatures` 在装配前设好，装配后不再变） */
+let activeClusterPlan = null
+/** 最近一次**成功推送**的格边长档位（轮询用它判"要不要重推"，推完才更新） */
+let lastPushedClusterBand = null
+/** 缓存（只在"档位 / 数据 / 选中态"三者都没变时复用，避免每次重推都重算 900 个点） */
+let clusterPlanCache = null
+
+/** 读引擎的"设备像素 → 米"换算（引擎未就绪 / 旧包没有这个 getter ⇒ null，退化为不聚合） */
+const readOverlayMetrics = () => {
+  try {
+    const metrics = getGlobeActions()?.getOverlayMetrics?.()
+    const distance = Number(metrics?.distance)
+    const metersPerPixel = Number(metrics?.metersPerPixel)
+
+    if (!Number.isFinite(distance) || !Number.isFinite(metersPerPixel) || !(metersPerPixel > 0)) return null
+
+    return { distance, metersPerPixel }
+  } catch (error) {
+    return null
+  }
+}
+
+/** 当前格边长（米）与档位号；引擎读不到时返回 null（= 不聚合，照旧画每一颗） */
+const clusterCellOf = (metrics) => {
+  if (!metrics) return null
+
+  const cellM = CLUSTER_CELL_PX * metrics.metersPerPixel
+
+  if (!(cellM > 0)) return null
+
+  return { cellM, band: Math.round(Math.log2(cellM) / CLUSTER_BAND_STEP) }
+}
+
+/**
+ * 参与聚合的点 = **当前打开的图层里**的病害点 + 人工巡检点。
+ * 只取打开的层：关掉「病害点」层时，簇的计数里也不该出现病害点（否则徽标数字与画面不符）。
+ */
+const clusterCandidates = () => {
+  const out = []
+
+  if (layersState.disease) {
+    for (const item of cockpitState.diseases || []) {
+      const lat = Number(item.lat)
+      const lon = Number(item.lon)
+
+      if (![lat, lon].every(Number.isFinite)) continue
+
+      out.push({ key: `disease:${item.risk_id}`, lat, lon })
+    }
+  }
+
+  if (layersState.manual) {
+    for (const row of manualPoints) {
+      const lat = Number(row.lat)
+      const lon = Number(row.lon)
+
+      if (![lat, lon].every(Number.isFinite)) continue
+
+      out.push({ key: `manual:${row.object_id}`, lat, lon })
+    }
+  }
+
+  return out
+}
+
+/** 永不吸收的点（选中 / 正在闪的那一个；病害与巡检各一个） */
+const pinnedKeys = () => {
+  const keys = new Set()
+  const pulseId = String(cockpitState.pulseId ?? '')
+  const pulseKind = String(cockpitState.pulseKind ?? '')
+  const riskId = String(cockpitState.riskId ?? '')
+  const manualId = String(cockpitState.qaManual ?? '')
+
+  if (riskId) keys.add(`disease:${riskId}`)
+  if (manualId) keys.add(`manual:${manualId}`)
+  if (pulseKind === 'disease' && pulseId) keys.add(`disease:${pulseId}`)
+  if (pulseKind === 'manual' && pulseId) keys.add(`manual:${pulseId}`)
+
+  return keys
+}
+
+/**
+ * 装配聚合方案：`{cellM, band, memberIndex, clusters, clusterById, stats}`。
+ *
+ * 缓存命中条件（三者全等才复用）：格边长档位、参与点的指纹、被固定点的指纹。
+ * 于是"平移相机"不会重算、"缩放跨档"才重算、"点选/取消选中"也会重算（被固定的点变了）。
+ */
+const buildClusterPlan = () => {
+  const metrics = readOverlayMetrics()
+  const cell = clusterCellOf(metrics)
+
+  // 引擎还没起来 / 拿不到换算：返回"空方案"（不是 null）—— 下游一律按"没有簇"处理
+  if (!cell) {
+    clusterPlanCache = null
+
+    return { cellM: 0, band: null, memberIndex: new Map(), clusters: [], clusterById: new Map(), stats: { cellM: 0, clusterCount: 0, hidden: 0, singles: 0 } }
+  }
+
+  const items = clusterCandidates()
+  const pinned = pinnedKeys()
+  let keyHash = 0
+
+  for (const item of items) {
+    for (let i = 0; i < item.key.length; i++) keyHash = (keyHash * 31 + item.key.charCodeAt(i)) | 0
+  }
+
+  const pinnedHash = [...pinned].sort().join('|')
+
+  if (clusterPlanCache && clusterPlanCache.band === cell.band
+    && clusterPlanCache.keyHash === keyHash && clusterPlanCache.pinnedHash === pinnedHash) {
+    return clusterPlanCache.plan
+  }
+
+  // ① 按格分桶（格边长 = 米；南/东 都用墨卡托米，与引擎的实例坐标同一套）
+  const buckets = new Map()
+
+  for (const item of items) {
+    if (pinned.has(item.key)) continue
+
+    const gx = Math.floor(mercatorNorth(item.lat) / cell.cellM)
+    const gz = Math.floor(mercatorEast(item.lon) / cell.cellM)
+    const bucketKey = `${gx}_${gz}`
+    const list = buckets.get(bucketKey)
+
+    if (list) list.push(item)
+    else buckets.set(bucketKey, [item])
+  }
+
+  // ② ≥CLUSTER_MIN_POINTS 的桶 → 一簇；不足的照旧单画
+  const memberIndex = new Map()
+  const clusters = []
+  const clusterById = new Map()
+  let hidden = 0
+  let singles = 0
+
+  for (const list of buckets.values()) {
+    if (list.length < CLUSTER_MIN_POINTS) {
+      singles += list.length
+
+      continue
+    }
+
+    let north = 0
+    let east = 0
+
+    for (const item of list) {
+      north += mercatorNorth(item.lat)
+      east += mercatorEast(item.lon)
+    }
+
+    north /= list.length
+    east /= list.length
+
+    const id = String(clusters.length)
+    const record = {
+      id,
+      count: list.length,
+      lat: latOfMercatorNorth(north),
+      lon: east * 180 / MERCATOR_WORLD,
+    }
+
+    clusters.push(record)
+    clusterById.set(id, record)
+    hidden += list.length
+
+    for (const item of list) memberIndex.set(item.key, id)
+  }
+
+  const plan = {
+    cellM: cell.cellM,
+    band: cell.band,
+    memberIndex,
+    clusters,
+    clusterById,
+    stats: { cellM: cell.cellM, clusterCount: clusters.length, hidden, singles },
+  }
+
+  clusterPlanCache = { band: cell.band, keyHash, pinnedHash, plan }
+  clusterStats.cellM = cell.cellM
+  clusterStats.clusterCount = clusters.length
+  clusterStats.hidden = hidden
+  clusterStats.singles = singles
+
+  return plan
+}
+
+/** 聚合读数（DEV 自检 / `window.__qatarLayers.clusters` 用；不是业务数值） */
+const clusterStats = reactive({ cellM: 0, clusterCount: 0, hidden: 0, singles: 0, drawn: 0 })
+
+/** 数字串的排布：返回每个数字的**中心 x 偏移**（设备像素）与所需总宽 */
+const layoutClusterDigits = (digits) => {
+  const quadPx = CLUSTER_DIGIT_PX / CLUSTER_DIGIT_HEIGHT_RATIO
+  const widths = digits.map((d) => CLUSTER_DIGIT_WIDTH_RATIO[d] * quadPx)
+  const total = widths.reduce((sum, w) => sum + w, 0) + CLUSTER_DIGIT_TRACKING_PX * Math.max(0, digits.length - 1)
+  const centres = []
+  let cursor = -total / 2
+
+  for (const w of widths) {
+    centres.push(cursor + w / 2)
+    cursor += w + CLUSTER_DIGIT_TRACKING_PX
+  }
+
+  return { centres, total, quadPx }
+}
+
+/**
+ * 簇 → 叠加层要素：**一个圆徽标 + 逐位数字**。
+ *   · `cluster-badge`：中心锚定，图集第 6 格（深蓝圆 + 白描边），直径按数字总宽自适应；
+ *   · `cluster-digit`：中心锚定，图集 7+d 格，靠 `offsetX` 横向排开（`offsetY` 恒 0 = 垂直居中）；
+ *   · 三者共用 **同一个 `featureId`（`cluster:<id>`）** ⇒ 点徽标、点数字都命中同一簇
+ *     （拾取端 `globeBridge` 把 `cluster:` 作为最高优先级，见其 `priorityOf`）；
+ *   · 徽标 drawLayer 2 / 数字 drawLayer 3 ⇒ 数字永远画在徽标**之上**（同组内按层级从小到大画）。
+ */
+const clusterFeatures = (plan) => {
+  const out = []
+
+  for (const record of plan.clusters) {
+    const digits = String(record.count).split('').map((ch) => Number(ch)).filter((d) => Number.isInteger(d))
+    const { centres, total, quadPx } = layoutClusterDigits(digits)
+    const badgeDiameterPx = Math.max(CLUSTER_BADGE_MIN_PX, total + 18)
+    const featureId = `cluster:${record.id}`
+
+    out.push({
+      lat: record.lat,
+      lon: record.lon,
+      sizeX: badgeDiameterPx / CLUSTER_BADGE_CIRCLE_RATIO,
+      sizeY: badgeDiameterPx / CLUSTER_BADGE_CIRCLE_RATIO,
+      sizeZ: 0,
+      yaw: 0,
+      color: CLUSTER_COLOR,
+      alpha: 1,
+      lift: CLUSTER_LIFT_M,
+      featureId,
+      shape: 'cluster-badge',
+      drawLayer: 2,
+    })
+
+    for (let i = 0; i < digits.length; i++) {
+      out.push({
+        lat: record.lat,
+        lon: record.lon,
+        sizeX: quadPx,
+        sizeY: quadPx,
+        sizeZ: 0,
+        yaw: 0,
+        color: CLUSTER_COLOR,
+        alpha: 1,
+        lift: CLUSTER_LIFT_M,
+        featureId,
+        shape: 'cluster-digit',
+        sprite: digits[i],
+        offsetX: centres[i],
+        offsetY: 0,
+        drawLayer: 3,
+      })
+    }
+  }
+
+  clusterStats.drawn = out.length
+
+  return out
+}
+
+/**
+ * 点一个聚合徽标 → **钻进这一簇**（当前视距 × 0.45，下限 250 m）。
+ * 徽标位置来自聚合方案本身（不是屏幕坐标反算），所以落点永远在簇心上。
+ *
+ * @returns {{id: string, lat: number, lon: number, count: number, distance: number}|null}
+ */
+export const focusCluster = (clusterId) => {
+  const id = String(clusterId ?? '').replace(/^cluster:/, '')
+  const plan = activeClusterPlan || buildClusterPlan()
+  const record = plan?.clusterById?.get(id)
+
+  if (!record) return null
+
+  const actions = getGlobeActions()
+  const metrics = readOverlayMetrics()
+  const distance = Math.max(250, Math.round((metrics?.distance || 2000) * 0.45))
+
+  if (!actions?.goToState) return null
+
+  try {
+    actions.goToState(record.lat, record.lon, 55, 0, distance)
+  } catch (error) {
+    layersState.error = String(error?.message || error)
+
+    return null
+  }
+
+  return { id, lat: record.lat, lon: record.lon, count: record.count, distance }
+}
+
+/** 聚合读数（DEV 自检用；`drawn` = 徽标 + 数字的实例数） */
+export const clusterState = () => ({ ...clusterStats, band: lastPushedClusterBand })
+
 /** 叠加层的推送顺序（拾取优先级与 useCockpit 的历史顺序保持一致：越靠后越"上面"） */
 const OVERLAY_ORDER = ['road', 'special', 'disease', 'manual', 'heat']
 
 /** 按开关拼出**只含已打开图层**的要素数组（顺序与 useCockpit 一致，便于拾取优先级不变） */
 export const buildVisibleFeatures = () => {
   const out = []
-  const counts = { heat: 0, disease: 0, manual: 0, facility: 0, special: 0, road: 0, lamp: 0 }
+  const counts = { heat: 0, disease: 0, manual: 0, facility: 0, special: 0, road: 0, lamp: 0, cluster: 0 }
+
+  // ★2026-09-25：**先定聚合方案，再装配图层** —— 病害点/巡检点的循环里要按它跳过"被簇吸收的点"
+  //   （方案只在这里连算一次，两个图层共用同一份，不会各算一套）。
+  activeClusterPlan = buildClusterPlan()
 
   for (const key of OVERLAY_ORDER) {
     if (!layersState[key]) continue
@@ -1103,6 +1551,15 @@ export const buildVisibleFeatures = () => {
   // ★ 第五轮：`counts.facility` 恒为 0（设施点位层已从叠加层移除，只保留 3D 模型）。
   //   这里显式留一行，是为了让"读数为什么是 0"在代码里看得见，而不是靠推断。
   counts.facility = 0
+
+  // ★2026-09-25：**聚合簇的徽标 + 数字**（压在病害点/巡检点之上；点它即钻进这一簇）。
+  //   放在图层循环之后 = 拾取优先级上"簇"排在所有单点之后（与 `pickGlobeOverlay` 里
+  //   `cluster:` 最高优先级那条口径一致）。
+  const clusters = clusterFeatures(activeClusterPlan)
+
+  if (clusters.length) out.push(...clusters)
+
+  counts.cluster = clusters.length
 
   // ★第八轮：**路灯亮灯光晕**（白天为空数组 ⇒ 白天不亮；坏灯不在此列）——
   //   它挂在"设施 3D 通道"的开关口径上（不是独立的图层开关），所以放在循环之外。
@@ -1156,16 +1613,19 @@ const selectionIdsIn = (features) => {
  * `useCockpit` 里那个同名函数是私有的（不能 import），所以这里是同口径的小实现。
  */
 const summarizeContract = (features) => {
-  const out = {dot: 0, band: 0, sprite: 0, ring: 0, lamp: 0, none: 0, pulse: 0}
+  const out = {dot: 0, band: 0, sprite: 0, ring: 0, lamp: 0, cluster: 0, none: 0, pulse: 0}
 
   for (const item of features || []) {
     if (item?.shape === 'dot') out.dot += 1
     else if (item?.shape === 'band') out.band += 1
-    else if (item?.shape === 'sprite') out.sprite += 1
+    // ★2026-09-25：人工巡检图钉与病害图钉同属"图片标记"一格（两者都是 sprite，
+    //   只是落图集不同段格）；聚合徽标/数字自成一格（`cluster`）—— 既有五种口径一个都没动。
+    else if (item?.shape === 'sprite' || item?.shape === 'sprite-manual') out.sprite += 1
     else if (item?.shape === 'ring') out.ring += 1
     // ★第八轮：路灯亮灯光晕（`shape: 'lamp'`）自成一档 —— 既有五种口径一个都没动，
     //   它只在这个读数里多出一格（白天恒为 0，因为白天根本不推这类要素）。
     else if (item?.shape === 'lamp') out.lamp += 1
+    else if (item?.shape === 'cluster-badge' || item?.shape === 'cluster-digit') out.cluster += 1
     else out.none += 1
 
     if (item?.emphasis === 'pulse') out.pulse += 1
@@ -1232,6 +1692,8 @@ export const applyLayers = async () => {
     lastRibbons = features.length
     lastPushedFeatures = features
     lastSelectionIds = selectionIdsIn(features)
+    // ★2026-09-25：记下这一批用的是哪个"格边长档位" —— 缩放轮询靠它判断要不要重推
+    lastPushedClusterBand = activeClusterPlan?.band ?? null
     mirrorCounts(features)
 
     // ★ 设施 3D 模型通道：与叠加层在**同一次重推**里同步 ——
@@ -1318,12 +1780,15 @@ export const bindLayerSync = () => {
   })
 
   /**
-   * ★第八轮：**路灯照明**每分钟自检一次。
+   * ★第八轮：**路灯照明**自检（用户要求「白天不亮灯、晚上亮灯」）。
+   * ★第九轮：口径改为"跟引擎发布的光照状态"（`sunHeight`），自检周期从 60 s 收紧到
+   *   `LIGHT_POLL_MS`（2 s，理由见该常量的注释）。
    *
-   * 为什么是定时器而不是 watch：地图时间是**按真实时间走**的（`UISystem.update` 里
-   * `mapTime += delta * 1000 * multiplier`），页面一直开着就会从天亮走到天黑 ——
-   * 没有哪个响应式字段会在"太阳落山"那一刻变化，所以只能自己按时间探。
-   * 每 60 s 一次：探测成本 = 一次 SunCalc 调用（微秒级），只有**状态真的变了**才重推叠加层。
+   * 为什么仍是定时器而不是 `watch`：地图时间**按真实时间走**（`UISystem.update` 里
+   * `mapTime += delta * 1000 * multiplier`），"太阳落山"那一刻没有任何响应式字段会变化；
+   * 而且 `getGlobeUI()` 在引擎启动前是 null，`watch(读引擎 atom)` 那种写法首帧注册不到依赖
+   * 就永远不再触发（本项目踩过同类坑）。定时器对"字段有没有、引擎起没起"都无所谓。
+   * 每轮成本：读一个 number（读不到才退回 SunCalc），**只有状态真的变了**才重推叠加层。
    */
   refreshLighting()
   lightPollTimer = window.setInterval(() => {
@@ -1331,6 +1796,29 @@ export const bindLayerSync = () => {
 
     refreshLighting()
   }, LIGHT_POLL_MS)
+
+  /**
+   * ★2026-09-25：**聚合档位自检**（缩放跨档时自动重推叠加层）。
+   *
+   * 为什么需要它：聚合的"格边长（米）"是**视距的函数**（`CLUSTER_CELL_PX × metersPerPixel`）。
+   * 用户滚轮缩放时，没有任何业务字段会变化 —— 不主动查一下，簇就永远停在上一档
+   * （表现为"缩远了还是一片散点、或者拉近了还挂着大徽标"）。
+   *
+   * 为什么用定时器而不是 `watch`：引擎那边的 `getOverlayMetrics()` 是**按需 getter**
+   * （不动引擎热路径，见 `UIActions.getOverlayMetrics` 的注释），没有响应式依赖可 watch；
+   * 而且 `getGlobeActions()` 在引擎起来前是 null，`watch` 首帧注册不到依赖就再不触发。
+   * 每轮成本：一次 getter + 一次 `Math.log2`，**只有跨档才重推**（档位按 1/6 个八度量化）。
+   */
+  clusterPollTimer = window.setInterval(() => {
+    if (!startedForLighting) return
+
+    const cell = clusterCellOf(readOverlayMetrics())
+
+    if (!cell) return
+    if (lastPushedClusterBand === null || cell.band === lastPushedClusterBand) return
+
+    applyLayers()
+  }, CLUSTER_POLL_MS)
 
   onScopeDispose(releaseFacilityModels, true)
   onScopeDispose(stopLightPoll, true)
@@ -1437,22 +1925,102 @@ const LAMP_GLOW_PX = 46
 const LAMP_GLOW_COLOR = [1.0, 0.85, 0.52]
 const LAMP_GLOW_ALPHA = 0.92
 
-/** 灯头离地高度（米）= 原型名义高度 × 设施统一缩放 × 0.93（灯头略低于杆顶） */
-const lampHeadHeightM = (symbol) => Math.max(
+// ---------------------------------------------------------------------------
+// ★第九轮：灯头落点（用户：「设施的这个光亮位置还需要调整一下」）
+// ---------------------------------------------------------------------------
+/**
+ * **灯头（灯罩）在模型局部坐标里的落点**（单位：模型局部米，×`feature.scale` 后才是世界米）。
+ *
+ * ★ 实测来源：`local/脚本/research/measure_lamp_head.py`（读 `/models/streetLight/streetLight.glb`
+ *   的 POSITION 顶点，不凭感觉写数）：
+ *   · 模型整体 bbox = x[-1.1222, 1.1222] × y[0, 8.0000] × z[-0.2876, 0.2876]（脚底 y=0，
+ *     与 `facilitySymbols` 里 `nominalHeightM: 8` 的注释一致）；
+ *   · **模型原点不在杆轴上**：杆根（y ≤ 2 m 的 30 个顶点）质心在 (x=+0.8763, z=-0.0049)
+ *     ⇒ 原点离杆轴 0.8763 m。所以"把光晕挂在设备点位正上方"本身就不是杆顶。
+ *   · 取顶部顶点（y > 0.8×8 = 6.4 m，139 个），按 x 的**最大间隙**（-0.4894 → 0.0483，
+ *     0.538 m）切一刀：外侧那段（62 个顶点）就是灯罩体块
+ *       bbox x[-1.1222, -0.4894]  y[7.4294, 8.0000]  z[-0.2876, 0.2876]
+ *       尺寸 0.633 × 0.571 × 0.575（近正方体的盒状灯具，z 向比横臂的 0.368 更宽 ⇒ 是灯罩）
+ *     ⇒ 包围盒中心 = (dx, dy, dz) = (-0.8058, 7.7147, 0.0000)。
+ *   · 即：灯头在**横臂末端**，比杆轴往 -X 方向悬挑 1.68 m（最外沿 2.00 m），
+ *     且比"杆顶"低（灯罩上沿 y=8.0，下沿 7.43 —— 而杆顶弯头也在 7.55~7.79）。
+ *
+ * ★ 为什么用"包围盒中心"而不是"离杆轴最远的那个顶点"：光晕是 46 px 的柔光面片，
+ *   要罩住**整块灯罩**；取最外沿顶点会让光斑挂在灯罩外侧的空中。
+ *
+ * ★ 未实测的原型（`lampDualPole`，双臂）：台账实测 **0 命中**，且引擎侧它是**程序化原型**
+ *   （`FacilityArchetypes.buildLampDualPole`，不是本 GLB），没有顶点可量 ⇒ **不照搬单臂的偏移**，
+ *   退回旧口径（杆轴 + 名义高度 12 × 0.93 = 11.16 m 局部）。`measured` 字段把这件事写在数据上。
+ */
+const LAMP_HEAD_LOCAL = {
+  streetLight: { dx: -0.8058, dy: 7.7147, dz: 0.0000, measured: true },
+  lampDualPole: { dx: 0, dy: 12 * 0.93, dz: 0, measured: false },
+}
+
+/** 某个路灯原型的灯头局部偏移（表里没有就按"杆轴 + 名义高度 ×0.93"，与旧口径一致） */
+const lampHeadLocalOf = (model, symbol) => LAMP_HEAD_LOCAL[model] ||
+  { dx: 0, dy: (Number(symbol?.nominalHeightM) || 8) * 0.93, dz: 0, measured: false }
+
+/** 灯头离地高度（米；光晕的 `lift`）= 灯头局部 y × 设施统一缩放 */
+const lampHeadHeightM = (symbol, model) => Math.max(
   1,
-  (Number(symbol?.nominalHeightM) || 8) * FACILITY_MODEL_SCALE * 0.93
+  lampHeadLocalOf(model || symbol?.archetype, symbol).dy * FACILITY_MODEL_SCALE
 )
+
+/**
+ * 灯头落点 → 经纬度：把**模型局部**偏移按实例朝向转到引擎的 (北, 东) 米，再换算回经纬度。
+ *
+ * ① 旋转口径 = **引擎实例着色器**（`resources/shaders/instanceGeneric.vert`）对模型顶点
+ *    做的那件事，逐字照抄：
+ *      `transformedPosition.xz = rotate2d(instanceRotation) * position.xz`
+ *    ⚠️ **GLSL 的 mat2 是列主序**：`mat2(c, -s, s, c)` 的两个列是 (c,−s) 与 (s,c)，
+ *      展开成**行**是 `[c s; −s c]` ⇒ 真正生效的是
+ *        `north' = cos·x + sin·z`、`east' = −sin·x + cos·z`
+ *      （引擎世界 x = 北、z = 东，见 `globeRibbonGeom.mercatorLocal` 与
+ *      `FacilityInstances` 的 `MathUtils.degrees2meters`）。
+ *      ★2026-09-25 修正：这里原先写的是"教科书式"的 `north' = cos·x − sin·z`（= 上面那个
+ *      矩阵的**转置**）—— 恰好是把旋转**反向**用了一遍。对沿路对称的东西看不出来，
+ *      但路灯的横臂只朝一侧（局部 −X）⇒ 光晕被甩到杆子的**另一侧**：
+ *      用户看到的就是「光亮定位不对，我要在建模的灯的那个位置亮」。
+ *    为什么照抄着色器而不是"按契约角反推"：契约角是 `atan2(-dz, dx)`（见 `resolveFacilityHeading`），
+ *    它把"东"分量取了负号 —— 对**沿路对称**的色带（两端互换无所谓）看不出差别，
+ *    但对**不对称的模型**（路灯的横臂只朝一侧）就会把光晕甩到马路对面。跟着渲染走才是稳的。
+ * ② 米→度**必须复用共享几何**：引擎的水平坐标是**墨卡托米**（该纬度上比真米长 1/cos(25.3°) ≈ 1.107），
+ *    而模型顶点正是直接被加在这个坐标系上的（`FacilityInstances`：`+= instancePosition`）
+ *    ⇒ 偏移也必须在同一坐标系里加，否则纬度一变光晕就与模型分开。
+ *
+ * @returns {{lat: number, lon: number}} 灯头所在经纬度
+ */
+const lampHeadLatLon = (lat, lon, rotation, model, symbol, scale) => {
+  const head = lampHeadLocalOf(model, symbol)
+  const s = Number.isFinite(scale) ? scale : FACILITY_MODEL_SCALE
+  const ox = head.dx * s
+  const oz = head.dz * s
+  const cos = Math.cos(Number(rotation) || 0)
+  const sin = Math.sin(Number(rotation) || 0)
+  const north = mercatorNorth(lat) + (cos * ox + sin * oz)
+  const east = mercatorEast(lon) + (-sin * ox + cos * oz)
+
+  return { lat: latOfMercatorNorth(north), lon: east * 180 / MERCATOR_WORLD }
+}
 
 /**
  * 路灯亮灯光晕要素（`featureId: lamp:<device_code>`）。
  *
  * 口径（用户要求「白天不亮灯、晚上亮灯、坏的路灯不亮」）：
  *   · **白天直接不推**（`lightingState.isNight === false`）⇒ 地图上一个光晕都不会画；
- *   · 晚上给每根**在 3D 通道范围内的**路灯推一个光晕，位置 = 灯杆坐标、高度 = 灯头高度
- *     （`lift`，米），所以光晕正好罩在灯头上；
+ *   · 晚上给每根**在 3D 通道范围内的**路灯推一个光晕，位置 = **灯头**（不是杆位！）、
+ *     高度 = 灯头高度（`lift`，米）⇒ 光晕正好罩在灯罩上，见 `LAMP_HEAD_LOCAL` 的实测注释；
  *   · **坏灯不推**（`fault` / `offline`）⇒ 夜里它就是黑的；
  *   · 与 3D 设施模型**同一个开关口径**（`facilityModelBlockReason()`：图层关/切 2D/关总闸都不推）
  *     —— 不然会出现"模型没了、光晕还挂在天上"。
+ *
+ * ★ 要素来源 = `facilityModelFeatures(scope)`（**与模型同源**）：它已经按同一份台账、同一个朝向推算
+ *   （`resolveFacilityHeading`）、同一个缩放出口（`× FACILITY_MODEL_SCALE`）算好了每根杆的
+ *   `lat/lon/rotation/model/scale`，`featureId = facility-model:<device_code>`。
+ *   光晕直接在这些要素上做偏移 ⇒ 光晕与模型**不可能各算一套**（这正是"光晕浮在弯头旁边"的根因：
+ *   老实现自己拿台账点位 + 固定高度重算了一遍，既没管朝向也没管原点不在杆轴上）。
+ *   `status`（坏灯判定）仍回台账查 —— 那条口径不许改（`fault`/`offline` 不亮、`warning` 照常亮）。
  *
  * 为什么用 `shape: 'lamp'`（程序化 billboard）而不是贴地圆点：贴地要素的尺寸是**米**，
  * 在 2000 m 视距下 46 m 才能有 46 px、而 4 m 的灯头圆点只有 1~2 px（看不见）；
@@ -1462,34 +2030,58 @@ const lampGlowFeatures = () => {
   if (!lightingState.isNight) return []
   if (facilityModelBlockReason()) return []
 
-  const items = cockpitState.qaFacilities?.items || []
+  // 图层并集口径与 `syncFacilityModels()` **逐字一致**（facility 层 = 全量；只开 special = 9 类）
+  const scope = layersState.facility ? 'all' : 'special'
+  /** `device_code → 台账行`：坏灯判定（`status`）与符号回退都用它 —— 台账是这两件事的唯一来源 */
+  const ledgerByCode = new Map()
+
+  for (const row of cockpitState.qaFacilities?.items || []) {
+    ledgerByCode.set(String(row?.device_code ?? ''), row)
+  }
+
   const out = []
 
-  for (const row of items) {
-    const symbol = resolveSymbol(row?.device_type)
+  for (const feature of facilityModelFeatures(scope).features) {
+    const model = String(feature?.model || '')
 
-    if (!symbol || !LAMP_ARCHETYPES.has(symbol.archetype)) continue
+    if (!LAMP_ARCHETYPES.has(model)) continue
+
+    const code = String(feature?.featureId || '').replace('facility-model:', '')
+    const row = ledgerByCode.get(code)
+
     if (LAMP_DEAD_STATUS.has(String(row?.status ?? ''))) continue
 
-    const lat = Number(row?.latitude)
-    const lon = Number(row?.longitude)
+    const lat = Number(feature?.lat)
+    const lon = Number(feature?.lon)
 
     if (!Number.isFinite(lat) || !Number.isFinite(lon)) continue
 
+    // 只在"表里没有这个原型的实测偏移"时才会用到 symbol（拿名义高度退回旧口径）
+    const symbol = LAMP_HEAD_LOCAL[model] ? null : resolveSymbol(row?.device_type)
+    const head = lampHeadLocalOf(model, symbol)
+    // 同源缩放：直接吃 `facilityModelFeatures` 出口那个 `scale`（= 标定值 × FACILITY_MODEL_SCALE）
+    const scale = Number.isFinite(feature?.scale) ? feature.scale : FACILITY_MODEL_SCALE
+    // 灯头落点（无水平偏移时就是杆位，例如未实测的原型）
+    const point = (head.dx || head.dz)
+      ? lampHeadLatLon(lat, lon, feature?.rotation, model, symbol, scale)
+      : { lat, lon }
+    // 模型自己的抬升（路灯 `lift: 0`）要跟着走，否则光晕与模型差一个固定高度
+    const baseLift = Number.isFinite(feature?.lift) ? feature.lift : 0
+
     out.push({
-      lat,
-      lon,
+      lat: point.lat,
+      lon: point.lon,
       sizeX: LAMP_GLOW_PX,
       sizeY: LAMP_GLOW_PX,
       sizeZ: LAMP_GLOW_PX,
       yaw: 0,
       color: LAMP_GLOW_COLOR,
       alpha: LAMP_GLOW_ALPHA,
-      lift: lampHeadHeightM(symbol),
+      lift: head.dy * scale + baseLift,
       shape: 'lamp',
       // 灯光压在路网（0）与病害点（1）之上 —— "其余要素最上层"口径
       drawLayer: 2,
-      featureId: `lamp:${row?.device_code}`,
+      featureId: `lamp:${code}`,
     })
   }
 
@@ -2088,14 +2680,16 @@ if (import.meta.env.DEV && typeof window !== 'undefined') {
     /**
      * ★第八轮：**路灯照明**读数（"白天不亮 / 晚上亮灯 / 坏灯不亮"的验收入口）。
      *
-     *   · `mode`      'auto'（跟引擎地图时间）/ 'day' / 'night'
+     *   · `mode`      'auto'（跟**引擎发布的光照状态**）/ 'day' / 'night'（手动演示档）
      *   · `isNight`   当前是否按"晚上"处理（决定推不推光晕）
      *   · `lamps`     台账里**路灯原型**的台数（单臂 + 双臂）
      *   · `working`   其中**没坏**的台数（`status` 不是 fault/offline）
      *   · `broken`    坏灯台数（`fault` / `offline`）—— 这些**永远不亮**
      *   · `lit`       本次真的推出光晕的台数（白天恒为 0；坏灯恒不计数）
      *   · `lumens`    `lit / working`（"该亮的都亮了"的比率）
-     *   · `headHeightM` 灯头离地高度（米）—— 光晕的 `lift`
+     *   · `headHeightM` 灯头离地高度（米）—— 光晕的 `lift`（★第九轮起 = **实测灯头** y × 缩放）
+     *   · `headLocal` 实测灯头局部坐标 `{dx, dy, dz}`（模型局部米）+ `measured` 标记
+     *   · `headOffsetM` 灯头相对杆位的水平偏移（世界米）= |dx| × `FACILITY_MODEL_SCALE`
      *   · `pushed`    叠加层里 `lamp:` 前缀的要素数（= 本次推送的灯光数）
      *   · `evaluatedAt` 最近一次判定时间（毫秒）
      */
@@ -2104,6 +2698,7 @@ if (import.meta.env.DEV && typeof window !== 'undefined') {
       let lamps = 0
       let broken = 0
       let headHeightM = null
+      let headModel = null
 
       for (const row of items) {
         const symbol = resolveSymbol(row?.device_type)
@@ -2112,7 +2707,10 @@ if (import.meta.env.DEV && typeof window !== 'undefined') {
 
         lamps += 1
 
-        if (headHeightM === null) headHeightM = lampHeadHeightM(symbol)
+        if (headHeightM === null) {
+          headHeightM = lampHeadHeightM(symbol, symbol.archetype)
+          headModel = symbol.archetype
+        }
 
         if (LAMP_DEAD_STATUS.has(String(row?.status ?? ''))) broken += 1
       }
@@ -2120,6 +2718,7 @@ if (import.meta.env.DEV && typeof window !== 'undefined') {
       const working = lamps - broken
       const pushed = (lastPushedFeatures || [])
         .filter((f) => String(f?.featureId || '').startsWith('lamp:')).length
+      const head = headModel ? lampHeadLocalOf(headModel, null) : null
 
       return {
         mode: lightingState.mode,
@@ -2131,6 +2730,8 @@ if (import.meta.env.DEV && typeof window !== 'undefined') {
         /** 亮灯率（该亮的都亮了 = 1；白天恒为 0 因为一盏都不亮） */
         lumens: working ? (lightingState.isNight ? 1 : 0) : 0,
         headHeightM,
+        headLocal: head ? { dx: head.dx, dy: head.dy, dz: head.dz, measured: head.measured } : null,
+        headOffsetM: head ? Math.abs(head.dx) * FACILITY_MODEL_SCALE : 0,
         /** 本次真的推进引擎的灯光要素数（`lamp:` 前缀） */
         pushed,
         glowPx: LAMP_GLOW_PX,
@@ -2138,5 +2739,21 @@ if (import.meta.env.DEV && typeof window !== 'undefined') {
         evaluatedAt: lightingState.evaluatedAt,
       }
     },
+    /**
+     * ★2026-09-25：**病害点/巡检点聚合**读数（用户要求「看到聚合效果」）。
+     *
+     *   · `cellM`        当前档位的格边长（米）= `CLUSTER_CELL_PX × metersPerPixel`
+     *   · `band`        格边长档位号（1/6 个八度量化；跨档才重推）
+     *   · `clusterCount` 当前簇数（≥2 个点的方格）
+     *   · `hidden`      被簇吸收的点数（这些点**不再单独画图钉**）
+     *   · `singles`     仍是单点的点数（照旧画自己的图钉）
+     *   · `drawn`       簇占用的实例数（= 徽标数 + 数字位数）
+     *   · `cellPx`      目标屏幕格边长（设备像素，固定值）
+     */
+    clusters: () => ({ ...clusterState(), cellPx: CLUSTER_CELL_PX, minPoints: CLUSTER_MIN_POINTS }),
+    /** 簇清单（调试用：id / 成员数 / 簇心经纬度） */
+    clusterList: () => (activeClusterPlan?.clusters || []).map((c) => ({ ...c })),
+    /** 钻进某个簇（= 点徽标那件事；返回飞行参数或 null） */
+    focusCluster: (id) => focusCluster(id),
   }
 }

@@ -4,6 +4,7 @@ import MathUtils from "~/lib/math/MathUtils";
 // 这里换成纯 Vue 的等价实现（同样的状态字段与监听器契约），界面由 Vue 组件渲染。
 import UI from "../ui/VueUI";
 import RenderSystem from "./RenderSystem";
+import SceneSystem from "./SceneSystem";
 import * as RG from "~/lib/render-graph";
 import ControlsSystem from "./ControlsSystem";
 import {getAtoms} from "~/app/ui/state/atoms";
@@ -31,6 +32,10 @@ export default class UISystem extends System {
 		mapTimeMode: this.getMapTimeModeFromLocalStorage(),
 		mapTimeMultiplier: 1,
 		navigationMode: 0,
+		// ★2026-09-25：引擎光照状态（太阳方向 y）。初始 0 —— 与 MapTimeSystem 第一次
+		// update() 之前"没有太阳方向"的处境一致，且 0 落在"夜色"那一支，与开屏默认
+		// （`mapTimeMode` 默认 0 = Dynamic，按真实时间算）不冲突：真正判定永远来自 MapTimeSystem。
+		sunHeight: 0,
 		renderGraph: null,
 		resourcesLoadingProgress: 0,
 		resourceInProgressPath: '',
@@ -113,6 +118,38 @@ export default class UISystem extends System {
 			},
 			getControlsStateHash: (): string => {
 				return this.systemManager.getSystem(ControlsSystem).getCurrentStateHash();
+			},
+			// ★2026-09-25：叠加层"设备像素 → 米"的按需读数（业务侧聚合算格边长用）。
+			//   口径必须与 `overlay.vert` 的 `metersPerPixel = 2·uTanHalfFovY/uViewportSize.y` 一致：
+			//   · `uTanHalfFovY` 由 OverlayPass 从**投影矩阵的 m11** 反推（`1/m11`，`projection[5]`）
+			//     —— 这里用同一来源、同一个兜底常数 0.364；
+			//   · `uViewportSize` = `renderSystem.resolutionUI`（**设备像素**，含 devicePixelRatio）；
+			//   · 深度取"相机到目标点"的距离：目标点就在相机视线正前方 ⇒ 它的视图深度**正好**
+			//     等于这个距离，所以对"关注区域"是精确值（离目标很远的点会略偏大，只用于定格的粗细）。
+			getOverlayMetrics: (): {distance: number; metersPerPixel: number} => {
+				const controls = this.systemManager.getSystem(ControlsSystem);
+				const camera = this.systemManager.getSystem(SceneSystem).objects.camera;
+				const projection = camera?.projectionMatrix?.values;
+				const m11 = projection ? projection[5] : 0;
+				const tanHalfFovY = Math.abs(m11) > 1e-6 ? 1 / m11 : 0.364;
+				const viewportHeight = Math.max(this.systemManager.getSystem(RenderSystem).resolutionUI.y, 1);
+				// 与 `getControlsStateHash()` 同源（`lat,lon,pitch,yaw,distance`）。
+				// ⚠️ 必须包 try/catch：控制器状态在第一帧 `ControlsSystem.update()` 之前还是空的，
+				//   而 `serializeControlsState` 直接读字段 ⇒ 会在引擎启动瞬间抛错（本 getter 是
+				//   业务侧定时调用的公开接口，不能把异常抛给调用方，与 `readCameraState` 同一口径）。
+				let distance = Number.NaN;
+
+				try {
+					distance = Number(String(controls.getCurrentStateHash()).split(',')[4]);
+				} catch (error) {
+					distance = Number.NaN;
+				}
+
+				const depth = Number.isFinite(distance) && distance > 0
+					? distance
+					: Math.max(Number(camera?.position?.y) || 1, 1);
+
+				return {distance: depth, metersPerPixel: 2 * tanHalfFovY / viewportHeight * depth};
 			}
 		}
 
@@ -121,6 +158,28 @@ export default class UISystem extends System {
 
 	public setResourcesLoadingProgress(progress: number): void {
 		this.ui.setStateFieldValue('resourcesLoadingProgress', progress);
+	}
+
+	/**
+	 * ★2026-09-25 新增：把**引擎自己的光照状态**发布给 Vue（字段语义见 `UISystemState.sunHeight`）。
+	 *
+	 * 为什么需要这个"对外写入口"：`ui` 是 private，而太阳方向只有 `MapTimeSystem` 自己算得出来
+	 * （`navigationMode` / `resourcesLoadingProgress` 那种"UISystem 反过来去读别的 system"的做法
+	 * 在这里要多一次 `getSystem(MapTimeSystem)` 取内部字段）。所以按**推**的方式：
+	 * `MapTimeSystem.update()` 算完太阳方向就写一次，值没变时 `VueUI.setStateFieldValue` 直接返回，
+	 * 每帧调用没有额外开销。
+	 */
+	public setStateFieldValue<T extends keyof UISystemState>(key: T, value: UISystemState[T]): void {
+		if (!this.ui) {
+			return;
+		}
+
+		this.ui.setStateFieldValue(key, value);
+	}
+
+	/** 读回某个 UI 状态字段（同一份 state，供引擎内部自查/发布会话使用） */
+	public getStateFieldValue<T extends keyof UISystemState>(key: T): UISystemState[T] {
+		return this.state[key];
 	}
 
 	public setResourceInProgressPath(path: string): void {
