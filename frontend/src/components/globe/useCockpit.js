@@ -65,11 +65,10 @@ const DISEASE_MAX_POINTS = 200000
 /**
  * 取生效租户。优先级：URL 参数 `?tenant=` > localStorage > 默认租户。
  *
- * 为什么加 URL 参数：同一个 `/#/globe` 现在要服务多个演示场景（湖南 G55 / 卡塔尔 qa-demo），
- * 只靠 localStorage 或 UI 切换器无法给出"一条专属链接"。加了 URL 参数后：
- *   · `/#/globe`               → 默认租户（hneg / G55）
- *   · `/#/globe?tenant=qa-demo` → 卡塔尔演示
- * 两条线互不影响，不需要来回改默认值。
+ * ★ 第七轮口径变更：大屏只剩一个干净地址 `/#/screen`，**常规入口不再带 `?tenant=`** ——
+ * 租户由后台的租户切换器写 localStorage（`switchTenant()`），大屏进来按当前租户取数。
+ * 这里保留 URL 参数**只作为最高优先级的临时覆盖**（老链接 `/globe?tenant=xxx` 仍可用、
+ * 联调时可临时指定租户），不是常规入口路径。
  */
 const readUrlTenant = () => {
   try {

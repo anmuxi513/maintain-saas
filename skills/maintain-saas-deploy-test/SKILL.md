@@ -1,115 +1,155 @@
 ---
 name: maintain-saas-deploy-test
-description: Use when the user asks to 部署测试环境 / 部署到测试环境 / 发布到测试环境 / 把数据前端后端都部署好 / 同步数据到测试环境 / deploy or sync the maintain SaaS to the UAT test environment (121.5.114.184, https://bvr-test.xiangsu.work/maintain/) from the 养护管理模型 workspace (C:\Users\cc\Desktop\CC\养护管理模型). Covers the ONE-CLICK flow that deploys 后端 + 前端 + 数据 together and guarantees UAT data equals local dev data (PG + Qdrant parity check).
+description: Use when the user asks to 部署测试环境 / 部署到测试环境 / 发布到测试环境 / 把数据前端后端都部署好 / 同步数据到测试环境 / deploy or sync the maintain SaaS to the UAT test environment (121.5.114.184, https://bvr-test.xiangsu.work/maintain/) from the 养护管理模型 workspace (C:\Users\cc\Desktop\CC\养护管理模型). Covers the ONE-CLICK flow that deploys 后端 + 前端 + 数据 together and keeps UAT data equal to local dev data (PG table intersection + column top-up + Qdrant snapshot + parity check).
 ---
 
 # 养护管理 SaaS · 一键部署测试环境（含数据一致）
 
-> 用户说「**部署测试环境**」= 执行本技能：把**后端 + 前端 + 数据**一起部署到 UAT，并**保证 UAT 数据与本地 dev 数据一致**。
-> 系统逻辑见 `maintain-saas-dev`；纯代码发布/服务器架构见 `maintain-saas-deploy`；数据库口径见 `maintain-saas-db`。
+> 用户说「**部署测试环境**」= 执行本技能：把**后端 + 前端 + 数据**一起部署到 UAT，并尽量保证 UAT 数据与本地 dev 一致。
+> 系统逻辑见 `maintain-saas-dev`；数据库口径见 `maintain-saas-db`；纯代码发布见 `maintain-saas-deploy`。
+> **2026-09-24 首次完整跑通**（本文件末尾有实测记录与全部踩坑）。
 
 ## 0. 一行命令
 
 ```powershell
-# 在 121.5.114.184 授权后（当轮）：
-$env:DSH_REMOTE_SSH_AUTHORIZED='1'
-pwsh "local/脚本/部署测试环境.ps1"                 # 全量：后端+前端+PG+Qdrant
-pwsh "local/脚本/部署测试环境.ps1" -SkipData       # 只发代码
-pwsh "local/脚本/部署测试环境.ps1" -SkipWeb        # 只发后端
-pwsh "local/脚本/部署测试环境.ps1" -SkipQdrant     # 数据只同步 PG
-pwsh "local/脚本/部署测试环境.ps1" -BuildOnly      # 只本地构建+导出（不碰服务器）
-pwsh "local/脚本/部署测试环境.ps1" -DryRun         # 只打印计划
+$env:DSH_REMOTE_SSH_AUTHORIZED='1'        # 用户当轮授权（说"部署测试环境"即为授权）
+powershell -ExecutionPolicy Bypass -File "local/脚本/部署测试环境.ps1"
+# 变体：-SkipData 只发代码 | -SkipWeb 只发后端 | -SkipQdrant 数据只同步 PG | -BuildOnly 只本地 | -DryRun | -Yes
 ```
+> 本机没装 PowerShell 7（pwsh）时脚本会自动回退 `powershell`。
 
-## 1. 工作流（6 阶段）
+## 1. 工作流（8 步，均已实测）
 
 ```
-[0] 前置检查   dev 容器在跑? 本地后端健康? 是否已获当轮授权?
-[1] 构建镜像   deploy/images/build.ps1 -Tag <tag>   → local/images/{backend,web}-<tag>.tar
-[2] 导出数据   export_dev_data.py --tag <tag>       → local/datapack/<tag>/{pg,qdrant}/ + manifest.json
-               └ dev PG 5433（data-only + column-inserts）+ dev Qdrant 6335（集合快照）
-[3] 上传       ssh_run.py --put 镜像 tar + datapack → ~/maintain/{images,datapack}/
-[4] 服务器应用 ① bash ~/maintain/ops/apply-release.sh <beTag> [webTag]   （代码：load镜像→重建容器→自检）
-               ② bash ~/maintain/ops/sync-data-in.sh ~/maintain/datapack/<tag> --with-qdrant
-                  （数据：先备份→恢复Qdrant快照→truncate→单事务导入 PG→校验行数）
-[5] 一致性校验 check_parity.py   → 逐表行数 + 逐集合点数对比（本地 vs UAT）
-[6] 报告       版本 tag / 数据包 / 一致性结果 / 入口 / 回滚方式
+[0] 前置检查   dev 容器在跑? 后端健康? 是否已授权?
+[1] 构建镜像   build.ps1 -Tag <tag> → local/images/{backend,web}-<tag>.tar
+[2] 导出数据   export_dev_data.py --tables-from
+               ★ 自动查 UAT 表清单并与本地取交集（否则本地独有表会让整批导入失败）
+               ★ Qdrant：导出本地非空集合快照
+[2.5] 生成补列 SQL  compare_columns.py --sql <包>/fix_columns.sql
+               ★ UAT 表由代码 CREATE TABLE IF NOT EXISTS 建，已存在的表不会自动加新列
+[3] 上传       镜像 tar + 数据包(含 fix_columns.sql) + sync-data-in.sh
+               ★ --put 目录是"把内容放进目标目录"，远端路径必须自己带 tag 子目录
+[4] 应用代码   apply-release.sh <beTag> [webTag]（load 镜像 → 重建容器 → 自检，约 43 秒）
+[5] 数据同步   sync-data-in.sh <远端包> --with-qdrant
+               备份 → 补列 → 恢复 Qdrant 快照 → truncate → 单事务导入
+[6] 一致性校验 check_parity.py（PG 逐表行数；Qdrant 逐集合点数需 SSH 隧道）
+[7] 报告       版本/数据量/一致性/入口/回滚
 ```
 
-## 2. 关键设计（为什么这样做）
+## 2. 关键设计（每条都对应一次真实故障）
 
-| 设计 | 原因 |
+| 设计 | 原因（实测故障） |
 |---|---|
-| **先代码、后数据** | 表结构由代码 `CREATE TABLE IF NOT EXISTS`/`ALTER` 在启动时自动建；**表先到位，数据才导得进去** |
-| **PG 用 data-only + column-inserts** | 只导数据不导结构（避免与 UAT 已有结构冲突）；显式列名避免列序错位 |
-| **导入前必须先备份**（`pre-sync-<stamp>/maintain.dump`） | 覆盖式同步可回滚；这是唯一的安全网 |
-| **truncate 全表 + `psql -1` 单事务 + `ON_ERROR_STOP=1`** | 半途失败整体回滚，不留半截脏数据 |
-| **Qdrant 用快照 `priority=snapshot` 覆盖恢复** | 一致、快（22 秒/6 集合），替代在服务器上 seed（CPU 要 1~3 小时） |
-| **`--prune-qdrant`（可选）** | 删除 UAT 上"本地没有"的多余集合 → 真正做到完全一致 |
-| **绝不用 PowerShell `>` 接 docker 输出** | 会写 UTF-16 + GBK 二次毁坏中文（备份事故教训） |
+| **导出必须取表交集** | 本地 58 张表 vs UAT 15 张；全量导出导入报 `relation "public.bvr_t_risk" does not exist`，整批回滚 |
+| **导入前先补列** | UAT 表结构落后 → `column "schema_version" of relation "cause_analysis_result" does not exist`；本地生成 `ALTER TABLE ADD COLUMN IF NOT EXISTS`（幂等）后导入成功 |
+| **TRUNCATE 用 heredoc 落文件** | `psql -c "DO \$\$...\$\$"` 经多层 shell（本地→docker exec→容器 bash）会把 `$$` 展开成 **PID**，报 `syntax error at or near "49188"` |
+| **truncate + `psql -1` + `ON_ERROR_STOP=1`** | 单事务，失败整体回滚，不留脏数据 |
+| **导入前必须备份** | 覆盖式同步的唯一安全网（`~/maintain/backup/pre-sync-*`） |
+| **Qdrant 快照 `priority=snapshot` 覆盖** | 快（22 秒），替代服务器端 seed（CPU 要 1~3 小时） |
+| **默认不 prune** | UAT 有本地没有的租户集合（真实数据）；prune 会删掉它们 |
+| **`.ps1` 必须 UTF-8 BOM** | `build.ps1` 缺 BOM → PS 5.1 中文乱码 → **整脚本解析失败、构建根本没执行**（write/edit 工具会静默去 BOM，改完必查前三字节 `EFBBBF`） |
 
-## 3. 一致性校验（本技能的核心承诺）
+## 3. 一致性校验
 
 ```powershell
-# PG：本地 5433 vs UAT 121.5.114.184:5432（直连，无需隧道）
-python "local/脚本/tools/check_parity.py" --pg-only
-
-# 含 Qdrant：UAT 的 6333 只绑 127.0.0.1，必须先起 SSH 隧道映射到本地 6336
-ssh -N -L 6336:127.0.0.1:6333 easyits@121.5.114.184 -p 22222
+python "local/脚本/tools/check_parity.py" --pg-only    # PG：本地 5433 vs UAT（直连）
+# 含 Qdrant 需先起隧道（UAT 的 6333 只绑 127.0.0.1）：
+#   ssh -N -L 6336:127.0.0.1:6333 easyits@121.5.114.184 -p 22222
 python "local/脚本/tools/check_parity.py" --json local/datapack/<tag>/parity.json
 ```
-输出逐项 `本地 / UAT / OK|不一致|仅本地|仅UAT`；**退出码 1 = 存在不一致**。全部 OK 才算"数据一致"。
+- 输出 `本地 / UAT / OK|不一致|仅本地|仅UAT`；**退出码 1 = 有不一致**。
+- **"仅本地"通常是正常的**：卡塔尔 `qa_*`（21 张）、`bvr_t_risk`、`cause_task` 等 UAT 没有。
+- **两面可能互补**：本地 PG 数据全、向量少；UAT 反之。若要把 UAT 独有的租户向量也补齐到本地，用「反向快照」：在 UAT 导出 → 恢复到本地 6335。
 
-## 4. 红线（违反即事故）
+## 4. 红线
 
-1. **写 UAT 必须先获用户当轮明确确认**；本技能所有服务器动作都在授权闸门（`DSH_REMOTE_SSH_AUTHORIZED=1`）之后。
-2. **只写 `maintain` 库与我方集合**；绝不触碰 `bvr` / `sics` / `wlmq` / `test`。
-3. **导入前必须备份成功**；备份失败 → 中止同步（脚本已实现）。
-4. **不在服务器上构建/seed/跑长任务**（该机 load≈15、为对方 BVR 生产机）。
-5. **回滚要有据**：代码回滚用上一个镜像 tag；数据回滚用 `~/maintain/backup/pre-sync-*/maintain.dump`。
+1. 写 UAT 必须先获用户当轮确认；`ssh_run.py` 需 `DSH_REMOTE_SSH_AUTHORIZED=1`。
+2. 只写 `maintain` 库与我方集合；**绝不碰** `bvr` / `sics` / `wlmq` / `test`。
+3. 导入前备份失败 → 中止（脚本已实现）。
+4. 不在服务器构建/seed/跑长任务（该机 load 3~15、磁盘 89~96%）。
+5. 上传前注意磁盘：UAT 根分区常年高位，**先清理 `~/maintain/images` 旧 tar**（当前在用的镜像保留）。
 
-## 5. 回滚
-
-```bash
-# 代码：换回上一个 tag（容器秒级切换，旧镜像保留）
-bash ~/maintain/ops/apply-release.sh <上一个beTag> <上一个webTag>
-
-# 数据：用 pre-sync 备份恢复我方库
-docker cp ~/maintain/backup/pre-sync-<stamp>/maintain.dump postgres:/tmp/r.dump
-docker exec postgres bash -c "pg_restore -h 127.0.0.1 -U postgres -d maintain --clean --if-exists /tmp/r.dump"
-
-# Qdrant：用恢复前的快照（或本地重新导出）覆盖回去
-```
-
-## 6. 常见坑
+## 5. 常见坑速查
 
 | 现象 | 处理 |
 |---|---|
-| 导入报 `column ... does not exist` | 表结构落后 → **先跑 apply-release 让新代码建表/补列**，再导数据 |
-| 导入报主键冲突 | 上一轮半途失败留脏数据 → 脚本每轮先 `truncate`；确认用了 `-1` 单事务 |
-| Qdrant 对比全 `[SKIP]` | UAT Qdrant 只绑 127.0.0.1 → 先起 SSH 隧道（见 §3） |
-| 中文变乱码 | 走了 PowerShell `>`；改为容器内 `-f` 落盘 + `docker cp`（脚本已合规） |
-| `.ps1` 报诡异语法错 | **BOM 丢了** → 校验前三字节必须 `EFBBBF`（`部署测试环境.ps1` 已带 BOM） |
-| `apply-release` 后问答 500 | Ollama 未起/未预热 → 脚本内有重建+预热；查 `~/maintain/logs/` |
-| 数据"同步了但看起来没变" | 可能只同步了 PG，Qdrant 未加 `--with-qdrant`；或漏了 `--prune-qdrant` |
+| `relation "xxx" does not exist` | 本地有 UAT 没有的表 → 导出必须 `--tables-from` 取交集 |
+| `column "xxx" ... does not exist` | UAT 表结构落后 → 本地 `compare_columns.py` 生成补列 SQL，随包上传（sync-data-in 自动执行） |
+| **`permission denied for table xxx`** | 用 postgres 超级用户建的表 owner=postgres，应用连 maintain 无权限 → **必须 `ALTER TABLE ... OWNER TO maintain`**（见 §5.1） |
+| **目标库完全没有这些表** | 需先建表：`export_missing_tables.py` 导出 schema.sql + data.sql → 建表 → 导入（见 §5.2） |
+| `syntax error at or near "49188"` | `$$` 被 shell 展开成 PID → 用 heredoc 落 SQL 文件 |
+| **`docker cp` 报 `lstat //xxx.sql: no such file`** | `docker cp` 的相对路径**不跟随 shell 的 cd**（在 docker 客户端 cwd 解析）→ **必须用绝对路径** |
+| **`ssh_run.py --file` 里变量不生效** | `--file` 模式**每行独立执行**（各自新 shell）→ 每行必须自包含，不能用跨行变量；且 heredoc 跨行不可用（改用"本地写 SQL 文件 → 上传 → psql -f"） |
+| `.ps1` 报莫名语法错 / 中文乱码 | BOM 丢了 → 前三字节必须是 `EFBBBF` |
+| 上传后远端找不到 `datapack/<tag>` | `--put` 把目录内容放进目标目录 → 远端路径要写全 `.../datapack/<tag>` |
+| Qdrant 对比全 `[SKIP]` | 需 SSH 隧道（见 §3） |
 
-## 7. 相关文件
+### 5.1 表 owner 修复（建表后必做）
+
+用 postgres 超级用户执行 `CREATE TABLE` 后，表归 postgres；而应用与校验脚本都用 `maintain` 连接 → 报 `permission denied`。
+上传 `fix_owner.sql` 后执行（模板 `local/tmp/fix_owner.sql`）：
+
+```sql
+DO $$
+DECLARE r record;
+BEGIN
+  FOR r IN SELECT tablename FROM pg_tables WHERE schemaname='public' LOOP
+    EXECUTE 'ALTER TABLE public.' || quote_ident(r.tablename) || ' OWNER TO maintain';
+  END LOOP;
+  FOR r IN SELECT sequencename FROM pg_sequences WHERE schemaname='public' LOOP
+    EXECUTE 'ALTER SEQUENCE public.' || quote_ident(r.sequencename) || ' OWNER TO maintain';
+  END LOOP;
+END $$;
+```
+验证：`select tableowner, count(*) from pg_tables where schemaname='public' group by tableowner;` → 应全部 `maintain`。
+
+### 5.2 目标库缺失表的同步（本地独有表）
+
+```powershell
+python "local/脚本/tools/export_missing_tables.py" --tag <tag>-missing   # 自动找差异表 → schema.sql + data.sql
+python "local/脚本/tools/ssh_run.py" --put "local/datapack/<tag>-missing" "~/maintain/datapack/<tag>-missing"
+# 服务器（绝对路径 + 逐行独立）：
+#   docker cp <绝对路径>/schema.sql postgres:/tmp/s.sql
+#   docker exec postgres bash -c "psql -h 127.0.0.1 -U postgres -d maintain -v ON_ERROR_STOP=1 -f /tmp/s.sql"
+#   docker cp <绝对路径>/data.sql postgres:/tmp/d.sql
+#   docker exec postgres bash -c "psql -h 127.0.0.1 -U postgres -d maintain -1 -v ON_ERROR_STOP=1 -f /tmp/d.sql"
+# 然后按 §5.1 修 owner
+```
+实测：44 张本地独有表（卡塔尔 `qa_*` 系列）→ 建表 + 179MB 数据导入成功，表数 15 → **59**，与本地全等。
+
+## 6. 回滚
+
+```bash
+# 代码：换回上一个 tag（旧镜像保留，秒级）
+bash ~/maintain/ops/apply-release.sh <上一个beTag> <上一个webTag>
+# 数据：用 pre-sync 备份恢复
+docker cp ~/maintain/backup/pre-sync-<stamp>/maintain.dump postgres:/tmp/r.dump
+docker exec postgres bash -c "pg_restore -h 127.0.0.1 -U postgres -d maintain --clean --if-exists /tmp/r.dump"
+```
+
+## 7. 文件清单
 
 | 文件 | 作用 |
 |---|---|
-| `local/脚本/部署测试环境.ps1` | **一键入口**（6 阶段编排） |
-| `local/脚本/tools/export_dev_data.py` | 导出本地 dev 数据包（PG + Qdrant + manifest） |
+| `local/脚本/部署测试环境.ps1` | **一键入口**（8 步编排，含确认闸门） |
+| `local/脚本/tools/export_dev_data.py` | 导出数据包（`--tables` / `--tables-from` 取交集） |
+| `local/脚本/tools/compare_columns.py` | 表结构列对比 + 生成补列 SQL |
+| `local/脚本/tools/export_missing_tables.py` | **本地独有表**：导出建表 SQL + 数据 SQL |
 | `local/脚本/tools/check_parity.py` | 一致性校验（PG 行数 + Qdrant 点数） |
-| `deploy/ops/sync-data-in.sh` | **UAT 侧**数据应用（备份→快照→truncate→单事务导入） |
-| `deploy/ops/apply-release.sh` | UAT 侧代码应用（load 镜像→重建容器→自检） |
-| `deploy/ops/backup.sh` | UAT 每日备份（02:00 cron，保留 3 天） |
-| `deploy/images/build.ps1` | 本地构建后端/前端镜像 |
-| `docs/部署说明-服务器121.5.114.184.md` | 服务器逐层部署手册 |
-| `local/文档/开发与测试环境现状评估.md` | 三套环境全景与数据流 |
+| `deploy/ops/sync-data-in.sh` | UAT 侧数据应用（备份→补列→快照→truncate→单事务导入） |
+| `deploy/ops/apply-release.sh` | UAT 侧代码应用 |
+| `deploy/images/build.ps1` | 本地构建镜像（**需 BOM**） |
 
-## 8. 首次使用前的自检
+## 8. 实测记录（2026-09-24 首次完整部署）
 
-```powershell
-pwsh "local/脚本/部署测试环境.ps1" -BuildOnly     # 验证本地构建+数据导出链路（不碰服务器）
-python "local/脚本/tools/check_parity.py" --pg-only # 验证能否直连 UAT PG
-```
+| 项 | 值 |
+|---|---|
+| 镜像 | 后端 `py312-20260924` 323.8MB / 前端 `20260924` 210.8MB |
+| 数据包 | PG 88.3MB（**15 张交集表**）+ Qdrant 7 快照 455MB |
+| 应用代码 | apply-release 43 秒（load + 重建 Ollama/backend/web + 自检通过） |
+| 数据导入 | 21 秒；`patrol_risk_point` 101511 行、`tenants` 30 个、`weather_daily` 7563 行 |
+| 补列 | 3 张表共 28 列（patrol_risk_point 9 / weather_daily 17 / cause_analysis_result 2） |
+| 一致性 | PG 15 张共有表 **100% 一致**；Qdrant 8 个共有集合**全部一致**（asphalt 409/cement 316/cjj36 367/general 39/jtg5310 33/blcd 46/hneg 114） |
+| **第二轮（补齐缺失表）** | 44 张本地独有表（卡塔尔 `qa_*` 等）建表 + 179MB 数据导入 → 表数 **15 → 59**；修 owner 后 **PG 全 59 张表 100% 一致（不一致 0 项）** |
+| 未同步 | UAT 独有 5 个租户向量集合（crswi 13/dcsws 18/hbjtSaas 22/szcar 14/1=4）—— **未 prune，保留 UAT 真实数据**；如需完全对齐可反向导快照到本地 |

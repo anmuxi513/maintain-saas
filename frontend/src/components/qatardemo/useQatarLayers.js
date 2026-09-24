@@ -27,7 +27,7 @@
  *     `OVERLAY_RETRY_MS` 取同一节奏。
  *
  * ★ 第三轮（2026-09-22）：同步到主屏刚落地的**新几何契约**（本段是改动重点）
- *   主屏 `/globe?tenant=qa-demo` 的路网/病害点已由另一路改造成：
+ *   大屏 `/screen` 的路网/病害点已由另一路改造成：
  *     · 每个要素显式带 `shape: 'dot' | 'band'`（不传时引擎按 `sizeX === sizeZ` 推断，
  *       `overlay.contract.none` 必须恒为 0）；
  *     · 选中要素带 `emphasis: 'pulse'` → 引擎侧画脉冲光环动效（第八轮起：**全场景只有

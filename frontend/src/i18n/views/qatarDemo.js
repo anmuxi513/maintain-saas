@@ -1,5 +1,5 @@
 /**
- * 卡塔尔演示大屏（`/#/qatar`）页面词条 —— 独立命名空间前缀 `qd.`。
+ * 卡塔尔演示大屏（唯一地址 `/#/screen`）页面词条 —— 独立命名空间前缀 `qd.`。
  *
  * 为什么用 `qd.` 而不是 `qa.`：`views/qatar.js`（阶段 7 的 /maintenance、/facility）已经占用
  * `qa.` 前缀；business.js 合并时**同名 key 会判为冲突并 console.error**，所以本页必须另起前缀。

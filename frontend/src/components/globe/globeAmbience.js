@@ -57,7 +57,7 @@ const NIGHT_ALTITUDE_LIMIT_DEG = -6
  * 验收口径里的两个演示点（经纬度取自代码/需求，不读运行时相机位置：
  * 引擎没有把相机经纬度暴露给前端，见报告「遗留风险」）。
  *   - 湖南长沙：`globeBridge.DEFAULT_START_POSITION`（主屏默认视角）
- *   - 卡塔尔多哈：卡塔尔演示页（`/#/qatar`）的路网所在城市
+ *   - 卡塔尔多哈：演示大屏（`/#/screen`）的路网所在城市
  */
 const DEMO_SITES = [
   { name: 'changsha', lat: 28.2282, lon: 112.9388 },

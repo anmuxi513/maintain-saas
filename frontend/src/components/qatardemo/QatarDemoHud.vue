@@ -1,6 +1,6 @@
 <script setup>
 /**
- * 卡塔尔**演示大屏**浮层（`/#/qatar`）。
+ * 卡塔尔**演示大屏**浮层（唯一大屏地址 `/#/screen`）。
  *
  * ★ 为什么是这个组件形态（架构约束，改之前先读）：
  *   WebGL 引擎是**全局单例**，`bootGlobe()` 只在第一次调用时 `ensureDomNodes(host)`，
@@ -9,8 +9,8 @@
  *   ⇒ 演示页**不能自己 `bootGlobe`**（拿不到 canvas），也**不能由 router-view 渲染**
  *     （`<router-view v-if="!isGlobe" />`）。
  *
- *   所以：`/#/qatar` 的 `meta.fullscreen = true`（路由里只放占位组件），由 `GlobeView.vue`
- *   在 `route.path === '/qatar'` 时把**它自己那套 HUD 换成这个组件**，
+ *   所以：`/#/screen` 的 `meta.fullscreen = true`（路由里只放占位组件），由 `GlobeView.vue`
+ *   在 `route.path === '/screen'` 时把**它自己那套 HUD 换成这个组件**，
  *   两者共享**同一个**引擎 canvas 与 `useCockpit` 单例。
  *
  * ★ 本组件因此必须满足：
@@ -20,7 +20,7 @@
  *   3. **不要**调用 `bootGlobe` / 不要自己建 canvas；用 `globeBridge` 的
  *      `pickGlobeOverlay` / `getGlobeActions` / `getGlobeUI` 就够了；
  *   4. **不要**调用 `bootstrapCockpit()` —— 数据启动与租户切换由 `GlobeView.vue` 负责
- *      （进入 `/#/qatar` 时会自动把租户切到 `qa-demo`）。
+ *      （进入 `/#/screen` 时会自动把租户切到 `qa-demo`）。
  *
  * ---------------------------------------------------------------------------
  * P3–P7 实现要点（五区 + 三层地图 + 居中弹框 + 三语）
@@ -469,7 +469,7 @@ const removeHandles = () => {
 
 onMounted(async () => {
   // 主题（暗/浅）：与主屏共用同一份状态单例（../globe/useTheme）。initTheme 幂等
-  // （模块内只注册一次系统偏好监听），这里保底再调一次 —— 保证单独进入 /#/qatar
+  // （模块内只注册一次系统偏好监听），这里保底再调一次 —— 保证单独进入 /#/screen
   // （GlobeHud 不在屏上）时 <html data-theme> 也已就位，避免首帧跳色。
   initTheme()
   // 首屏对齐一次语言：让问答面板（globe i18n）与本页当前语言一致（详见 syncGlobeLocale）
@@ -1744,7 +1744,7 @@ onBeforeUnmount(() => {
         1  #ui                   引擎注入的 UI 容器
         0  #canvas               引擎画布
 
-    ⇒ `.qd-root` 必须 **小于 .globe-overlay**：否则刷新进入 `/#/qatar` 时整层（连同地图）
+    ⇒ `.qd-root` 必须 **小于 .globe-overlay**：否则刷新进入 `/#/screen` 时整层（连同地图）
       压在加载遮罩之上，就看不到"地球 + 轨道 + 进度条"那套加载效果了
       （实测症状：屏幕正中命中 `CANVAS` 而不是 `globe-orb-halo`）。
 
@@ -1857,7 +1857,7 @@ onBeforeUnmount(() => {
    *   全屏最高层；本页内部最高只到 60）。完整层级表见文件头 `<style>` 上方那段注释。
    *
    * 为什么：本组件把引擎的 `#canvas` 搬进了自己的 `.qd-map`，于是**地图也在这个层叠上下文里**。
-   * 早先这里是 z-index: 20，结果刷新进入 `/#/qatar` 时整个演示层（含 canvas）压在加载遮罩之上
+   * 早先这里是 z-index: 20，结果刷新进入 `/#/screen` 时整个演示层（含 canvas）压在加载遮罩之上
    * —— 实测屏幕正中命中的是 `CANVAS` 而不是 `globe-orb-halo`，也就是**看不到湖南那套加载画面**，
    * 只看到裸露的地图 + 一行"正在加载…"。
    * 调到 4 之后：遮罩（5）盖住演示层，加载过程与 `/#/globe` 完全一致；遮罩淡出后本层自然露出。

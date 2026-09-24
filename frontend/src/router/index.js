@@ -1,5 +1,15 @@
 import { createRouter, createWebHashHistory } from 'vue-router'
 
+// ---------------------------------------------------------------------------
+// 一律重定向到干净地址：**必须用函数式 redirect 显式只给 path**。
+// 踩坑：写成 `redirect: '/screen'`（字符串）时，vue-router 会**保留当前 query**，
+// 实测 `/#/qatar?tenant=qa-demo` 会跳成 `#/screen?tenant=qa-demo` ——
+// 地址栏仍然带参，与"单一路由、不带参数"的口径不符（`useCockpit.readUrlTenant()`
+// 还会把 URL 里的租户当最高优先级，等于旧参数仍能覆盖后台选的租户）。
+// 函数式只返回 `{ path }` ⇒ query 与 hash 都被丢掉，地址栏永远只有 `#/screen`。
+// ---------------------------------------------------------------------------
+const toScreen = () => ({ path: '/screen' })
+
 // 使用 hash 模式：构建产物可被任意静态服务器直接托管
 const router = createRouter({
   history: createWebHashHistory(),
@@ -28,10 +38,14 @@ const router = createRouter({
       // fullscreen: 走独立全屏布局，不套后台的侧边栏/顶栏（见 App.vue）
       meta: { fullscreen: true, title: '养护决策大屏' },
     },
-    { path: '/', redirect: '/screen' },
-    // ---- 旧地址兼容（曾是两个大屏：/globe 主屏 + /qatar 卡塔尔屏）----
-    { path: '/globe', redirect: '/screen' },
-    { path: '/qatar', redirect: '/screen' },
+    // 一律重定向到干净地址（口径见文件顶部 `toScreen` 的注释）
+    // 根路径 → 大屏（后台各页仍可直接访问，见下面路由表）
+    { path: '/', redirect: toScreen },
+    // ---- 旧地址兼容（历史上曾是两个大屏：`/globe` 主屏 + `/qatar` 卡塔尔屏）----
+    // 只做重定向、**不再挂任何组件**：两个旧地址最终都落到 `/screen`，
+    // 老书签 / 老验收脚本 / 别人发出去的链接都不会 404。
+    { path: '/globe', redirect: toScreen },
+    { path: '/qatar', redirect: toScreen },
     {
       path: '/chat',
       name: 'chat',
@@ -94,18 +108,13 @@ const router = createRouter({
       name: 'facility',
       component: () => import('../views/FacilityView.vue'),
     },
-    // ---- 卡塔尔**演示大屏**（专屏专用：整屏布局，不进主系统导航）----
-    // 与 /globe 同样只放**占位组件**，真身由 App.vue 常驻挂载的 GlobeView 渲染：
-    // WebGL 引擎全局只能启动一次，而 fullscreen 路由下 `<router-view v-if="!isGlobe" />`
-    // 不渲染 —— 独立页面拿不到引擎 canvas（详见 GlobeView.vue 里 isQatarDemo 的注释）。
-    // GlobeView 会在进入本路由时把浮层换成 QatarDemoHud、并把租户切到 qa-demo。
-    {
-      path: '/qatar',
-      name: 'qatar',
-      component: { render: () => null },
-      meta: { fullscreen: true, title: '卡塔尔演示大屏' },
-    },
-    { path: '/:pathMatch(.*)*', redirect: '/globe' },
+    // ⚠️ 这里原本还有一段 `{ path: '/qatar', name: 'qatar', component: … }` 的旧定义，
+    //    与上面那条 `{ path: '/qatar', redirect: '/screen' }` **路径重复**：
+    //    vue-router 只认先注册的那条（后者永远不会命中，还会在控制台刷重复路径告警）。
+    //    第七轮"大屏只剩一个"之后它已无意义，故删除；大屏本体仍由 App.vue 常驻挂载的
+    //    GlobeView 渲染（WebGL 引擎是全局单例，`/screen` 只放占位组件，详见 App.vue 与
+    //    GlobeView.vue 顶部注释）。
+    { path: '/:pathMatch(.*)*', redirect: toScreen },
   ],
 })
 

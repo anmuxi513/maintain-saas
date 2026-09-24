@@ -967,7 +967,7 @@ onBeforeUnmount(() => { if (timer) clearInterval(timer) })
 }
 
 /* 上面那份再挂一份到"跟随系统"的选择器上：直接打开 /#/cause 时可能还没有任何 JS 写过
-   <html data-theme>（initTheme 只在 /#/globe、/#/qatar 挂载时调用），此时暗色只由系统偏好
+   <html data-theme>（initTheme 只在大屏 /#/screen 挂载时调用），此时暗色只由系统偏好
    决定 —— 不复制这一份的话，会出现"令牌已变深、桥变量还是浅色"的深底浅块（正是本次要修的症状）。
    （theme.css 第 65-85 行对令牌是同样的取舍：两处必须同步。） */
 @media (prefers-color-scheme: dark) {

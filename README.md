@@ -9,9 +9,11 @@
 > ① 客户测试环境 `121.5.114.184`（`https://bvr-test.xiangsu.work/maintain/`）持续在线，8 租户 / 13.3 万条台账 /
 > 知识库与案例向量齐备；运维层含体检、备份（本地 + 共享存储双份）、对账 cron，恢复演练已通过。
 > ② 本机开发环境 PG 5433 + Qdrant 6335 + 后端 8000 + 前端 5174（局域网 `http://<内网IP>:5174`）。
-> ③ **卡塔尔示范大屏 `/#/qatar?tenant=qa-demo`**：独立于主系统 G55 线的第二条演示线，
+> ③ **养护决策大屏（唯一地址 `/#/screen`）**：全站只有一个大屏路由、**不带任何 query 参数**
+> （第七轮口径：租户由后台切换器决定，不再用 URL 传参）。内容 = 卡塔尔示范数据：
 > 1,020 段路网 / 8 条路 / 563 个 AI 病害点 / 438 台设施（288 盏路灯 3D 实例化）/
-> 339 条人工巡检（**405 张现场照片 + 逐张 AI 视觉分析**）。
+> 339 条人工巡检（**405 张现场照片 + 逐张 AI 视觉分析**）；旧地址 `/#/globe`、`/#/qatar`
+> 自动重定向到 `/#/screen`，老书签不失效。
 > 部署与发布流程见 `docs/部署说明-服务器121.5.114.184.md`；版本变更见 `CHANGELOG.md`。
 
 ## 系统架构
@@ -36,8 +38,9 @@ Qdrant 向量库   PostgreSQL   Ollama（qwen3:1.7b + bge-m3，dev 可用 qwen3.
 ```
 
 三维大屏（WebGL 引擎）为**全局单例**：`App.vue` 常驻挂载 `GlobeView`，全屏路由
-（`meta.fullscreen`）下由各屏的 HUD 组件把引擎 `#canvas` 搬进自己的地图宿主，
-这是 `/#/globe`（G55 主系统）与 `/#/qatar`（卡塔尔示范）能共存的前提。
+（`meta.fullscreen`）下由各屏的 HUD 组件把引擎 `#canvas` 搬进自己的地图宿主。
+全站只有**一个**大屏路由 `/#/screen`（`meta.fullscreen = true`），
+`/`、`/globe`、`/qatar` 与未匹配路径全部重定向到它。
 
 ## 部署边界（重要）
 
@@ -113,11 +116,15 @@ npm run dev                        # http://localhost:5174（hash 路由）
 
 | 入口 | 地址 |
 |---|---|
-| 三维大屏（G55 主系统） | `http://localhost:5174/#/globe` |
-| **卡塔尔示范大屏** | `http://localhost:5174/#/qatar?tenant=qa-demo` |
-| 局域网演示 | `http://<本机内网IP>:5174/#/qatar?tenant=qa-demo` |
+| **养护决策大屏（唯一地址）** | `http://localhost:5174/#/screen` |
+| 局域网演示 | `http://<本机内网IP>:5174/#/screen` |
+| 旧大屏地址（自动跳转） | `/#/globe`、`/#/qatar` → `/#/screen` |
 | 后台与业务页 | `http://localhost:5174/#/chat`、`/#/cause`、`/#/patrol` 等 |
 | 后端接口文档 | `http://localhost:8000/docs` |
+
+> 大屏地址**不带参数**：读哪个租户的数据由后台的租户切换器决定（写入 localStorage），
+> 大屏进入时按当前租户取数。现阶段所有租户都先展示卡塔尔那套数据
+> （实现见 `frontend/src/views/GlobeView.vue` 的 `bootQatarDemo()`）。
 
 > 系统说明见 `docs/系统说明.md`；生产部署与运维见 `deploy/prod/README.md`；
 > 本机运维脚本与部署记录在本机 `local/`（不入库，git 忽略）。
@@ -139,7 +146,7 @@ npm run dev                        # http://localhost:5174（hash 路由）
   水荷耦合、养护 ±20m 匹配、阈值敏感性、时间可信度）+ LLM 结构化归因（严格 JSON + schema 校验 +
   置信度校正 + 明确"无法判断"），输出六段结论与验证建议
 
-### ★ 卡塔尔示范大屏（V2.1.0 主体，独立路由 `/#/qatar`）
+### ★ 养护决策大屏（V2.1.0 主体，唯一路由 `/#/screen`）
 
 - **三维路网**：1,020 个路段几何（实测 62.91 km）+ 8 条规范路名；按数据上色（不用透明色遮蔽）
 - **病害**：563 个 AI 病害点（按病种/严重度上色）+ 桩号病害曲线 + 百米桩切分方案

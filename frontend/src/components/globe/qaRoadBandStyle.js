@@ -1,7 +1,7 @@
 /**
  * 卡塔尔路网色带（`qa_road_segment` 真几何）的**共享显示口径**：宽度分层 + 常态/选中透明度
- * + 贴地抬升 + 选中提亮。主屏 `/#/globe?tenant=qa-demo`（`useCockpit.js`）与卡塔尔演示大屏
- * `/#/qatar`（`components/qatardemo/useQatarLayers.js`）**两条路径共用这一份**。
+ * + 贴地抬升 + 选中提亮。演示大屏 `/#/screen`（`components/qatardemo/useQatarLayers.js`）
+ * 与后台各页的底图路网**共用这一份**。
  *
  * ---------------------------------------------------------------------------
  * ★ 为什么单独抽出来（改动前先读）

@@ -1,8 +1,8 @@
 /**
- * 卡塔尔演示大屏（`/#/qatar`）的数据与交互中枢。
+ * 卡塔尔演示大屏（唯一地址 `/#/screen`）的数据与交互中枢。
  *
  * ★ 组件形态（由 `components/qatardemo/QatarDemoHud.vue` 顶部注释定死的架构约束）：
- *   本页**不是**一个独立路由页面，而是 `GlobeView.vue` 在 `route.path === '/qatar'` 时
+ *   本页**不是**一个独立路由页面，而是 `GlobeView.vue` 在 `route.path === '/screen'` 时
  *   渲染的**浮层**（与 `GlobeHud` 二选一）。所以这里：
  *     · **不** `bootGlobe`、**不** 自己建 canvas；引擎与租户（qa-demo）由 GlobeView 负责；
  *     · **不** 调 `bootstrapCockpit()` / `switchTenant()` —— 数据启动与切租户在 GlobeView 里；

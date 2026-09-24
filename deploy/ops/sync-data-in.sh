@@ -116,8 +116,25 @@ else
   log "[2/4] 跳过 Qdrant（未指定 --with-qdrant）"
 fi
 
-# ---------- 3) PG 数据同步：truncate + 单事务导入 ----------
-log "[3/4] 同步 PG 数据（truncate → 单事务导入）"
+# ---------- 3) PG 数据同步：补列 → truncate → 单事务导入 ----------
+log "[3/4] 同步 PG 数据（补列 → truncate → 单事务导入）"
+
+# 3.0) 补列：目标库表由代码 CREATE TABLE IF NOT EXISTS 建，**已存在的表不会自动加新列**，
+#      直接导 data-only 会报 `column "xxx" does not exist`。
+#      数据包里的 fix_columns.sql 由本地 compare_columns.py 生成（幂等 ADD COLUMN IF NOT EXISTS）。
+FIX_SQL="$PACK/fix_columns.sql"
+if [ -f "$FIX_SQL" ]; then
+  docker cp "$FIX_SQL" postgres:/tmp/fix_columns.sql >/dev/null 2>&1
+  n=$(grep -c '^ALTER TABLE' "$FIX_SQL" 2>/dev/null || echo 0)
+  if docker exec postgres bash -c "psql -h 127.0.0.1 -U postgres -d maintain -v ON_ERROR_STOP=1 -f /tmp/fix_columns.sql" >>"$LOG" 2>&1; then
+    log "      已补齐缺失列（$n 条 ALTER）"
+  else
+    log "[FAIL] 补列失败（详见 $LOG）"; exit 1
+  fi
+else
+  log "      [WARN] 数据包无 fix_columns.sql —— 若导入报缺列，请先在本地跑 compare_columns.py 生成"
+fi
+
 docker cp "$PG_SQL" postgres:/tmp/maintain-data.sql >/dev/null 2>&1 || {
   log "[FAIL] docker cp 数据文件失败"; exit 1; }
 

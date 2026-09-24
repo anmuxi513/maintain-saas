@@ -15,7 +15,7 @@ import {
 // 养护决策悬浮浮层（浅色玻璃风 HUD）：只是叠在引擎画布之上的 Vue 层，
 // 不改动上面的引擎启动 / 暂停 / 2D-3D / 地图时间逻辑
 import GlobeHud from '../components/globe/GlobeHud.vue'
-// 卡塔尔演示大屏浮层（`/#/qatar`）：与本组件争用**同一个**引擎 canvas，
+// 卡塔尔演示大屏浮层（`/#/screen`）：与本组件争用**同一个**引擎 canvas，
 // 由本组件按路由二选一渲染（为什么不能是独立页面，见该文件顶部注释）
 import QatarDemoHud from '../components/qatardemo/QatarDemoHud.vue'
 // 顶栏文案词条（与浮层同一套 i18n 单例；只换文字，不动任何引擎逻辑）
@@ -47,20 +47,17 @@ const route = useRoute()
 const router = useRouter()
 
 // ---------------------------------------------------------------------------
-// 卡塔尔演示大屏（`/#/qatar`）：与本组件共用**同一个**引擎 canvas 与 useCockpit 单例，
-// 只是把浮层从「养护决策 HUD」换成「演示大屏浮层」。
-//
-// 为什么走「换浮层」而不是「另起一个页面」：引擎是全局单例 —— `bootGlobe()` 里
-// `ensureDomNodes(host)` 只在**第一次**调用时把 canvas 挂进 host，之后 `if (engine) return`；
-// 而本组件被 App.vue 常驻挂载（`v-show="isGlobe"`，`isGlobe = meta.fullscreen === true`），
-// 且 fullscreen 路由下 `<router-view v-if="!isGlobe" />` 不渲染。
-// ⇒ 独立页面拿不到 canvas（一个 canvas 只能属于一个 DOM 宿主）。
+// 大屏浮层切换：全站只剩**一个**大屏路由 `/#/screen`（第七轮口径）。
+// 本组件被 App.vue 常驻挂载（`v-show="isGlobe"`，`isGlobe = meta.fullscreen === true`），
+// 且 fullscreen 路由下 `<router-view v-if="!isGlobe" />` 不渲染 —— 引擎 canvas 只有一个宿主，
+// 所以大屏不做"独立页面"，而是在这里把浮层换成「演示大屏浮层」。
+// 为什么必须这样：引擎全局单例 —— `bootGlobe()` 里 `ensureDomNodes(host)` 只在**第一次**
+// 调用时把 canvas 挂进 host，之后 `if (engine) return`；独立页面拿不到 canvas
+// （一个 canvas 只能属于一个 DOM 宿主）。
 // ---------------------------------------------------------------------------
-// ★ 第七轮：**大屏只剩一个**，路由是干净的单地址 `/#/screen`（不带任何 query 参数）。
-// 旧的两个大屏地址 `/globe`（主屏）与 `/qatar`（卡塔尔屏）都在路由表里重定向到 `/screen`，
-// 所以这里只需要认 `/screen` 一个路径（重定向后 `route.path` 已经是 `/screen`）。
-// ---------------------------------------------------------------------------
-const isQatarDemo = computed(() => route.path === '/screen' || route.path === '/qatar')
+// 旧地址 `/globe`（主屏）与 `/qatar`（卡塔尔屏）都在路由表里 301 到 `/screen`
+// （重定向发生在渲染前，`route.path` 到达这里时已经是 `/screen`），所以这里只认一个路径。
+const isQatarDemo = computed(() => route.path === '/screen')
 
 /**
  * 大屏取数口径（第七轮）。
@@ -104,7 +101,7 @@ const demoSettledNow = () => {
   }
 }
 
-// 进入 /qatar 就切租户；从 /qatar 回到 /globe 时**不动**租户（用户自己选的那个还在）
+// 进大屏（/screen）就切租户；离开大屏时**不动**租户（用户自己选的那个还在）
 watch(isQatarDemo, (on) => {
   // 每次进演示页都重新等一次「演示数据就绪」，避免上回放行过就再也不等
   if (on) demoSettled = false
@@ -422,7 +419,7 @@ const start = async () => {
 
 // 引擎资源加载完成（UI 就绪 + 进度 100%）后收起加载遮罩
 //
-// 演示大屏（`/#/qatar`）多一道闸：除引擎就绪外，**还要等演示浮层的数据也就绪**
+// 演示大屏（`/#/screen`）多一道闸：除引擎就绪外，**还要等演示浮层的数据也就绪**
 // （`window.__qatarDemo.ready`，即 8 个 `/qa/*` 都回来了），见上方 `demoSettledNow` 的说明。
 watch(
   [() => ui.value?.ready.value ?? false, atomProgress],
@@ -790,7 +787,7 @@ if (import.meta.env.DEV && typeof window !== 'undefined') {
     <!-- 养护决策悬浮浮层：全部卡片悬浮在地图之上，空隙处地图仍可交互 -->
     <GlobeHud v-if="!isQatarDemo" />
 
-    <!-- 卡塔尔演示大屏（`/#/qatar`）的浮层：与上面那套 HUD 二选一，
+    <!-- 卡塔尔演示大屏（`/#/screen`）的浮层：与上面那套 HUD 二选一，
          两者共享**同一个**引擎 canvas 与 useCockpit 单例。
          ★ 为什么在这里换、而不是让路由渲染一个独立页面：
            引擎是全局单例（bootGlobe 只认第一次的 host），且 App.vue 常驻挂载本组件、
