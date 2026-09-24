@@ -10,10 +10,10 @@
 |---|---|
 | 上游项目 | nextlevelbuilder/ui-ux-pro-max-skill |
 | 许可 | MIT，Copyright (c) 2024 Next Level Builder |
-| 引入版本 | v2.13.0（skill.json），上游提交 `66775ad` @ 2026-09-24 |
+| 引入版本 | v2.13.0（skill.json），上游提交 `e4f4547` @ 2026-08-26 |
 | 本仓库内的技能目录 | `banner-design/`、`brand/`、`design/`、`design-system/`、`slides/`、`ui-styling/`、`ui-ux-pro-max/` |
 | 引入方式 | **原样引入**。含 `ui-styling/canvas-fonts/` 下的字体文件（该技能的画布渲染会去读这个目录，故不可删）。仅清除了上游带进来的测试残留 `scripts/.coverage` |
-| 本地更新源 | `skills/ui-ux-pro-max-skill/`（上游完整克隆，已在 .gitignore 中排除，不入库） |
+| 本地更新源 | `skills/ui-ux-pro-max-skill/`（上游完整克隆，**663 个文件已随本仓库一并入库**）。为让文件本身能提交进去，克隆内嵌的 `.git` 已移到 `local/vendor/ui-ux-pro-max-skill.git`（`local/` 整体 git 忽略） |
 | 更新流程 | `local/脚本/tools/sync-ui-ux-skills.ps1`（拉上游 → 重新覆盖本目录） |
 
 ---
