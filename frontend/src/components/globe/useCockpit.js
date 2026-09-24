@@ -1334,16 +1334,16 @@ import {
   QA_ROAD_SELECT_LIGHTEN as HEAT_SELECT_LIGHTEN,
   QA_ROAD_BAND_LIFT_M as ROAD_BAND_LIFT_M,
 } from './qaRoadBandStyle'
-// ★ 口径变更（2026-09-21，用户明确要求）：**0.30 → 0.95，并改用更饱和的按档位配色**。
-//   原口径是早期需求写的「以 30% 透明度覆盖路网」，但实测在深色底图上，
-//   半透明 + 压低饱和的配色让整条路网看起来是一片灰，用户要求
-//   「不要显示成透明颜色，根据数据来展示为彩色」。
+// ★ 口径（★2026-09-24 更正这条历史注释，别照着旧文字改代码）：
+//   **路网常态不透明度 = 30%**（`QA_ROAD_ALPHA = 0.3`，唯一定义在 `./qaRoadBandStyle.js`），
+//   选中段 = 1.0 + `QA_ROAD_SELECT_LIGHTEN` 提亮。
+//   ⚠️ 这条注释原本写着「2026-09-21 用户明确要求 0.30 → 0.95」——**那句话是过时/错误的记录**：
+//      2026-09-24 用户明确「路网透明度是 30%…这个透明度不要随便修改」，而已有验收脚本里
+//      断言的也正是 `alpha === 0.30`。我当时照着这段旧注释把常量改成了 0.95，被用户纠正。
+//      ⇒ 以 `qaRoadBandStyle.QA_ROAD_ALPHA = 0.3` 为唯一口径，**不要再加深**。
+//   卡塔尔按档配色（`QA_BAND_TIER_COLOR`）与这条透明度是两件事：档位色可调，α 不可调。
 //   这两条**只影响卡塔尔租户**（`buildQaRoadBands` 这条路径）；hneg / blcd 走
 //   `buildHeatBand`，仍是线状色带 + α 0.35 + `PCI_TIER_COLOR`，一行未动。
-//   选中态：1.0（比常态更实）+ `QA_ROAD_SELECT_LIGHTEN` 提亮。
-//   ⚠️ 验收 `local/backup/verify_qatar_demo.py` 里原先断言 `alpha === 0.30`，
-//      已同步改成「≥ 0.9」；改这里记得一起看验收。
-//   ★ 两个 alpha 的**唯一定义**在 `./qaRoadBandStyle.js`（本文件下方 import）。
 
 export const syncOverlay = async () => {
   // 引擎的盒子组（markers）不再承载任何业务要素：病害点已是贴地方点

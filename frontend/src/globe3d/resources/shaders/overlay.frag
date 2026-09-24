@@ -71,7 +71,9 @@ uniform float uDepthFadeM;
  * `tSprite` = 3 格横排图集（轻 / 中 / 重），由 OverlayPass 在启动时从
  * `/markers/disease_markers.png` 载入；`uSpriteReady` 在图片到位前是 0（那种帧直接不画，
  * 避免用一个空的 sampler 画出黑块）。图片自带颜色 ⇒ 这里的 `vColor.rgb` 只当占位，
- * **只有 alpha 参与合成**（业务侧固定 1，选中态靠下面的光环 + 提亮表达）。
+ * **只有 alpha 参与合成**。
+ * ★2026-09-24：图钉**不再有选中动画**（原来那圈光环已删，见下面 sprite 分支的注释）——
+ *   病害点的选中反馈只剩贴地脉冲那一个，所以这里连 `vColor.rgb` 的提亮也不做了。
  */
 uniform sampler2D tSprite;
 uniform float uSpriteReady;
@@ -89,12 +91,16 @@ const float DotRimStrength = 0.50;
 /** 色带轮廓提亮强度 */
 const float BandRimStrength = 0.40;
 
-/* ── ★2026-09-23 图片标记（sprite）：图集 + 选中光环的几何常量 ──────────────────
+/* ── ★2026-09-23 图片标记（sprite）：图集几何常量 ───────────────────────────────
  * 图集 3 格横排（轻 / 中 / 重），每格是**正方形**，格内圆环的圆心与半径已由
  * `local/脚本/research/build_disease_markers.py` 归一化到固定位置：
  *   · 环心（格内 UV，v 从上往下）= (0.5, 58/144 ≈ 0.403)
  *   · 环半径（UV）                 = 51.75/144 ≈ 0.359
  * 改图集/改比例 → 这三个常量必须一起改（脚本里有同名说明）。
+ *
+ * ⚠️2026-09-24：`SpriteBadgeCenter` / `SpriteBadgeRadius` **当前没有任何分支使用** ——
+ *   它们原本只服务于"图钉上的选中光环"，那个光环已按用户要求删掉（选中只看贴地脉冲）。
+ *   保留这两个常量是为了**记录图集里环的几何**（改图集时必须一起核对），不是死代码遗漏。
  */
 const float SpriteBase = 2.0;
 const float SpriteCells = 3.0;
@@ -162,10 +168,16 @@ void main() {
 	}
 	#endif
 
-	// ── ★2026-09-23：图片标记（sprite）—— 独立分支：取图集、按 alpha 合成、选中态画光环 ──
+	// ── ★2026-09-23：图片标记（sprite）—— 独立分支：取图集、按 alpha 合成 ──────────
 	// 形状码 2/3/4 = SpriteBase + 格号；尺寸语义（像素）与位置锚点见 overlay.vert。
 	// ⚠️ 左边界必须是 1.9：色带的"两端接缝"码是 1.75，写成 1.5 会把那一类色带当 sprite 画
 	//   （路网会整片消失/糊掉，2026-09-23 实测踩过）。
+	// ★2026-09-24（用户：「一个标记点的选中效果不需要两个，只需要贴近地面的那个」）：
+	//   **删掉了原来"沿图钉圆环画一圈扩张光环 + 呼吸"的选中动画** —— 命中 `emphasis` 的病害点
+	//   以前同时有"图钉上的青色光环"和"脚下贴地的绿色同心圆脉冲"两套动效，图上看着是两个效果。
+	//   现在病害点的选中反馈**只保留贴地脉冲**（形状码 5 = GroundRing，见下面那个分支；
+	//   业务侧只在"该闪的那一个"上推 `pulse:<risk_id>`）。图钉本身与未选中时长得一样。
+	//   ⚠️ 路网色带 / 设施点 / 巡检点仍走各自的 `emphasis` 分支（本分支的删除不影响它们）。
 	if (vShape > 1.9 && vShape < SpriteMaxCode) {
 		if (uSpriteReady < 0.5) {
 			discard;
@@ -177,23 +189,6 @@ void main() {
 
 		float alpha = sprite.a * vColor.a * occFactor;
 		vec3 color = sprite.rgb;
-
-		if (vEmphasis > 0.5) {
-			// 选中/该闪：沿**圆环**画一圈向外扩张并淡出的光环（几何口径见文件头的 SpriteBadge* 常量）
-			float phase = fract(uTime / PulsePeriod);
-			float grow = 1.0 - (1.0 - phase) * (1.0 - phase);
-			float fade = sin(phase * Pi);
-			vec2 p = (cellUv - SpriteBadgeCenter) / SpriteBadgeRadius;
-			float radial = length(p);
-			float ringRadius = mix(1.0, 1.55, grow);
-			float ringWidth = mix(0.18, 0.06, phase);
-			float halo = (1.0 - smoothstep(0.0, max(ringWidth, 1e-4), abs(radial - ringRadius))) * fade;
-			float breathe = 0.06 * sin(phase * 2.0 * Pi);
-
-			color *= 1.22 * (1.0 + breathe);
-			alpha = clamp(alpha * (1.0 + breathe * 0.4) + halo * 0.60 * clamp(vColor.a, 0.0, 1.0), 0.0, 1.0);
-			color = mix(color, vec3(1.0), halo * 0.45);
-		}
 
 		FragColor = vec4(color * alpha, alpha);
 
