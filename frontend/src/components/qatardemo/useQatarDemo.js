@@ -3139,6 +3139,54 @@ const armReadyRecovery = (deadlineMs = Date.now() + BOOT_RECOVERY_MS) => {
  *   `loading`（文案「正在加载…」），由 `armReadyRecovery()` 继续追等；**只有追等窗口也用完**
  *   才由它置 `error`。这样"第一次进大屏"就再也不会误报成"数据没有就绪"。
  */
+/** `ready` 数据补齐轮询定时器（见 `armReadyDataRecovery`） */
+let readyDataTimer = null
+
+const stopReadyDataRecovery = () => {
+  if (readyDataTimer) {
+    window.clearInterval(readyDataTimer)
+    readyDataTimer = null
+  }
+}
+
+/** 开屏要用的 8 个 `/qa/*`（+ 派生）都到位了吗 —— 与 `settleBoot` 里判 `st.ready` 的字段**同一份清单** */
+const bootDataReady = () => Boolean(
+  st.dashboard && st.roadList && st.segmentList && st.stake && st.slices && st.refDict
+  && st.segmentDetail && st.trend && st.predict && st.defectDetail
+)
+
+/**
+ * 「叠加层已经落图、只是某个接口晚到」时的**数据补齐轮询**（★第八轮新增）。
+ *
+ * 为什么需要：老实现只在这一种情况下**记一条 error 就 return** —— 万一那个接口是"晚到"
+ * （而不是失败），`ready` 就永远不会再变，用户看到的是"地图好、右栏空、提示还挂着"。
+ * 现在每秒看一眼那 8 个字段，齐了就把 `ready` 补上（并把那条过期记账撤掉）；
+ * 有界（默认 3 分钟）且不重推图层（与 `armReadyRecovery` 的分工：那个负责"叠加层晚到"）。
+ */
+const armReadyDataRecovery = (deadlineMs = Date.now() + BOOT_RECOVERY_MS) => {
+  if (readyDataTimer) return
+
+  readyDataTimer = window.setInterval(() => {
+    if (!started || Date.now() > deadlineMs) {
+      stopReadyDataRecovery()
+
+      return
+    }
+
+    if (!bootDataReady()) return
+
+    stopReadyDataRecovery()
+
+    st.ready = true
+    st.bootError = ''
+    st.bootPhase = 'ready'
+
+    if (st.errors.some((item) => String(item).startsWith('ready:'))) {
+      st.errors = st.errors.filter((item) => !String(item).startsWith('ready:'))
+    }
+  }, 1000)
+}
+
 const settleBoot = async ({ adopted = true } = {}) => {
   if (bootSettling) return
 
@@ -3178,11 +3226,7 @@ const settleBoot = async ({ adopted = true } = {}) => {
     // 收尾期间又离开了大屏 ⇒ 状态归 `stop()` 管，这里不再回写
     if (!started) return
 
-    st.ready = Boolean(
-      overlayReady
-      && st.dashboard && st.roadList && st.segmentList && st.stake && st.slices && st.refDict
-      && st.segmentDetail && st.trend && st.predict && st.defectDetail
-    )
+    st.ready = Boolean(overlayReady && bootDataReady())
 
     // ★ 第八轮：`error`（文案「数据尚未就绪，请稍后重试」）**只留给真的没救的两件事** ——
     //   引擎 canvas 一直没起来（40s 超时）、或叠加层到了但某个接口真缺数据。
@@ -3198,14 +3242,17 @@ const settleBoot = async ({ adopted = true } = {}) => {
       }
 
       stopReadyRecovery()
+      stopReadyDataRecovery()
 
       return
     }
 
     if (overlayReady) {
-      // 叠加层到了、只是某个接口没齐：这是**真的缺数据**（不是时序问题），照旧记账
+      // 叠加层到了、只是某个接口没齐：记一条账（真缺数据时会一直挂着），
+      // ★ 同时挂**数据补齐轮询** —— 接口若是"晚到"而不是失败，齐了会自动置 ready（见该函数注释）
       st.bootError = '接口未齐（见面板计数与 errors）'
       recordError('ready', '接口未齐（见面板计数与 errors）')
+      armReadyDataRecovery()
 
       return
     }
@@ -3282,6 +3329,7 @@ export const stop = () => {
   }
   // 恢复轮询同样收掉（离开大屏后再回来会由 start() 重新挂）
   stopReadyRecovery()
+  stopReadyDataRecovery()
   userViewTouched = false
   hostEl = null
   started = false

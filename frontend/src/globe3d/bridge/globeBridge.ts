@@ -42,6 +42,30 @@ export const DEFAULT_START_POSITION: GlobeStartPosition = {
 	distance: 2000
 };
 
+/**
+ * ★2026-09-24：**卡塔尔演示大屏（`/#/screen`）的起始机位** —— 演示路网中心，近景 3D。
+ *
+ * 为什么必须有它（用户原话「为什么我的大屏第一次进去又是没有显示到卡塔尔」）：
+ *   `DEFAULT_START_POSITION` 是**湖南长沙**（主屏 `/#/globe` 的默认视角），而引擎是**全局单例**、
+ *   起始机位只在第一次 `bootGlobe()` 时用一次。直接打开 `/#/screen` 时若仍用长沙，画面会先落在
+ *   湖南（且叠加层还没落图 ⇒ 一个要素都没有），要等演示自己的相机命令 `ensure3dView()` 到位才切到
+ *   卡塔尔 —— 而 `ensure3dView()` 依赖 `getGlobeActions()`（引擎 UI 就绪才有），冷启动实测到
+ *   28~30 s 才生效 ⇒ **前 30 秒整屏是湖南**，"第一次进大屏看不到卡塔尔"就是这么来的。
+ *   现在引擎直接从卡塔尔的机位起步：tiles / 建筑 / 地形 / 叠加层从一开始就都在演示区域内。
+ *
+ * 数值来源（不手填）：`GET /api/v1/qa/road-list?granularity=road` 的 **8 条路 centroid 平均值**
+ *   = `(25.1688, 51.4272)` —— 与 `useQatarDemo.ensure3dView()` 的开屏视点**同一个点**
+ *   （那边是逐次从接口算，这里是同一个值的常量；两者必须一致，否则开屏会"先卡塔尔A、再跳到卡塔尔B"）。
+ *   复核脚本：`local/脚本/research/compute_qatar_view_center.py`；pitch/distance 取 `VIEW_3D`。
+ */
+export const QATAR_START_POSITION: GlobeStartPosition = {
+	lat: 25.1688,
+	lon: 51.4272,
+	pitch: 45,
+	yaw: 0,
+	distance: 2000
+};
+
 /** 3D 模式（近景、倾斜）参数 */
 export const VIEW_3D = { pitch: 45, distance: 2000 };
 

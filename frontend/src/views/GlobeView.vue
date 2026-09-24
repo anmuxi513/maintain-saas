@@ -7,6 +7,8 @@ import {
   setGlobePaused,
   isWebGL2Supported,
   DEFAULT_START_POSITION,
+  // ★2026-09-24：大屏（/#/screen）的起始机位 = 卡塔尔演示路网中心（见该常量注释）
+  QATAR_START_POSITION,
   VIEW_2D,
   VIEW_3D,
   NAV_MODE_SLIPPY,
@@ -89,8 +91,12 @@ const bootQatarDemo = async () => {
  * 还要再等 ~2s。若按引擎进度淡出，会出现"遮罩没了、但左栏/右栏还是空的"的空档，
  * 与湖南那屏"加载完直接就是完整页面"的观感不一致。
  * 演示浮层若因接口异常一直不就绪，最多等 `DEMO_READY_MAX_WAIT_MS` 就放行（不能把人卡在加载页）。
+ *
+ * ★2026-09-24：25s → **40s**。冷启动实测（引擎要拉贴图/模型/瓦片）演示数据到 ~33s 才 ready，
+ *   25s 的闸门会在"引擎刚起、叠加层还没落图"时就放行 ⇒ 用户先看到一张*没有卡塔尔数据*的地图；
+ *   现在遮罩一直留到演示真的就绪（或 40s 兜底），进去就是完整画面。
  */
-const DEMO_READY_MAX_WAIT_MS = 25000
+const DEMO_READY_MAX_WAIT_MS = 40000
 let demoSettled = false
 
 const demoSettledNow = () => {
@@ -365,12 +371,22 @@ const startPosition = computed(() => {
     return Number.isFinite(parsed) ? parsed : fallback
   }
 
+  /**
+   * ★2026-09-24：**大屏路由用卡塔尔的起始机位**（主屏仍用长沙默认）。
+   *
+   * 引擎是全局单例，起始机位只在第一次 `bootGlobe()` 时生效一次：直接打开 `/#/screen` 时若用
+   * 长沙默认值，画面会先落在湖南、要等演示的相机命令（依赖引擎 UI 就绪）到位才切卡塔尔 ——
+   * 冷启动实测前 ~30 s 整屏都是湖南，就是用户说的「第一次进去又是没有显示到卡塔尔」。
+   * 从主屏切进大屏时引擎早已 boot 过，这个值不生效（由演示的相机命令接管），行为不变。
+   */
+  const fallback = isQatarDemo.value ? QATAR_START_POSITION : DEFAULT_START_POSITION
+
   return {
-    lat: num(query.lat, DEFAULT_START_POSITION.lat),
-    lon: num(query.lon, DEFAULT_START_POSITION.lon),
-    pitch: num(query.pitch, DEFAULT_START_POSITION.pitch),
-    yaw: num(query.yaw, DEFAULT_START_POSITION.yaw),
-    distance: num(query.distance, DEFAULT_START_POSITION.distance),
+    lat: num(query.lat, fallback.lat),
+    lon: num(query.lon, fallback.lon),
+    pitch: num(query.pitch, fallback.pitch),
+    yaw: num(query.yaw, fallback.yaw),
+    distance: num(query.distance, fallback.distance),
   }
 })
 
