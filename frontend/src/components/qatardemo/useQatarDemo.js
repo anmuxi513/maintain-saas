@@ -1747,16 +1747,112 @@ const releaseCanvas = (host) => {
 }
 
 /**
+ * 叠加层**是否已经真的落图**（★第八轮定稿，专治「第一次进大屏弹『数据尚未就绪』」）。
+ *
+ * 为什么不能只看 `cockpitState.overlay.byPrefix`：那个读数会被**本页**的
+ * `useQatarLayers.applyLayers()` 用"按图层开关过滤后的那一批"重写（`mirrorCounts`），
+ * 而过滤后的那一批里**没有 `facility:` 前缀的要素** —— 第五轮起设施不再推 2D 贴地点
+ * （`LAYER_BUILDERS` 已删掉 `facility` 项，验收 §7-8 的硬口径就是 `byPrefix.facility === 0`）。
+ * 于是老口径 `disease>0 && heat>0 && facility>0` 在 `applyLayers` 落图之后**永远不成立**：
+ * `waitOverlay` 空等满 40s ⇒ `bootPhase='error'`（弹「数据尚未就绪，请稍后重试」）、
+ * `st.ready` 永远为假、连开屏那步 3D 都要拖到 50s 之后才跑。
+ * 实测（冷启动首屏）：叠加层 27.9s 就落图了（`pushed=2766`），而 `ready` 到 100s 仍是 false ——
+ * 与用户报的现象逐字吻合。
+ *
+ * 现在的判据是**两条通道任一条成功**：
+ *   ① 引擎侧最近一次成功推送（`useCockpit.syncOverlay` 的全量：heat + facility + disease）；
+ *   ② 本页过滤后推送（`useQatarLayers.applyLayers`）——用"成功推送次数 + 最近一次要素数 +
+ *      没有错误"表述，效果上只认**成功落图**的那一次。
+ */
+const overlayLanded = () => {
+  const overlay = cockpitState.overlay
+  const counts = overlayCounts.value
+
+  const byCockpit = Boolean(
+    overlay?.ok === true && counts.disease > 0 && counts.heat > 0 && counts.facility > 0
+  )
+  const byLayers = Boolean(
+    layersState.applied > 0 && layersState.lastRibbons > 0 && !layersState.error
+  )
+
+  return byCockpit || byLayers
+}
+
+/**
+ * 引擎自身的加载进度（`.ready` + `resourcesLoadingProgress`），供"还在推进吗"的判断使用。
+ *
+ * 为什么要它：冷启动时引擎要先把贴图/模型/瓦片拉下来（实测机器忙的时候要 **70s+** 才把
+ * 叠加层落图），这段时间里 `layersState` / `overlay` 这些业务读数**一格都不动** ——
+ * 只看业务读数会把"正在加载"误判成"卡死了"。引擎自己的进度是逐格往上走的，最可靠的推进信号。
+ * 读不到（引擎还没建 UI）返回固定串，不抛异常。
+ */
+const engineLoadSignal = () => {
+  try {
+    const ui = getGlobeUI()
+
+    if (!ui) return 'no-ui'
+
+    const ready = ui.ready?.value ? 'ready' : 'loading'
+    const progress = Number(ui.getStateFieldValue('resourcesLoadingProgress')) || 0
+
+    return `${ready}:${progress.toFixed(3)}`
+  } catch {
+    return 'n/a'
+  }
+}
+
+/** 叠加层"落图进度"指纹：一变就说明还在推进（而不是卡死） */
+const overlayProgressToken = () => [
+  layersState.applied,
+  layersState.lastRibbons,
+  String(layersState.error || ''),
+  cockpitState.overlay?.ok === true ? 'ok' : (cockpitState.overlay?.ok === false ? 'fail' : 'none'),
+  overlayCounts.value.disease,
+  overlayCounts.value.heat,
+  // ★ 引擎自身的加载进度也算推进（见 `engineLoadSignal`）—— 冷启动那 70s 就靠它撑住
+  engineLoadSignal(),
+].join('|')
+
+/**
  * 等引擎启动 + 叠加层落图。引擎与租户数据由 `GlobeView.bootQatarDemo()` 负责，
  * 这里只**轮询**它们的就绪情况（绝不自己 bootstrap，避免与 GlobeView 的重载抢状态）。
+ *
+ * ★ 第八轮：预算从"40s 一刀切"改成**看推进**——
+ *   · `softMs` 之内正常等（实测冷启动引擎 ~28s、机器忙时要 70s+ 才把叠加层落图）；
+ *   · 过了 `softMs`，只要还在推进（引擎加载进度 / 推送次数 / 接口到位数在变）就继续等，最多 `hardMs`；
+ *   · 只有**连续 `stallMs` 一点推进都没有**才判失败 —— 那才是真的起不来。
+ *   判失败也不等于这一轮没救：`settleBoot()` 会用 `armReadyRecovery()` 挂一个有界恢复轮询
+ *   （同样是"还在推进就不算失败"），叠加层晚到也能把 `ready` 补上，不需要用户刷新。
+ *
+ * @returns {Promise<boolean>} 叠加层是否已落图
  */
-const waitOverlay = async (timeoutMs = 40000) => {
+const BOOT_OVERLAY_SOFT_MS = 45000
+const BOOT_OVERLAY_HARD_MS = 150000
+const BOOT_OVERLAY_STALL_MS = 15000
+
+const waitOverlay = async (
+  softMs = BOOT_OVERLAY_SOFT_MS,
+  hardMs = BOOT_OVERLAY_HARD_MS,
+  stallMs = BOOT_OVERLAY_STALL_MS
+) => {
   const startedAt = Date.now()
+  let token = overlayProgressToken()
+  let progressedAt = startedAt
 
-  while (Date.now() - startedAt < timeoutMs) {
-    const counts = overlayCounts.value
+  while (Date.now() - startedAt < hardMs) {
+    if (overlayLanded()) return true
 
-    if (counts.disease > 0 && counts.heat > 0 && counts.facility > 0) return true
+    const now = Date.now()
+    const next = overlayProgressToken()
+
+    if (next !== token) {
+      token = next
+      progressedAt = now
+    } else if (now - startedAt > softMs && now - progressedAt > stallMs) {
+      // 过了宽限期且连续 stallMs 毫无推进 ⇒ 引擎/叠加层是真的没起来
+      return false
+    }
+
     // 还没落图（引擎/租户数据仍在加载）——只等，不主动 syncOverlay
     await new Promise((resolve) => setTimeout(resolve, 500))
   }
@@ -2946,6 +3042,152 @@ const armBoot3dGuard = () => {
 // 启动 / 卸载
 // ---------------------------------------------------------------------------
 
+// ---------------------------------------------------------------------------
+// 开屏收尾（★第八轮：可重入 + 有界恢复，专治"第一次进大屏弹『数据尚未就绪』"）
+// ---------------------------------------------------------------------------
+/** 收尾是否正在跑（`start()` 与恢复轮询都会触发 `settleBoot()`，防重入） */
+let bootSettling = false
+/** `ready` 恢复轮询定时器（见 `armReadyRecovery`） */
+let readyRecoveryTimer = null
+/** 恢复轮询的最长追等时间（从挂上那一刻算起）—— 慢机器冷启动实测要 70s+，这里给足余量 */
+const BOOT_RECOVERY_MS = 180000
+
+const stopReadyRecovery = () => {
+  if (readyRecoveryTimer) {
+    window.clearInterval(readyRecoveryTimer)
+    readyRecoveryTimer = null
+  }
+}
+
+/**
+ * `ready` 恢复轮询：**`waitOverlay()` 没等到也不收手**。
+ *
+ * 为什么需要：引擎冷启动（实测 ~28s，机器忙时 **70s+**）可能超过 `waitOverlay` 的宽限期，
+ * 老实现到点就把 `bootPhase` 置成 `error` 并彻底停下 —— 于是用户停在加载页上看
+ * 「数据尚未就绪，请稍后重试」，左栏/右栏也一直是空的，只能手动刷新。
+ * 现在：预算内没等到就先把这条路挂上，之后每秒看一眼 `overlayLanded()`，
+ * 叠加层一落图就自动补推图层 / 拉 3D / 置 `ready`，用户什么都不用做。
+ *
+ * ★ 期间 `bootPhase` 保持 `loading`（文案「正在加载…」）—— **只有追等窗口也用完了**
+ *   才置 `error`（文案「数据尚未就绪，请稍后重试」）：那才是真的起不来了。
+ *
+ * 有界（`deadlineMs`，默认 3 分钟）+ `stop()` 会清掉，不会常驻。
+ */
+const armReadyRecovery = (deadlineMs = Date.now() + BOOT_RECOVERY_MS) => {
+  if (readyRecoveryTimer) return
+
+  readyRecoveryTimer = window.setInterval(() => {
+    if (!started || Date.now() > deadlineMs) {
+      stopReadyRecovery()
+
+      // 追等窗口也用完、叠加层始终没落图 ⇒ 到这一步才是真的没救，把错误态亮出来
+      if (started && !overlayLanded()) {
+        st.bootError = '叠加层始终未落图（引擎未就绪）'
+        st.bootPhase = 'error'
+        recordError('ready', '叠加层始终未落图（引擎未就绪）')
+      }
+
+      return
+    }
+
+    if (!overlayLanded()) return
+
+    stopReadyRecovery()
+    settleBoot().catch(() => false)
+  }, 1000)
+}
+
+/**
+ * 开屏收尾：等叠加层落图 → 拉 3D → 按图层开关重推一次 → 等设施实例 → 再拉一次 3D → 置 `ready`。
+ *
+ * 可重入（`bootSettling` 锁）：正常路径由 `start()` 调一次；若那一轮没等到叠加层，
+ * `armReadyRecovery()` 会在数据晚到时再调一次（第二次进来时 `waitOverlay` 立刻返回 true，
+ * 直接走完剩下的步骤）—— 也就是"晚到的数据也能把大屏补成完整态"。
+ *
+ * ★ `st.bootPhase`：`error`（文案「数据尚未就绪，请稍后重试」）**只留给真的没救的情况**
+ *   —— 引擎 canvas 起不来、或叠加层到了但接口真缺数据。仍在等待的冷启动一律保持
+ *   `loading`（文案「正在加载…」），由 `armReadyRecovery()` 继续追等；**只有追等窗口也用完**
+ *   才由它置 `error`。这样"第一次进大屏"就再也不会误报成"数据没有就绪"。
+ */
+const settleBoot = async ({ adopted = true } = {}) => {
+  if (bootSettling) return
+
+  bootSettling = true
+
+  try {
+    const overlayReady = await waitOverlay()
+
+    // 等叠加层期间用户可能已经离开大屏（`stop()` 把 `started` 置回 false、
+    // `st.ready`/`bootPhase` 复位）。这里必须**立刻收手**：否则收尾会在离开之后
+    // 把 `ready` 又置真、还会重新挂上 3D 守护，界面状态与路由就对不上了。
+    if (!started) return
+
+    if (overlayReady) await ensure3dView({ attempts: 4 })
+
+    // 第二轮：叠加层落图后按图层开关**过滤一次再推**（useCockpit 推的是全量；
+    // 之后它每次重推（选中/切租户）都会由 bindLayerSync 的 watch 再过滤一次）。
+    if (overlayReady) await applyLayers()
+
+    // ★ 第四轮：上面那次 applyLayers 已经调用 syncFacilityModels() 把设施要素（含 288 根
+    //   真实路灯杆）交给了 3D 通道，但引擎是"**下一帧**按需建实例组"的。验收脚本在
+    //   `ready` 一置真就立刻读 `getGlobeFacilityState()`，实测偶发读到空组 ⇒ 这里显式
+    //   等一次（最多 4 s，等不到也不阻塞），让 `ready` 同时代表"渲染通道也就绪"。
+    if (overlayReady) await waitFacilityInstances()
+
+    // ★ 第七轮：**开屏必须是 3D** 的最后一次兜底 —— 放在 `st.ready` 置真之前，
+    //   这样验收脚本读到的第一个 `ready` 一定是 3D 视角（判据见 `is3d`）。
+    //   `attempts: 6`：引擎的相机过渡是平滑的（~2 s），要留足"切过去 + 等导航模式真的变成 3D"的预算。
+    const boot3d = await ensure3dView({ attempts: 6 }).catch(() => false)
+
+    if (!boot3d) console.warn('[qatar-demo] 开屏 3D 兜底未成功：引擎/相机可能仍未就绪')
+
+    // ready 之后再守一段（引擎自身的初始视角可能更晚落地）；用户切过视图就收手。
+    // 不记进 errors：这是观感兜底，不是本页的接口/交互缺陷。
+    if (boot3d && started) armBoot3dGuard()
+
+    // 收尾期间又离开了大屏 ⇒ 状态归 `stop()` 管，这里不再回写
+    if (!started) return
+
+    st.ready = Boolean(
+      overlayReady
+      && st.dashboard && st.roadList && st.segmentList && st.stake && st.slices && st.refDict
+      && st.segmentDetail && st.trend && st.predict && st.defectDetail
+    )
+
+    // ★ 第八轮：`error`（文案「数据尚未就绪，请稍后重试」）**只留给真的没救的两件事** ——
+    //   引擎 canvas 一直没起来（40s 超时）、或叠加层到了但某个接口真缺数据。
+    //   "引擎还在冷启动、叠加层还没落图"**不算错**：保持 `loading`（文案「正在加载…」）
+    //   并交由 `armReadyRecovery()` 追等 —— 这正是用户报的"第一次进大屏就弹数据没有就绪"的来源。
+    st.bootPhase = st.ready ? 'ready' : ((overlayReady || !adopted) ? 'error' : 'loading')
+
+    if (st.ready) {
+      st.bootError = ''
+      // 恢复轮询刚把大屏补成完整态时，把"那一轮没等到"的旧记账撤掉（否则读数是过期结论）
+      if (st.errors.some((item) => String(item).startsWith('ready:'))) {
+        st.errors = st.errors.filter((item) => !String(item).startsWith('ready:'))
+      }
+
+      stopReadyRecovery()
+
+      return
+    }
+
+    if (overlayReady) {
+      // 叠加层到了、只是某个接口没齐：这是**真的缺数据**（不是时序问题），照旧记账
+      st.bootError = '接口未齐（见面板计数与 errors）'
+      recordError('ready', '接口未齐（见面板计数与 errors）')
+
+      return
+    }
+
+    // 叠加层没落图：先挂有界恢复轮询等它晚到，不立刻断言失败
+    st.bootError = '叠加层尚未落图（引擎可能在冷启动）'
+    armReadyRecovery()
+  } finally {
+    bootSettling = false
+  }
+}
+
 /**
  * 启动本浮层。`host` = `[data-role="qd-map"]` 元素。
  *
@@ -2994,42 +3236,8 @@ export const start = async (host) => {
 
   if (firstRoad?.road_name) await selectRoad(firstRoad.road_name)
 
-  const overlayReady = await waitOverlay()
-
-  if (overlayReady) await ensure3dView({ attempts: 4 })
-
-  // 第二轮：叠加层落图后按图层开关**过滤一次再推**（useCockpit 推的是全量；
-  // 之后它每次重推（选中/切租户）都会由 bindLayerSync 的 watch 再过滤一次）。
-  if (overlayReady) await applyLayers()
-
-  // ★ 第四轮：上面那次 applyLayers 已经调用 syncFacilityModels() 把设施要素（含 288 根
-  //   真实路灯杆）交给了 3D 通道，但引擎是"**下一帧**按需建实例组"的。验收脚本在
-  //   `ready` 一置真就立刻读 `getGlobeFacilityState()`，实测偶发读到空组 ⇒ 这里显式
-  //   等一次（最多 4 s，等不到也不阻塞），让 `ready` 同时代表"渲染通道也就绪"。
-  if (overlayReady) await waitFacilityInstances()
-
-  // ★ 第七轮：**开屏必须是 3D** 的最后一次兜底 —— 放在 `st.ready` 置真之前，
-  //   这样验收脚本读到的第一个 `ready` 一定是 3D 视角（判据见 `is3d`）。
-  //   `attempts: 6`：引擎的相机过渡是平滑的（~2 s），要留足"切过去 + 等导航模式真的变成 3D"的预算。
-  const boot3d = await ensure3dView({ attempts: 6 }).catch(() => false)
-
-  if (!boot3d) console.warn('[qatar-demo] 开屏 3D 兜底未成功：引擎/相机可能仍未就绪')
-
-  // ready 之后再守一段（引擎自身的初始视角可能更晚落地）；用户切过视图就收手。
-  // 不记进 errors：这是观感兜底，不是本页的接口/交互缺陷。
-  if (boot3d) armBoot3dGuard()
-
-  st.bootPhase = overlayReady ? 'ready' : 'error'
-  st.ready = Boolean(
-    overlayReady
-    && st.dashboard && st.roadList && st.segmentList && st.stake && st.slices && st.refDict
-    && st.segmentDetail && st.trend && st.predict && st.defectDetail
-  )
-
-  if (!st.ready) {
-    // 数据没齐也把句柄挂上：验收脚本要能读到 errors 与各模块计数
-    recordError('ready', '接口/叠加层未齐（见面板计数与 errors）')
-  }
+  // 收尾（置 ready / 挂 3D 守护 / 必要时挂恢复轮询）见 `settleBoot()` 的注释
+  await settleBoot({ adopted })
 }
 
 export const stop = () => {
@@ -3042,6 +3250,8 @@ export const stop = () => {
     window.clearInterval(boot3dGuardTimer)
     boot3dGuardTimer = null
   }
+  // 恢复轮询同样收掉（离开大屏后再回来会由 start() 重新挂）
+  stopReadyRecovery()
   userViewTouched = false
   hostEl = null
   started = false
