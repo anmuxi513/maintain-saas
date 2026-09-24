@@ -132,18 +132,33 @@ export const OverlayShapeCode = {
 	 *     所以实例 stride 仍是 15，不需要改缓冲布局。
 	 */
 	ClusterBadge: 12,
-	ClusterDigitBase: 13
+	ClusterDigitBase: 13,
+	/**
+	 * ★2026-09-25：**带样式的角标圆底** —— 码 = `ClusterBadgeBase + 严重度序号`（40/41/42）。
+	 *
+	 * 用户要求「数字的样式也贴合病害点的 icon 样式」⇒ 圆底不再是那个深蓝圆，而是
+	 * **从病害图钉的头上裁下来的圆盘**（深色圆盘 + 同色外圈 + 细白描边），
+	 * 按严重度取三格：轻（青）/ 中（橙）/ 重（红），与簇的 icon 同色系 —— 数字角标因此
+	 * 与图钉看起来是"一套东西"。
+	 *   · 业务侧：`shape: 'cluster-badge'` + `sprite: 0|1|2`（严重度序号）；
+	 *   · 图集格：40+序号 → **格 17+序号**（见 overlay.frag 的分段落格）；
+	 *   · 中心锚定 + 吃像素偏移（和数字一样，靠 `offsetX/offsetY` 摆在 icon 右上角）。
+	 * ⚠️ `ClusterBadge = 12`（格 6 的深蓝圆）是**历史口径**，业务已不再推，保留映射
+	 *   （旧数据不会画错格，且它记录了格 6 的用途）。
+	 */
+	ClusterBadgeBase: 40
 } as const;
 
 /**
  * 图片标记图集里的格子数（与 overlay.frag 的 `SpriteCells` 必须一致）。
- * 格序：0/1/2 AI 病害 · 3/4/5 人工巡检 · 6 数字角标圆底 · 7..16 数字 0..9（共 17 格）。
+ * 格序：0/1/2 AI 病害 · 3/4/5 人工巡检 · 6 历史圆底 · 7..16 数字 0..9 · 17/18/19 角标圆底
+ * （轻/中/重，取自病害图钉的头部）—— 共 **20 格**。
  *
  * ★2026-09-25：**聚合簇的图标就是这份图集里的病害/巡检图钉**（用户：「就用我已经有的病害
- *   icon 当聚合样式，在这个的右上角显示数字」）⇒ 不新增格位、不新增形状码，
- *   簇的 icon 就是一条普通的 `'sprite'` / `'sprite-manual'` 要素。
+ *   icon 当聚合样式」）⇒ 不新增格位、不新增形状码，簇的 icon 就是一条普通的
+ *   `'sprite'` / `'sprite-manual'` 要素。
  */
-export const OverlaySpriteCellCount = 17;
+export const OverlaySpriteCellCount = 20;
 
 /**
  * ★2026-09-25：**屏显恒定像素的 billboard 类形状**（实例 [4] 分量传的是像素高度，不是世界高的倍数）。
@@ -666,10 +681,11 @@ export default class OverlayLayer extends RenderableObject3D {
 			return OverlayShapeCode.LampGlow;
 		}
 
-		// ★2026-09-25：聚合点「数字角标圆底」（中心锚定 + 像素偏移，码恒 12）与其上的数字（码 = 13 + 数字）
+		// ★2026-09-25：聚合点「数字角标圆底」（中心锚定 + 像素偏移，码 = 40 + 严重度序号）
+		//   与其上的数字（码 = 13 + 数字）
 		//   （聚合簇的 icon 直接复用 `'sprite'` / `'sprite-manual'`，走上面两条分支，不在这里）
 		if (feature.shape === 'cluster-badge') {
-			return OverlayShapeCode.ClusterBadge;
+			return OverlayShapeCode.ClusterBadgeBase + feature.sprite;
 		}
 
 		if (feature.shape === 'cluster-digit') {

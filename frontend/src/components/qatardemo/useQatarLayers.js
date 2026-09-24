@@ -1200,12 +1200,15 @@ const LAYER_BUILDERS = {
  * ④ 被**选中 / 正在闪**的那一个点**永不吸收**（`pinnedKeys()`）—— 点谁就一定看得见谁，
  *    哪怕它正处在一大团簇里（这也是"点病害点 → 图钉 + 贴地脉冲"这套选中反馈的前提）。
  * ⑤ 簇标 = **已有的病害图钉当 icon + 右上角一个小数字角标**（★2026-09-25 用户口径：
- *    「就用我已经有的病害 icon 当聚合样式，在这个的右上角显示数字」）：
+ *    「就用我已经有的病害 icon 当聚合样式，在这个的右上角显示数字」+「数字的样式也贴合
+ *    病害点的 icon 样式」）：
  *      · icon 直接复用图集里的病害（格 0/1/2）或巡检图钉（格 3/4/5）—— 取簇内**最严重**
  *        的那一族的图钉（AI 病害等级 1/2/3 与巡检 轻/中/重 统一成 1/2/3 再比大小；
- *        同级时偏向 AI 病害）⇒ 簇里最要紧的事一眼看得出来，且**不新增任何图集格位**；
- *      · 角标 = 圆底（`shape: 'cluster-badge'`，码 12 → 图集第 6 格）+ 逐位数字
- *        （`shape: 'cluster-digit'`，码 13+d → 图集 7+d 格），两者都是**中心锚定**的 billboard，
+ *        同级时偏向 AI 病害）⇒ 簇里最要紧的事一眼看得出来，且 icon 不新增图集格位；
+ *      · 角标 = 圆底 + 逐位数字。圆底也是**从病害图钉的头上裁下来的圆盘**
+ *        （深色圆盘 + 同色外圈 + 细白描边，按严重度取青/橙/红三款，`shape: 'cluster-badge'`
+ *        + `sprite: 0|1|2` → 码 40/41/42 → 图集格 17/18/19），数字是白色字形
+ *        （`shape: 'cluster-digit'`，码 13+d → 图集 7+d 格）；两者都是**中心锚定**的 billboard，
  *        靠**设备像素偏移** `offsetX/offsetY` 摆到 icon 的右上角。
  */
 /** 目标"屏幕格"边长（设备像素）：一个格里的点会被合成一簇 */
@@ -1252,12 +1255,13 @@ const CLUSTER_DIGIT_MAX_PX = 17
 const CLUSTER_BADGE_TOP_RATIO = 0.97
 const CLUSTER_BADGE_INSET_RATIO = 0.15
 /**
- * 图集读数（`local/脚本/research/measure_cluster_cells.py` 实测，144 px 格）：
- *   · 圆底直径 / 格边长 = 126/144 = 0.875（所以"想要直径 D 的圆"要给它 D/0.875 的面片）；
+ * 图集读数（`local/脚本/research/measure_cluster_cells.py` + `measure_pin_disc.py` 实测，144 px 格）：
+ *   · 角标圆底直径 / 格边长 = **117/144 = 0.8125**（★2026-09-25 起圆底取自病害图钉的头部，
+ *     与旧的深蓝圆底 126/144 不同）⇒ "想要直径 D 的圆"要给它 `D/0.8125` 的面片；
  *   · 数字字形高 / 格边长 = 0.4875、宽 / 格边长 = 下面这张按 0..9 的实测表。
  * 用实测值而不是"估一个"，是为了让"角标 + 数字"在任何点数下都排得匀（不叠、不裁）。
  */
-const CLUSTER_BADGE_CIRCLE_RATIO = 0.875
+const CLUSTER_BADGE_CIRCLE_RATIO = 0.8125
 const CLUSTER_DIGIT_HEIGHT_RATIO = 0.4875
 const CLUSTER_DIGIT_WIDTH_RATIO = [0.3472, 0.2083, 0.3194, 0.3125, 0.3681, 0.3056, 0.3403, 0.3333, 0.3472, 0.3403]
 /** 簇标抬升（米）：与病害点同一口径（贴地，只避免与路面共面） */
@@ -1590,12 +1594,14 @@ const clusterFeatures = (plan) => {
       drawLayer: 2,
     })
 
-    // ② 数字角标圆底（摆到 icon 右上角）
+    // ② 数字角标圆底（摆到 icon 右上角）：★2026-09-25 起圆底**按严重度取病害图钉的头部**
+    //    （码 = 40 + 序号 → 图集格 17+序号），于是角标与 icon 是同色同一套样式
     out.push({
       ...base,
       sizeX: layout.badgeD / CLUSTER_BADGE_CIRCLE_RATIO,
       sizeY: layout.badgeD / CLUSTER_BADGE_CIRCLE_RATIO,
       shape: 'cluster-badge',
+      sprite: iconCell,
       offsetX: layout.badgeCx,
       offsetY: layout.badgeCy,
       drawLayer: 3,

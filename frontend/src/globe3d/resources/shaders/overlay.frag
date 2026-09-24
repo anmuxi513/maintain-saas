@@ -128,19 +128,24 @@ const float BandRipplePeakAlpha = 0.50;
 const float EmphMarginHalfWidths = 1.80;
 
 /* ── ★2026-09-24 图片标记（sprite）：图集几何常量 ───────────────────────────────
- * 图集 **17 格横排**（每格 144×144），格序：
+ * 图集 **20 格横排**（每格 144×144），格序：
  *   0/1/2   AI 病害 轻 / 中 / 重（青 / 橙 / 红）的图钉
  *   3/4/5   人工巡检病害 轻 / 中 / 重（用户新给的扁平图标）
- *   6       数字角标的圆底（深蓝圆 + 白描边），7..16 = 数字 0..9（叠在圆底上）
- * 生成脚本：`local/脚本/research/merge_markers_atlas.py`；格内 UV 原点在左上、v 向下。
+ *   6       历史圆底（深蓝圆 + 白描边）—— ★2026-09-25 起业务不再推，见下面的说明
+ *   7..16   数字 0..9（白色）
+ *   17/18/19 ★2026-09-25：**数字角标的圆底，按严重度取自病害图钉的"头"**
+ *            （深色圆盘 + 同色外圈 + 细白描边，与病害图钉逐像素同一套样式）
+ * 生成脚本：`local/脚本/research/merge_markers_atlas.py`（格 0..16）+
+ *   `local/脚本/research/add_cluster_badge_cells.py`（格 17..19）；格子 UV 原点在左上、v 向下。
  *
  * 形状码与格的对应（**分段映射，不是一条线性式子** —— 这是扩图集时最容易踩的坑）：
- *   病害码 2/3/4   → 格 0/1/2   （`SpriteBase`）
- *   巡检码 7/8/9   → 格 3/4/5   （`ManualSpriteBase`）
- *   数字底码 12    → 格 6
- *   数字码 13..22  → 格 7..16
+ *   病害码 2/3/4     → 格 0/1/2   （`SpriteBase`）
+ *   巡检码 7/8/9     → 格 3/4/5   （`ManualSpriteBase`）
+ *   历史圆底码 12    → 格 6       （业务已不用，保留映射免得旧数据画错格）
+ *   数字码 13..22    → 格 7..16
+ *   角标圆底码 40..42 → 格 17..19 （`ClusterBadgeBase` + 严重度序号）
  * ★2026-09-25：**聚合 icon 就是病害/巡检图钉本身**（用户：「就用我已经有的病害 icon 当聚合
- *   样式，在这个的右上角显示数字」）⇒ 它走 2/3/4 或 7/8/9，**没有新增格位**，落格与单点一致。
+ *   样式」）⇒ 它走 2/3/4 或 7/8/9，没有新增格位；只有"数字角标的圆底"新增了 3 个格。
  * 各区间**互不相邻**：5 = 贴地脉冲、6 = 路灯亮光夹在中间，区间不能合并写。
  *
  * ⚠️ 环心/半径常量（`SpriteBadgeCenter` / `SpriteBadgeRadius`）当前没有分支使用：
@@ -148,16 +153,20 @@ const float EmphMarginHalfWidths = 1.80;
  *   保留是为了记录图集里环的几何，改图集时要一起核对。
  */
 const float SpriteBase = 2.0;             // 病害码基（2/3/4）
-const float SpriteCells = 17.0;           // 图集总格数（UV 分母，必须与 PNG 实际格数一致）
+const float SpriteCells = 20.0;           // 图集总格数（UV 分母，必须与 PNG 实际格数一致）
 /** 病害 sprite 码上界 = 2 + (3-1) + 0.1 = **4.1**（与 overlay.vert 同值） */
 const float DiseaseSpriteMaxCode = 4.1;
 /** 人工巡检 sprite 码基与上界：7/8/9 → 格 3/4/5 */
 const float ManualSpriteBase = 7.0;
 const float ManualSpriteMaxCode = 9.1;
-/** 聚合数字底码 12 → 格 6；数字码 13+digit → 格 7+digit */
+/** 历史圆底码 12 → 格 6；数字码 13+digit → 格 7+digit */
 const float ClusterBadgeCode = 12.0;
 const float ClusterDigitBase = 13.0;
 const float ClusterDigitMaxCode = 22.1;
+/** ★2026-09-25：**带样式的角标圆底** 码 40+序号 → 格 17+序号（0/1/2 = 轻/中/重） */
+const float ClusterBadgeBase = 40.0;
+const float ClusterBadgeMinCode = 39.5;
+const float ClusterBadgeMaxCode = 42.5;
 const vec2 SpriteBadgeCenter = vec2(0.5, 0.403);
 const float SpriteBadgeRadius = 0.359;
 
@@ -226,14 +235,14 @@ void main() {
 	if ((vShape > 1.9 && vShape < DiseaseSpriteMaxCode)
 			|| (vShape > ManualSpriteBase - 0.1 && vShape < ManualSpriteMaxCode)
 			|| (vShape > ClusterBadgeCode - 0.1 && vShape < ClusterBadgeCode + 0.1)
-			|| (vShape > ClusterDigitBase - 0.1 && vShape < ClusterDigitMaxCode)) {
+			|| (vShape > ClusterDigitBase - 0.1 && vShape < ClusterDigitMaxCode)
+			|| (vShape > ClusterBadgeMinCode && vShape < ClusterBadgeMaxCode)) {
 		if (uSpriteReady < 0.5) {
 			discard;
 		}
 
-		// **分段映射**：病害 2/3/4 → 格 0/1/2；巡检 7/8/9 → 格 3/4/5；
-		// 数字底 12 → 格 6；数字 13+digit → 格 7+digit。
-		// （聚合 icon 用的就是病害/巡检那几格，不再单列段。）
+		// **分段映射**：病害 2/3/4 → 格 0/1/2；巡检 7/8/9 → 格 3/4/5；历史圆底 12 → 格 6；
+		// 数字 13+digit → 格 7+digit；带样式的角标圆底 40+序号 → 格 17+序号。
 		// ⚠️ 绝对不要写成 `floor(vShape - SpriteBase + 0.5)`（那是"一条线性式子"的老写法）：
 		//   多段图集下它会把巡检码映到格 5/6/7、把数字码映到格 11/12…，全画错格。
 		float cell;
@@ -242,9 +251,11 @@ void main() {
 		} else if (vShape < 10.0) {
 			cell = (vShape - ManualSpriteBase) + 3.0;                    // 7/8/9 → 3/4/5
 		} else if (vShape < 12.5) {
-			cell = 6.0;                                                  // 数字底 → 6
-		} else {
+			cell = 6.0;                                                  // 历史圆底 → 6
+		} else if (vShape < 25.0) {
 			cell = (vShape - ClusterDigitBase) + 7.0;                    // 13+digit → 7+digit
+		} else {
+			cell = (vShape - ClusterBadgeBase) + 17.0;                   // 40/41/42 → 17/18/19
 		}
 
 		cell = clamp(cell, 0.0, SpriteCells - 1.0);

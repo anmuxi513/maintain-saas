@@ -63,17 +63,16 @@ uniform float uTanHalfFovY;
 uniform float uOverlayLiftM;
 uniform float uLiftDepthScale;
 /**
- * ★2026-09-24：sprite（图钉 / 巡检 / 聚合 icon / 聚合数字底 / 聚合数字）的形状码判定区间。
+ * ★2026-09-24：sprite（图钉 / 巡检 / 聚合 icon / 聚合角标圆底 / 聚合数字）的形状码判定区间。
  *
- * 图集 **17 格**（0/1/2 病害、3/4/5 巡检、6 数字底、7..16 数字 0..9），形状码是**分段映射**
- * （片元里按段算格号），所以这里要**四个互不相邻**的区间：
- *   病害 2/3/4 · 巡检 7/8/9 · 数字底 12 · 数字 13..22
+ * 图集 **20 格**（0/1/2 病害、3/4/5 巡检、6 历史圆底、7..16 数字、17..19 带样式的角标圆底），
+ * 形状码是**分段映射**（片元里按段算格号），所以这里要**五个互不相邻**的区间：
+ *   病害 2/3/4 · 巡检 7/8/9 · 历史圆底 12 · 数字 13..22 · 角标圆底 40..42
  * 左边界取 **1.9**（不是 1.5！）：色带的"两端接缝"码是 1.75，用 1.5 会把色带误判成 sprite。
  * ⚠️ 中间的 5（贴地脉冲）、6（路灯亮光）不能被吞进来 —— 区间分开写，别合并。
  *
  * ★2026-09-25：**聚合 icon 直接复用病害/巡检图钉**（用户：「就用我已经有的病害 icon 当聚合样式」）
- *   ⇒ 它的形状码就是 2/3/4 或 7/8/9，落格与单点完全同一套，**不需要任何新区间、新格位**。
- *   它同样是"底边贴锚点向上长"的图钉，所以也不用吃像素偏移（见下面的 offsetPx）。
+ *   ⇒ 它的形状码就是 2/3/4 或 7/8/9，**不需要新区间**；只有"角标圆底"新增了 40..42。
  */
 const float SpriteMinCode = 1.9;
 const float DiseaseSpriteMaxCode = 4.1;
@@ -82,11 +81,21 @@ const float ManualSpriteMaxCode = 9.1;
 const float ClusterBadgeCode = 12.0;
 const float ClusterDigitMinCode = 12.9;
 const float ClusterDigitMaxCode = 22.1;
+/**
+ * ★2026-09-25：**带样式的角标圆底**（码 40+严重度序号 → 图集格 17+序号）。
+ *
+ * 它是"数字角标的底盘"：**中心锚定 + 吃像素偏移**（和数字一样），所以必须算进
+ * `isClusterCode` 里；圆本身取自病害图钉的头部（深色圆盘 + 同色外圈 + 细白描边），
+ * 于是数字角标与图钉是同一套样式（用户要求「数字的样式也贴合病害点的 icon 样式」）。
+ */
+const float ClusterBadgeMinCode = 39.5;
+const float ClusterBadgeMaxCode = 42.5;
 
-/** 本实例是不是"聚合数字底 / 聚合数字"（这两个要走像素偏移 + 中心锚定，见下面的 offsetPx） */
+/** 本实例是不是"聚合角标圆底 / 聚合数字"（这些要走像素偏移 + 中心锚定，见下面的 offsetPx） */
 bool isClusterCode(float code) {
 	return (code > ClusterBadgeCode - 0.1 && code < ClusterBadgeCode + 0.1)
-		|| (code > ClusterDigitMinCode && code < ClusterDigitMaxCode);
+		|| (code > ClusterDigitMinCode && code < ClusterDigitMaxCode)
+		|| (code > ClusterBadgeMinCode && code < ClusterBadgeMaxCode);
 }
 
 /**
@@ -167,7 +176,8 @@ void main() {
 	//   色带的"两端都是接缝"码正好是 **1.75**，用 1.5 当左边界会把那一整类色带
 	//   误送进 sprite 分支（按"米的尺寸"当像素画图钉）⇒ 路网会整片消失/糊掉
 	//   （2026-09-23 实测踩过）。
-	// 四个区间：病害图钉 2/3/4（聚合 icon 也用它）· 巡检图钉 7/8/9 · 数字底 12 · 数字 13..22
+	// 五个区间：病害图钉 2/3/4（聚合 icon 也用它）· 巡检图钉 7/8/9 · 角标圆底 40..42
+	//   · 历史圆底 12 · 数字 13..22
 	//   + 路灯亮光 6（程序化光晕，不走图集）—— 中间的 5 是贴地脉冲，绝不能被吞进来。
 	if ((instanceShape > SpriteMinCode && instanceShape < DiseaseSpriteMaxCode)
 			|| (instanceShape > ManualSpriteMinCode && instanceShape < ManualSpriteMaxCode)
