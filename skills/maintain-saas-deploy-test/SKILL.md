@@ -62,6 +62,45 @@ python "local/脚本/tools/check_parity.py" --json local/datapack/<tag>/parity.j
 - **"仅本地"通常是正常的**：卡塔尔 `qa_*`（21 张）、`bvr_t_risk`、`cause_task` 等 UAT 没有。
 - **两面可能互补**：本地 PG 数据全、向量少；UAT 反之。若要把 UAT 独有的租户向量也补齐到本地，用「反向快照」：在 UAT 导出 → 恢复到本地 6335。
 
+## 3.5 ★★ 前端必须按「子路径」构建（否则整站资源 404）
+
+UAT 入口是 **`https://bvr-test.xiangsu.work/maintain/`**（对方 nginx 只透传 `/maintain/` 前缀到我们容器）。
+若 dist 用默认 `base='/'` 构建，index.html 会引用 `/assets/...` → 对方 nginx 上不存在 → **整页 JS/CSS 全 404、白屏**。
+
+**正确构建命令**（`build.ps1` 只拷贝 `frontend/dist`，**不做 npm build**，所以必须先在本地手动构建）：
+```powershell
+cd frontend
+$env:PATH = "C:\nvm\v22.22.2;" + $env:PATH      # ★ 本机默认 node 可能是 v16，Vite 8/rolldown 需 Node 20+
+$env:VITE_BASE     = '/maintain/'
+$env:VITE_API_BASE = '/maintain/api/v1'
+$env:VITE_API_ROOT = '/maintain/api'
+npm run build
+# 校验：dist/index.html 里必须是 /maintain/assets/... 而不是 /assets/...
+Select-String -Path dist\index.html -Pattern 'assets/'
+```
+然后再 `build.ps1`（或用手工方式只重建 web 镜像）——`Dockerfile.web` 会把同一个 dist 同时放到
+`/usr/share/nginx/html/` 与 `/usr/share/nginx/html/maintain/`，配合 `nginx.conf` 的 `/maintain/` location，
+**根路径与子路径两种部署都能用**。
+
+> 实测（2026-09-24）：漏了 `VITE_BASE` → `GET /assets/index-*.js 404` 全站白屏；按上述重建后
+> `/maintain/` = 200、`/maintain/assets/*.js` = 200、`/maintain/api/v1/auth/tenants` = 200。
+
+### 只重建 web 镜像（后端没变时，避免动 Ollama/backend）
+```powershell
+$ctx = "local/tmp/webctx"; Remove-Item $ctx -Recurse -Force -EA SilentlyContinue
+New-Item -ItemType Directory -Force -Path $ctx | Out-Null
+Copy-Item "frontend/dist" "$ctx/dist" -Recurse -Force
+Copy-Item "deploy/images/nginx.conf" "$ctx/nginx.conf" -Force
+docker build --provenance=false --sbom=false -f deploy/images/Dockerfile.web -t maintain/web:<新tag> $ctx
+docker save -o "local/images/maintain-web-<新tag>.tar" maintain/web:<新tag>
+# 上传后服务器侧（绝对路径、逐行独立）：
+#   docker load -i /home/easyits/maintain/images/maintain-web-<新tag>.tar
+#   docker rm -f maintain-web
+#   docker run -d --name maintain-web --restart unless-stopped --network maintain-net -p 8090:80 \
+#     --memory=256m --security-opt seccomp=unconfined --log-opt max-size=20m --log-opt max-file=3 \
+#     maintain/web:<新tag>
+```
+
 ## 4. 红线
 
 1. 写 UAT 必须先获用户当轮确认；`ssh_run.py` 需 `DSH_REMOTE_SSH_AUTHORIZED=1`。
@@ -117,6 +156,52 @@ python "local/脚本/tools/ssh_run.py" --put "local/datapack/<tag>-missing" "~/m
 # 然后按 §5.1 修 owner
 ```
 实测：44 张本地独有表（卡塔尔 `qa_*` 系列）→ 建表 + 179MB 数据导入成功，表数 15 → **59**，与本地全等。
+
+## 9. ★ 快速路径（2026-09-24 复盘后的目标流程）
+
+> 首次部署踩了 14 个坑（逐条见 `local/文档/测试环境部署复盘与提速.md`）。现已全部自动化，**正常情况应一条命令 ≈10 分钟完成**。
+
+```powershell
+# ① 预检（30 秒，自动拦截环境类坑；主脚本也会自动跑这一步）
+python "local/脚本/tools/deploy_precheck.py"
+
+# ② 一键部署（主脚本内含：预检 → 构建 → 导出 → 上传 → 应用 → 校验）
+$env:DSH_REMOTE_SSH_AUTHORIZED='1'
+powershell -ExecutionPolicy Bypass -File "local/脚本/部署测试环境.ps1" -Yes
+
+# ③ 日常只发代码（最快，跳过数据包上传）
+powershell -ExecutionPolicy Bypass -File "local/脚本/部署测试环境.ps1" -SkipData -Yes
+```
+
+**耗时构成**：预检 30s → 构建 ~3min（后端 324MB + 前端 211MB）→ 上传 ~5min → 服务器应用 43s → 数据导入 21s → 校验 1min。
+
+### 9.1 已自动化的防坑清单
+
+| 坑 | 现在的自动化 |
+|---|---|
+| `.ps1` 缺 BOM → 脚本不执行 | 预检项 1 检查全部 .ps1；脚本改完补 BOM |
+| Node 版本过低（v16）→ Vite 8 构建失败 | 预检项 2 检测并给出 `C:\nvm\v22.22.2`；`build.ps1 -WebBase` 自动找 Node 20+ |
+| 前端非子路径构建 → 线上 404 白屏 | 预检项 3 校验 dist 前缀；`build.ps1 -WebBase /maintain/` 自动构建 + 校验（不合格直接中止） |
+| 目标库缺表 → 整批导入回滚 | `export_dev_data.py --tables-from` 自动取交集 |
+| 目标库缺列 → 导入报错 | `compare_columns.py` + `sync-data-in.sh` 自动补列 |
+| 表 owner 是 postgres → permission denied | **`sync-data-in.sh` 已内置 owner 统一修复** |
+| `$$` 被 shell 展开成 PID | `sync-data-in.sh` 用 heredoc 落文件 |
+| `docker cp` 相对路径 / `--file` 变量不跨行 | skill §5 记录；模板一律绝对路径、逐行自包含 |
+
+### 9.2 部署后要做的一件事
+
+**修复过权限/表后，提醒使用 DBeaver 的人 `Invalidate/Reconnect`**（客户端会缓存旧的权限元数据，否则会看到已修复的错误）。
+
+### 9.3 一键构建参数速查
+
+```powershell
+# 后端 + 前端（子路径，推荐：会自动 npm build 并校验前缀）
+powershell -File deploy/images/build.ps1 -Tag 20260924 -WebBase /maintain/
+# 只发后端
+powershell -File deploy/images/build.ps1 -Tag 20260924 -SkipWeb
+# 指定 Node 目录（默认自动探测）
+powershell -File deploy/images/build.ps1 -Tag x -WebBase /maintain/ -NodeDir C:\nvm\v22.22.2
+```
 
 ## 6. 回滚
 

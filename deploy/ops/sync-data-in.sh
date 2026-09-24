@@ -164,6 +164,29 @@ fi
 docker exec postgres rm -f /tmp/maintain-data.sql >/dev/null 2>&1
 log "      导入完成"
 
+# ---------- 3.5) 修表/序列 owner ----------
+# 用 postgres 超管执行建表/导入后，owner 可能是 postgres，而应用与巡检都用 maintain 连接
+# → 会报 `permission denied for table xxx`（实测踩过）。统一改为 maintain。
+docker exec -i postgres bash -c "cat > /tmp/fix_owner.sql" <<'SQLEOF'
+DO $$
+DECLARE r record;
+BEGIN
+  FOR r IN SELECT tablename FROM pg_tables WHERE schemaname='public' LOOP
+    EXECUTE 'ALTER TABLE public.' || quote_ident(r.tablename) || ' OWNER TO maintain';
+  END LOOP;
+  FOR r IN SELECT sequencename FROM pg_sequences WHERE schemaname='public' LOOP
+    EXECUTE 'ALTER SEQUENCE public.' || quote_ident(r.sequencename) || ' OWNER TO maintain';
+  END LOOP;
+END $$;
+SQLEOF
+if docker exec postgres bash -c "psql -h 127.0.0.1 -U postgres -d maintain -v ON_ERROR_STOP=1 -f /tmp/fix_owner.sql" >>"$LOG" 2>&1; then
+  owners=$(docker exec postgres bash -c "psql -h 127.0.0.1 -U postgres -d maintain -tAc \"select string_agg(distinct tableowner,',') from pg_tables where schemaname='public'\"" 2>/dev/null | tr -d '[:space:]')
+  log "      表 owner 已统一为：$owners"
+else
+  log "[WARN] owner 修复失败（应用可能报 permission denied，详见 $LOG）"
+fi
+docker exec postgres rm -f /tmp/fix_owner.sql >/dev/null 2>&1
+
 # ---------- 4) 校验 ----------
 log "[4/4] 校验"
 sql="select relname, n_live_tup from pg_stat_user_tables where schemaname='public' order by relname"

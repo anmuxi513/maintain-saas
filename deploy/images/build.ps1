@@ -12,7 +12,13 @@
 
 param(
     [string]$Tag = (Get-Date -Format 'yyyyMMdd'),
-    [switch]$SkipWeb
+    [switch]$SkipWeb,
+    # 前端 base（子路径部署必须给，如 /maintain/）。
+    # 指定后会**先自动构建前端**（用 Node 20+ + 正确的 VITE_* 变量），再打镜像。
+    # 不指定则沿用现有 frontend/dist（注意：若该 dist 未按子路径构建，线上会 404 白屏）
+    [string]$WebBase = '',
+    # Node 目录（可选）。不填则自动探测：PATH 里的 node 若 >=20 用它，否则用 C:\nvm\v22.22.2
+    [string]$NodeDir = ''
 )
 
 $ErrorActionPreference = 'Continue'   # docker 把进度写 stderr，不能当致命错误；失败与否用 $LASTEXITCODE 判定
@@ -35,6 +41,47 @@ docker run --rm --entrypoint /opt/py312/bin/python $backendTag -c "import fastap
 if ($LASTEXITCODE -ne 0) { throw "后端镜像依赖校验失败" }
 
 if (-not $SkipWeb) {
+    # ---- 3a) 若指定 WebBase，先用正确的 VITE_* 变量构建前端 ----
+    if ($WebBase) {
+        Write-Host "=== 3a/4 构建前端 dist（base=$WebBase）===" -ForegroundColor Cyan
+        # 找 Node 20+（Vite 8/rolldown 需要；本机 nvm 默认可能是 v16）
+        $nodeExe = $null
+        if ($NodeDir) {
+            $cand = Join-Path $NodeDir 'node.exe'
+            if (Test-Path $cand) { $nodeExe = $cand; $env:PATH = "$NodeDir;$env:PATH" }
+        }
+        if (-not $nodeExe) {
+            $cur = (Get-Command node -ErrorAction SilentlyContinue)
+            if ($cur) {
+                $v = (& node --version) -replace '^v', ''
+                if ([int]($v.Split('.')[0]) -ge 20) { $nodeExe = $cur.Source }
+            }
+        }
+        if (-not $nodeExe) {
+            foreach ($d in @('C:\nvm\v22.22.2', 'C:\nvm\v20.19.0', "$env:ProgramFiles\nodejs")) {
+                if (Test-Path (Join-Path $d 'node.exe')) { $nodeExe = Join-Path $d 'node.exe'; $env:PATH = "$d;$env:PATH"; break }
+            }
+        }
+        if (-not $nodeExe) { throw "找不到 Node 20+（Vite 8 需要）。请用 -NodeDir 指定，或安装 Node 22" }
+        Write-Host ("    使用 Node: {0} ({1})" -f $nodeExe, (& $nodeExe --version))
+        $env:VITE_BASE     = $WebBase
+        $env:VITE_API_BASE = "${WebBase}api/v1"
+        $env:VITE_API_ROOT = "${WebBase}api"
+        Push-Location (Join-Path $root 'frontend')
+        & npm run build
+        $buildOk = ($LASTEXITCODE -eq 0)
+        Pop-Location
+        if (-not $buildOk) { throw "前端构建失败" }
+        # 校验前缀（防再次出现"线上 404 白屏"）
+        $idx = Join-Path $root 'frontend/dist/index.html'
+        if (-not (Select-String -Path $idx -Pattern ([regex]::Escape("${WebBase}assets/")) -Quiet)) {
+            throw "前端构建产物资源前缀不是 ${WebBase}assets/ —— 会造成线上 404，已中止"
+        }
+        Write-Host "    [OK] dist 资源前缀校验通过（${WebBase}assets/...）" -ForegroundColor Green
+    } else {
+        Write-Host "=== 3a/4 跳过前端构建（未指定 -WebBase，沿用现有 frontend/dist）===" -ForegroundColor Yellow
+    }
+
     Write-Host "=== 3/4 构建前端镜像 $webTag ===" -ForegroundColor Cyan
     $ctx = Join-Path $root 'local/tmp/webctx'
     Remove-Item $ctx -Recurse -Force -ErrorAction SilentlyContinue
