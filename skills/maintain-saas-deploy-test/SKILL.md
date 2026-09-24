@@ -237,4 +237,48 @@ docker exec postgres bash -c "pg_restore -h 127.0.0.1 -U postgres -d maintain --
 | 补列 | 3 张表共 28 列（patrol_risk_point 9 / weather_daily 17 / cause_analysis_result 2） |
 | 一致性 | PG 15 张共有表 **100% 一致**；Qdrant 8 个共有集合**全部一致**（asphalt 409/cement 316/cjj36 367/general 39/jtg5310 33/blcd 46/hneg 114） |
 | **第二轮（补齐缺失表）** | 44 张本地独有表（卡塔尔 `qa_*` 等）建表 + 179MB 数据导入 → 表数 **15 → 59**；修 owner 后 **PG 全 59 张表 100% 一致（不一致 0 项）** |
-| 未同步 | UAT 独有 5 个租户向量集合（crswi 13/dcsws 18/hbjtSaas 22/szcar 14/1=4）—— **未 prune，保留 UAT 真实数据**；如需完全对齐可反向导快照到本地 |
+| 未同步 | ~~UAT 独有 5 个租户向量集合~~ → **2026-09-24 已反向补齐**（见 §10）：crswi 13/dcsws 18/hbjtSaas 22/szcar 14/tenant_1 4 现已导入本地 |
+| **最终一致性** | PG **59/59 张表一致**；Qdrant **12 个非空集合全部一致**（不一致 0）；本地 dev 时区已统一 Asia/Shanghai |
+
+---
+
+## 10. 反向同步：把 UAT 独有的数据补回本地（Qdrant 双向对齐）
+
+当 UAT 有本地没有的向量集合（对方真实租户数据）时，**不要 prune 删除**，而是反向补齐：
+
+```bash
+# 1) 服务器：对目标集合创建快照
+for c in <集合1> <集合2> ...; do curl -s -m 300 -X POST "http://127.0.0.1:6333/collections/$c/snapshots?wait=true" -o /dev/null -w "$c -> %{http_code}\n"; done
+
+# 2) 服务器：把最新快照从容器拷到宿主并打包
+#    ★ 坑：docker exec 直接跑 ls 时通配符 **不展开**（没经过 shell）→ 必须 sh -c
+#      snap=$(docker exec maintain-qdrant ls -t /qdrant/snapshots/$c/*.snapshot)   ← 失败（* 当字面量）
+#      snap=$(docker exec maintain-qdrant sh -c "ls -t /qdrant/snapshots/$c/*.snapshot | head -1")  ← 正确
+for c in <集合...>; do snap=$(docker exec maintain-qdrant sh -c "ls -t /qdrant/snapshots/$c/*.snapshot 2>/dev/null | head -1"); docker cp "maintain-qdrant:$snap" "/home/easyits/maintain/latest_snapshots/${c}.snapshot"; done
+cd /home/easyits/maintain && tar -czf latest_snapshots.tar.gz latest_snapshots   # 5×64.5MB → 压缩后仅 1.1MB
+
+# 3) 下载到本地
+python "local/脚本/tools/ssh_run.py" --get "~/maintain/latest_snapshots.tar.gz" "local/snapshots_from_uat.tar.gz"
+tar -xzf local/snapshots_from_uat.tar.gz -C local
+
+# 4) 本地恢复（集合已存在时直接覆盖；不存在需先 PUT 创建 1024/Cosine）
+curl -s -X POST "http://127.0.0.1:6335/collections/<集合>/snapshots/upload?priority=snapshot" -F "snapshot=@local/latest_snapshots/<集合>.snapshot"
+
+# 5) 用完立刻清理服务器上的临时快照（UAT 磁盘常年 89~96%）
+rm -rf /home/easyits/maintain/latest_snapshots /home/easyits/maintain/latest_snapshots.tar.gz
+```
+
+> 实测（2026-09-24）：5 个集合 71 点 → 本地补齐后 **Qdrant 12 个非空集合与 UAT 100% 一致**。
+
+### 10.1 本地 dev 时区统一（避免"数据不一致"误判）
+
+容器默认 UTC → `timestamptz` 显示比 UAT（+08）少 8 小时，看着像不同数据。两种方式都已做：
+
+```bash
+# ① 数据库级（立即生效，无需重建容器）
+docker exec maintain-dev-pg psql -U maintain -d maintain -c "ALTER DATABASE maintain SET timezone TO 'Asia/Shanghai';"
+# ② 写入 compose（重建容器也生效）—— deploy/dev/docker-compose.dev.yml 的 dev-pg 已加：
+#    TZ: Asia/Shanghai
+#    PGTZ: Asia/Shanghai
+```
+校验：`show timezone` → `Asia/Shanghai`；`select min(crt_time) from xxx` 应与 UAT 显示一致。
