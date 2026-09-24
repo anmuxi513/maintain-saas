@@ -264,7 +264,12 @@ void main() {
 		vec4 sprite = texture(tSprite, vec2((cell + cellUv.x) / SpriteCells, cellUv.y));
 
 		float alpha = sprite.a * vColor.a * occFactor;
-		vec3 color = sprite.rgb;
+		// ★2026-09-25：图集颜色**按 vColor 着色**（相乘）。
+		//   图钉 / 角标圆底的图片自带颜色，业务侧一律传白色 ⇒ 相乘是恒等变换，一点没改；
+		//   聚合数字用的是图集里的**白色**字形，靠这里上墨色：
+		//   浅色圆底（青/橙）传深墨、深色圆底（红）传白墨，保证数字在任何底色上都读得清
+		//   （见 useQatarLayers 的 CLUSTER_DIGIT_INK / clusterDigitInkOf）。
+		vec3 color = sprite.rgb * vColor.rgb;
 
 		FragColor = vec4(color * alpha, alpha);
 

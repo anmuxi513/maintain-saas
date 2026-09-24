@@ -1205,11 +1205,13 @@ const LAYER_BUILDERS = {
  *      · icon 直接复用图集里的病害（格 0/1/2）或巡检图钉（格 3/4/5）—— 取簇内**最严重**
  *        的那一族的图钉（AI 病害等级 1/2/3 与巡检 轻/中/重 统一成 1/2/3 再比大小；
  *        同级时偏向 AI 病害）⇒ 簇里最要紧的事一眼看得出来，且 icon 不新增图集格位；
- *      · 角标 = 圆底 + 逐位数字。圆底也是**从病害图钉的头上裁下来的圆盘**
- *        （深色圆盘 + 同色外圈 + 细白描边，按严重度取青/橙/红三款，`shape: 'cluster-badge'`
- *        + `sprite: 0|1|2` → 码 40/41/42 → 图集格 17/18/19），数字是白色字形
- *        （`shape: 'cluster-digit'`，码 13+d → 图集 7+d 格）；两者都是**中心锚定**的 billboard，
- *        靠**设备像素偏移** `offsetX/offsetY` 摆到 icon 的右上角。
+ *      · 角标 = 圆底 + 逐位数字。圆底是**图钉同色的实心圆盘**（★2026-09-25 用户口径：
+ *        「拿 icon 相同的颜色作为数字的背景」—— 圆盘填色 = 该档病害图钉外圈实测颜色，
+ *        青/橙/红三款，`shape: 'cluster-badge'` + `sprite: 0|1|2` → 码 40/41/42 →
+ *        图集格 17/18/19）；数字是图集里的白色字形（`shape: 'cluster-digit'`，码 13+d →
+ *        图集 7+d 格），靠 `color` 上墨色（浅底深墨 / 深底白墨，见 clusterDigitInkOf）；
+ *        两者都是**中心锚定**的 billboard，靠**设备像素偏移** `offsetX/offsetY`
+ *        摆到 icon 的右上角。
  */
 /** 目标"屏幕格"边长（设备像素）：一个格里的点会被合成一簇 */
 const CLUSTER_CELL_PX = 78
@@ -1266,8 +1268,18 @@ const CLUSTER_DIGIT_HEIGHT_RATIO = 0.4875
 const CLUSTER_DIGIT_WIDTH_RATIO = [0.3472, 0.2083, 0.3194, 0.3125, 0.3681, 0.3056, 0.3403, 0.3333, 0.3472, 0.3403]
 /** 簇标抬升（米）：与病害点同一口径（贴地，只避免与路面共面） */
 const CLUSTER_LIFT_M = 0.4
-/** 颜色恒为白色：icon 与角标/数字的颜色都来自图片，`color` 只当 alpha 用 */
+/**
+ * 颜色口径（★2026-09-25：图集里这些图**自带颜色**，`color` 在片元里是**相乘**的）：
+ *   · 图钉 icon / 角标圆底：传白色 ⇒ 相乘是恒等变换，图片原样显示；
+ *   · 数字：图集里是**白色**字形，靠 `color` 上墨色 —— 圆底颜色取自图钉（青/橙/红），
+ *     实测对比度：深墨在青上 8.6:1、在橙上 5.1:1；白墨在红上 4.9:1 ⇒
+ *     浅底用深墨、深底用白墨，任何底色上都读得清。
+ */
 const CLUSTER_COLOR = [1, 1, 1]
+const CLUSTER_DIGIT_INK_DARK = [0.03, 0.11, 0.13]
+const CLUSTER_DIGIT_INK_LIGHT = [1, 1, 1]
+/** 严重度序号 1/2/3（青/橙/红圆底）→ 数字墨色 */
+const clusterDigitInkOf = (rank) => (Number(rank) >= 3 ? CLUSTER_DIGIT_INK_LIGHT : CLUSTER_DIGIT_INK_DARK)
 
 /** 当前这次装配用的聚合方案（由 `buildVisibleFeatures` 在装配前设好，装配后不再变） */
 let activeClusterPlan = null
@@ -1594,8 +1606,7 @@ const clusterFeatures = (plan) => {
       drawLayer: 2,
     })
 
-    // ② 数字角标圆底（摆到 icon 右上角）：★2026-09-25 起圆底**按严重度取病害图钉的头部**
-    //    （码 = 40 + 序号 → 图集格 17+序号），于是角标与 icon 是同色同一套样式
+    // ② 数字角标圆底（摆到 icon 右上角）：圆盘填色 = 该档图钉的颜色（码 40+序号 → 图集 17+序号）
     out.push({
       ...base,
       sizeX: layout.badgeD / CLUSTER_BADGE_CIRCLE_RATIO,
@@ -1607,13 +1618,14 @@ const clusterFeatures = (plan) => {
       drawLayer: 3,
     })
 
-    // ③ 逐位数字（居中排在圆底里）
+    // ③ 逐位数字（居中排在圆底里；墨色随圆底深浅切换，见 clusterDigitInkOf）
     for (let i = 0; i < layout.digits.length; i++) {
       out.push({
         ...base,
         sizeX: layout.quadPx,
         sizeY: layout.quadPx,
         shape: 'cluster-digit',
+        color: clusterDigitInkOf(record.iconRank),
         sprite: layout.digits[i],
         offsetX: layout.badgeCx + layout.centres[i],
         offsetY: layout.badgeCy,
