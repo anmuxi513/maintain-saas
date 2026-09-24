@@ -131,15 +131,27 @@ export const OverlayShapeCode = {
 	 *     横向排开 —— 像素偏移复用实例缓冲里那两个空着的斜接分量（见 overlay.vert），
 	 *     所以实例 stride 仍是 15，不需要改缓冲布局。
 	 */
+	/**
+	 * ★2026-09-25：**聚合 icon**（簇的图钉图标）。
+	 *
+	 * 用户要求：「聚合换成 icon，数字显示在 icon 右上角」——
+	 *   · 本形状 = 图集第 **17** 格（深蓝图钉 + 白色 2×2 点阵），是**底边贴锚点向上长**的
+	 *     图钉（和病害/巡检图钉一致）⇒ 簇心就是图钉的尖，**不吃**像素偏移；
+	 *   · 数字角标（圆底 `ClusterBadge` + 逐位 `ClusterDigitBase`）另算，它们是**中心锚定**
+	 *     + 像素偏移，靠 `offsetX/offsetY` 摆到 icon 的右上角。
+	 * ⚠️ 码值 30：远离所有既有区间（2..22 全被占），这样"哪些码吃像素偏移"这条判据
+	 *   （`isClusterShape`）可以保持只有 12 与 13..22，不必再想例外。
+	 */
+	ClusterIcon: 30,
 	ClusterBadge: 12,
 	ClusterDigitBase: 13
 } as const;
 
 /**
  * 图片标记图集里的格子数（与 overlay.frag 的 `SpriteCells` 必须一致）。
- * 格序：0/1/2 AI 病害 · 3/4/5 人工巡检 · 6 聚合徽标底 · 7..16 数字 0..9（共 17 格）。
+ * 格序：0/1/2 AI 病害 · 3/4/5 人工巡检 · 6 数字角标圆底 · 7..16 数字 0..9 · 17 聚合 icon（共 18 格）。
  */
-export const OverlaySpriteCellCount = 17;
+export const OverlaySpriteCellCount = 18;
 
 /**
  * ★2026-09-25：**屏显恒定像素的 billboard 类形状**（实例 [4] 分量传的是像素高度，不是世界高的倍数）。
@@ -151,13 +163,15 @@ export function isBillboardShape(shape: ResolvedShape): boolean {
 	return shape === 'sprite'
 		|| shape === 'sprite-manual'
 		|| shape === 'lamp'
+		|| shape === 'cluster-icon'
 		|| shape === 'cluster-badge'
 		|| shape === 'cluster-digit';
 }
 
 /**
- * ★2026-09-25：**聚合类形状**（徽标 / 数字位）—— 唯一会把实例 [13]/[14] 当
- * 「屏幕像素偏移」用的形状，其余形状这两个分量仍是色带接缝的斜接量。
+ * ★2026-09-25：**吃屏幕像素偏移的聚合形状**（数字角标圆底 / 数字位）—— 唯一会把实例
+ * [13]/[14] 当「屏幕像素偏移」用的形状，其余形状这两个分量仍是色带接缝的斜接量。
+ * ⚠️ 聚合 icon（`cluster-icon`）**不在**这里：它是图钉，底边贴锚点、偏移恒为 0。
  */
 export function isClusterShape(shape: ResolvedShape): boolean {
 	return shape === 'cluster-badge' || shape === 'cluster-digit';
@@ -231,10 +245,12 @@ export interface OverlayFeatureParams {
 	 *   'sprite-manual' ★2026-09-24：**人工巡检图钉**，与 `'sprite'` 同逻辑，只是落到图集的
 	 *            3/4/5 格（码 7/8/9）—— 不需要分两个 shape 的话，业务侧也可以用 `'sprite'`
 	 *            之外的名字来区分"落哪一段格子"。
-	 *   'cluster-badge' / 'cluster-digit' ★2026-09-24：**聚合簇的圆徽标与数字位**，
-	 *            都是"以锚点为中心"的 billboard；数字额外用 `offsetX/offsetY`（像素）排开。
+	 *   'cluster-icon' ★2026-09-25：**聚合簇的图钉图标**（底边贴锚点向上长，图集第 17 格）。
+	 *            它是"一堆点合成一个图标"的主角，数字角标另算（见下一条）。
+	 *   'cluster-badge' / 'cluster-digit' ★2026-09-24：**数字角标的圆底与数字位**，
+	 *            都是"以锚点为中心"的 billboard；用 `offsetX/offsetY`（像素）摆到 icon 的右上角。
 	 */
-	shape?: 'dot' | 'band' | 'sprite' | 'sprite-manual' | 'ring' | 'lamp' | 'cluster-badge' | 'cluster-digit';
+	shape?: 'dot' | 'band' | 'sprite' | 'sprite-manual' | 'ring' | 'lamp' | 'cluster-icon' | 'cluster-badge' | 'cluster-digit';
 	/**
 	 * ★2026-09-23：图片标记的图集格号，`shape` 为 `'sprite'` / `'sprite-manual'` / `'cluster-digit'`
 	 * 时有意义（聚合徽标固定落格 6，不用这个字段）。越界会被夹到 `[0, OverlaySpriteCellCount - 1]`。
@@ -286,7 +302,7 @@ export interface OverlayFeatureParams {
  * 抽成别名是因为新增了巡检图钉 / 聚合徽标 / 聚合数字，再到处复制联合类型容易漏改。
  */
 export type ResolvedShape =
-	'dot' | 'band' | 'sprite' | 'sprite-manual' | 'ring' | 'lamp' | 'cluster-badge' | 'cluster-digit';
+	'dot' | 'band' | 'sprite' | 'sprite-manual' | 'ring' | 'lamp' | 'cluster-icon' | 'cluster-badge' | 'cluster-digit';
 
 interface ResolvedFeature {
 	/** 相对图层原点的本地坐标（米） */
@@ -452,7 +468,8 @@ export default class OverlayLayer extends RenderableObject3D {
 		// 本轮新增的 'sprite-manual' / 'cluster-badge' / 'cluster-digit' 也全部必须**显式**指定。
 		const pick = (value: unknown): value is ResolvedShape => typeof value === 'string'
 			&& (value === 'sprite' || value === 'sprite-manual' || value === 'ring'
-				|| value === 'lamp' || value === 'cluster-badge' || value === 'cluster-digit');
+				|| value === 'lamp' || value === 'cluster-icon'
+				|| value === 'cluster-badge' || value === 'cluster-digit');
 		const shape: ResolvedShape =
 			pick(feature.shape)
 				? feature.shape
@@ -474,11 +491,13 @@ export default class OverlayLayer extends RenderableObject3D {
 			emphasis: feature.emphasis === 'pulse',
 			// ★2026-09-22：绘制层级 —— 缺省按形状推断（色带 = 0 路网、圆点 = 1 病害点），
 			// 业务要"其余要素在最上层"时显式传 2（设施点 / 特殊设施 / 巡检点 / 巡游线）。
-			// ★2026-09-24：'lamp'（灯晕）与聚合徽标/数字缺省即 2 —— 灯光与簇标压在路网、病害点之上。
+			// ★2026-09-24：'lamp'（灯晕）与聚合 icon / 数字角标缺省即 2 —— 灯光与簇标压在路网、病害点之上
+			//   ★2026-09-25：数字角标与数字由业务显式给 3/4（要压在 icon 之上），这里只是缺省值。
 			drawLayer: Number.isFinite(feature.drawLayer)
 				? feature.drawLayer
 				: (shape === 'band' ? 0
-					: (shape === 'lamp' || shape === 'cluster-badge' || shape === 'cluster-digit' ? 2 : 1)),
+					: (shape === 'lamp' || shape === 'cluster-icon'
+						|| shape === 'cluster-badge' || shape === 'cluster-digit' ? 2 : 1)),
 			// 默认两端都是接缝（方端硬切）= 与改造前完全一致的观感，是**安全侧默认值**
 			roundStart: false,
 			roundEnd: false,
@@ -658,13 +677,18 @@ export default class OverlayLayer extends RenderableObject3D {
 			return OverlayShapeCode.LampGlow;
 		}
 
-		// ★2026-09-25：聚合点「数字圆徽标」（中心锚定，码恒 12）+ 徽标上的数字（码 = 13 + 数字）
+		// ★2026-09-25：聚合点「数字角标圆底」（中心锚定 + 像素偏移，码恒 12）、
+		//   其上的数字（码 = 13 + 数字）、以及**聚合 icon**（底边贴锚点的图钉，码 30）
 		if (feature.shape === 'cluster-badge') {
 			return OverlayShapeCode.ClusterBadge;
 		}
 
 		if (feature.shape === 'cluster-digit') {
 			return OverlayShapeCode.ClusterDigitBase + feature.sprite;
+		}
+
+		if (feature.shape === 'cluster-icon') {
+			return OverlayShapeCode.ClusterIcon;
 		}
 
 		// 1 + 0.25 ×（起点是接缝） + 0.5 ×（终点是接缝）

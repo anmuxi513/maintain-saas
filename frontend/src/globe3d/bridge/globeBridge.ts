@@ -251,12 +251,14 @@ interface OverlayResolvedFeatureLike {
 	 * ★2026-09-24：'ring' = 贴地圆形脉冲、'lamp' = 路灯亮灯光晕（同样是 billboard，
 	 * 但锚点在中心；两者都**不参与拾取**，见 pickGlobeOverlay 的前缀跳过）。
 	 * ★2026-09-25：'sprite-manual' = 人工巡检图钉（与 'sprite' 同逻辑，只落图集另一段格）；
-	 * 'cluster-badge' / 'cluster-digit' = 病害聚合簇的圆徽标与数字位（**中心锚定**，
-	 * 数字另有 `offsetX/offsetY` 设备像素偏移）。
+	 * 'cluster-icon' = 聚合簇的**图钉图标**（落图集第 17 格，同样是底边贴锚点、向上长）；
+	 * 'cluster-badge' / 'cluster-digit' = 数字角标的圆底与数字位（**中心锚定**，
+	 * 另有 `offsetX/offsetY` 设备像素偏移 —— 靠它摆到 icon 的右上角）。
 	 * ⚠️ 注意 `sizeY` 的单位：billboard 类是**设备像素**，贴地图元是米。
 	 * （拾取时按 `window.devicePixelRatio` 折成 CSS 像素再比屏幕距离。）
 	 */
-	shape: 'dot' | 'band' | 'sprite' | 'sprite-manual' | 'ring' | 'lamp' | 'cluster-badge' | 'cluster-digit';
+	shape: 'dot' | 'band' | 'sprite' | 'sprite-manual' | 'ring' | 'lamp'
+		| 'cluster-icon' | 'cluster-badge' | 'cluster-digit';
 	/** ★2026-09-25：聚合类形状的**屏幕像素偏移**（右正上正，与 overlay.vert 的 offsetPx 同义） */
 	offsetX?: number;
 	offsetY?: number;
@@ -634,10 +636,12 @@ export const pickGlobeOverlay = async (
 			//   锚点在图片下边缘，肉眼看到的圆环图标其实在锚点上方约 `sizeY/2` 像素处。
 			//   这里不在世界坐标里挪（尺寸随视距变），而是**投影后把参考点往上抬半张图** ——
 			//   等价于"点在图标上就算命中"，与 overlay.vert 的 billboard 完全对应。
-			// ★2026-09-25：人工巡检图钉（'sprite-manual'）走**同一条**口径；聚合徽标/数字
-			//   是**中心锚定**（不抬半张图），再叠它们自己的设备像素偏移。
+			// ★2026-09-25：人工巡检图钉（'sprite-manual'）与聚合 icon（'cluster-icon'）走**同一条**
+			//   口径（都是底边贴锚点向上长的图钉）；数字角标/数字是**中心锚定**（不抬半张图），
+			//   再叠它们自己的设备像素偏移（摆到 icon 右上角）。
 			const devicePixelRatio = window.devicePixelRatio || 1;
-			const isPinnedSprite = feature.shape === 'sprite' || feature.shape === 'sprite-manual';
+			const isPinnedSprite = feature.shape === 'sprite' || feature.shape === 'sprite-manual'
+				|| feature.shape === 'cluster-icon';
 			const isClusterShape = feature.shape === 'cluster-badge' || feature.shape === 'cluster-digit';
 			const spriteHalfCssPx = isPinnedSprite
 				? (Number(feature.sizeY) || 0) / devicePixelRatio * 0.5

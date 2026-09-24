@@ -1211,23 +1211,50 @@ const CLUSTER_MIN_POINTS = 2
 const CLUSTER_BAND_STEP = 1 / 6
 /** 格边长档位的轮询周期（毫秒）：见上面 ② */
 const CLUSTER_POLL_MS = 250
-/** 徽标圆的最小直径（设备像素；点数多时按数字宽度自动变大） */
-const CLUSTER_BADGE_MIN_PX = 48
-/** 数字字高（设备像素）与相邻数字的间距（设备像素） */
-const CLUSTER_DIGIT_PX = 22
-const CLUSTER_DIGIT_TRACKING_PX = 2
+
+/**
+ * ★2026-09-25 改版（用户：「聚合的样式太丑，而且显示不全 —— 换成 icon，数字显示在 icon 右上角」）：
+ * **一个图钉 icon + 右上角一个小数字角标**，不再画"大圆 + 圆里排数字"。
+ *
+ *   · icon = 图集第 **17** 格（深蓝图钉 + 白色 2×2 点阵），形状码 `ClusterIcon = 30`，
+ *     **底边贴锚点向上长**（和病害/巡检图钉一致）⇒ 图钉的尖就是簇心，与单点的落点口径一致；
+ *     屏显边长与单点图钉**同尺寸**（64 px），于是"一簇"在屏幕上的体量 = 一个点，看着不乱。
+ *   · 数字角标 = 圆底（图集第 6 格，形状码 12）+ 逐位数字（形状码 13+d），
+ *     都是**中心锚定**的 billboard，靠 `offsetX/offsetY`（设备像素）摆到 icon 的右上角。
+ *   · 圆底直径随位数增长（1 位 26 / 2 位 32 / 3 位 38 px），数字字高按"能排进圆底"反解，
+ *     所以 3 位数的簇标也不会被裁掉（旧版就是这里出了问题：数字横向排开、总宽超出圆）。
+ */
+const CLUSTER_ICON_PX = 64
+/** 数字角标圆底的直径（设备像素）：按位数递增 + 角标内左右留白 */
+const CLUSTER_BADGE_BASE_PX = 26
+const CLUSTER_BADGE_STEP_PX = 6
+const CLUSTER_BADGE_PAD_PX = 8
+/** 相邻数字的间距与字高上下限（设备像素） */
+const CLUSTER_DIGIT_TRACKING_PX = 1.5
+const CLUSTER_DIGIT_MIN_PX = 10
+const CLUSTER_DIGIT_MAX_PX = 17
+/**
+ * 角标相对**图钉锚点**的位置（像素）：横坐标 = `icon 宽 × 0.5 − 圆底直径 × 0.15`，
+ * 纵坐标 = `icon 高 × 0.97 − 圆底直径 × 0.5`（角标顶边与 icon 顶边齐平）。
+ * 取值口径：图钉的可见圆盘在图集里是"中心 (73,56)、半径 42"（144 格）⇒ 在 64 px 的
+ * 面片里圆心在锚点上方 **39 px**、半径 **18.7 px** —— 所以角标摆在这里正好咬住圆盘右上角。
+ * 横向内缩比例取 **0.15**（而不是 0.28）：3 位数的圆底有 38 px 宽，内缩太多会把
+ * icon 中间那组白点盖掉（`preview_cluster_mark.py` 把 2/9/17/42/88/284/902 都渲染出来比过）。
+ */
+const CLUSTER_BADGE_TOP_RATIO = 0.97
+const CLUSTER_BADGE_INSET_RATIO = 0.15
 /**
  * 图集读数（`local/脚本/research/measure_cluster_cells.py` 实测，144 px 格）：
- *   · 徽标圆直径 / 格边长 = 126/144 = 0.875（所以"想要直径 D 的圆"要给它 D/0.875 的面片）；
+ *   · 圆底直径 / 格边长 = 126/144 = 0.875（所以"想要直径 D 的圆"要给它 D/0.875 的面片）；
  *   · 数字字形高 / 格边长 = 0.4875、宽 / 格边长 = 下面这张按 0..9 的实测表。
- * 用实测值而不是"估一个"，是为了让"圆心徽标 + 数字"在任何点数下都排得匀（不叠、不飘）。
+ * 用实测值而不是"估一个"，是为了让"角标 + 数字"在任何点数下都排得匀（不叠、不裁）。
  */
 const CLUSTER_BADGE_CIRCLE_RATIO = 0.875
 const CLUSTER_DIGIT_HEIGHT_RATIO = 0.4875
 const CLUSTER_DIGIT_WIDTH_RATIO = [0.3472, 0.2083, 0.3194, 0.3125, 0.3681, 0.3056, 0.3403, 0.3333, 0.3472, 0.3403]
-/** 徽标抬升（米）：与病害点同一口径（贴地，只避免与路面共面） */
+/** 簇标抬升（米）：与病害点同一口径（贴地，只避免与路面共面） */
 const CLUSTER_LIFT_M = 0.4
-/** 徽标底色（与图集第 6 格一致；实际颜色来自图片，这里只用于"数字也是白色"的一致性说明） */
+/** 颜色恒为白色：icon 与角标/数字的颜色都来自图片，`color` 只当 alpha 用 */
 const CLUSTER_COLOR = [1, 1, 1]
 
 /** 当前这次装配用的聚合方案（由 `buildVisibleFeatures` 在装配前设好，装配后不再变） */
@@ -1419,11 +1446,36 @@ const buildClusterPlan = () => {
 /** 聚合读数（DEV 自检 / `window.__qatarLayers.clusters` 用；不是业务数值） */
 const clusterStats = reactive({ cellM: 0, clusterCount: 0, hidden: 0, singles: 0, drawn: 0 })
 
-/** 数字串的排布：返回每个数字的**中心 x 偏移**（设备像素）与所需总宽 */
-const layoutClusterDigits = (digits) => {
-  const quadPx = CLUSTER_DIGIT_PX / CLUSTER_DIGIT_HEIGHT_RATIO
-  const widths = digits.map((d) => CLUSTER_DIGIT_WIDTH_RATIO[d] * quadPx)
-  const total = widths.reduce((sum, w) => sum + w, 0) + CLUSTER_DIGIT_TRACKING_PX * Math.max(0, digits.length - 1)
+/**
+ * 簇标的排布：给定簇内点数，算出**图钉右上的数字角标**怎么摆。
+ *
+ * 反解顺序（这是"显示不全"的根治点）：
+ *   ① 圆底直径按位数递增：1 位 26 / 2 位 32 / 3 位 38 / 4 位 44 px；
+ *   ② 可用宽度 = 直径 − 左右留白 − 数字间距合计；
+ *   ③ 数字字高 = 可用宽度 ÷（Σ 各数字的字形宽高比 ÷ 0.4875）—— 于是"数字总宽恰好排进圆底"，
+ *      再夹到 [10, 17] px（太小读不清、太大压过圆底）；
+ *   ④ 逐位中心 x 按**实测字宽**累加得到（"1" 比 "8" 窄，不会排出空档）。
+ *
+ * @returns {{digits: number[], badgeD: number, quadPx: number, centres: number[],
+ *            badgeCx: number, badgeCy: number}}
+ */
+const layoutClusterBadge = (count) => {
+  const safe = Math.max(0, Math.round(Number(count) || 0))
+  const digits = String(safe).split('').map((ch) => Number(ch)).filter((d) => Number.isInteger(d))
+  const list = digits.length ? digits : [0]
+  const n = list.length
+  const ratios = list.map((d) => CLUSTER_DIGIT_WIDTH_RATIO[d] ?? CLUSTER_DIGIT_WIDTH_RATIO[0])
+  const sumRatio = ratios.reduce((sum, r) => sum + r, 0) || CLUSTER_DIGIT_WIDTH_RATIO[0]
+  const badgeD = CLUSTER_BADGE_BASE_PX + CLUSTER_BADGE_STEP_PX * (n - 1)
+  const avail = Math.max(6, badgeD - CLUSTER_BADGE_PAD_PX - CLUSTER_DIGIT_TRACKING_PX * (n - 1))
+  // 字宽 = 字形宽高比 × 字高 ÷ 0.4875 ⇒ Σ字宽 = 字高 × (Σ比值 ÷ 0.4875) ≤ avail
+  const digitPx = Math.min(
+    CLUSTER_DIGIT_MAX_PX,
+    Math.max(CLUSTER_DIGIT_MIN_PX, avail * CLUSTER_DIGIT_HEIGHT_RATIO / sumRatio)
+  )
+  const quadPx = digitPx / CLUSTER_DIGIT_HEIGHT_RATIO
+  const widths = ratios.map((r) => r * quadPx)
+  const total = widths.reduce((sum, w) => sum + w, 0) + CLUSTER_DIGIT_TRACKING_PX * (n - 1)
   const centres = []
   let cursor = -total / 2
 
@@ -1432,58 +1484,74 @@ const layoutClusterDigits = (digits) => {
     cursor += w + CLUSTER_DIGIT_TRACKING_PX
   }
 
-  return { centres, total, quadPx }
+  return {
+    digits: list,
+    badgeD,
+    quadPx,
+    centres,
+    // 角标圆心相对"图钉锚点"的偏移（见常量区的取值口径）
+    badgeCx: CLUSTER_ICON_PX * 0.5 - badgeD * CLUSTER_BADGE_INSET_RATIO,
+    badgeCy: CLUSTER_ICON_PX * CLUSTER_BADGE_TOP_RATIO - badgeD * 0.5,
+  }
 }
 
 /**
- * 簇 → 叠加层要素：**一个圆徽标 + 逐位数字**。
- *   · `cluster-badge`：中心锚定，图集第 6 格（深蓝圆 + 白描边），直径按数字总宽自适应；
- *   · `cluster-digit`：中心锚定，图集 7+d 格，靠 `offsetX` 横向排开（`offsetY` 恒 0 = 垂直居中）；
- *   · 三者共用 **同一个 `featureId`（`cluster:<id>`）** ⇒ 点徽标、点数字都命中同一簇
+ * 簇 → 叠加层要素：**一个图钉 icon + 右上角一个数字角标**（★2026-09-25 改版）。
+ *   · `cluster-icon`（码 30 → 图集第 17 格）：**底边贴锚点**的图钉，簇心 = 图钉尖；
+ *   · `cluster-badge`（码 12 → 图集第 6 格）：数字角标的圆底，**中心锚定** + 像素偏移；
+ *   · `cluster-digit`（码 13+d → 图集 7+d 格）：数字本身，同样中心锚定 + 偏移（居中于圆底）；
+ *   · 三者共用 **同一个 `featureId`（`cluster:<id>`）** ⇒ 点 icon、点角标、点数字都命中同一簇
  *     （拾取端 `globeBridge` 把 `cluster:` 作为最高优先级，见其 `priorityOf`）；
- *   · 徽标 drawLayer 2 / 数字 drawLayer 3 ⇒ 数字永远画在徽标**之上**（同组内按层级从小到大画）。
+ *   · drawLayer：icon **2** / 圆底 **3** / 数字 **4** ⇒ 数字永远在最上（同组内按层级从小到大画）。
  */
 const clusterFeatures = (plan) => {
   const out = []
 
   for (const record of plan.clusters) {
-    const digits = String(record.count).split('').map((ch) => Number(ch)).filter((d) => Number.isInteger(d))
-    const { centres, total, quadPx } = layoutClusterDigits(digits)
-    const badgeDiameterPx = Math.max(CLUSTER_BADGE_MIN_PX, total + 18)
+    const layout = layoutClusterBadge(record.count)
     const featureId = `cluster:${record.id}`
-
-    out.push({
+    const base = {
       lat: record.lat,
       lon: record.lon,
-      sizeX: badgeDiameterPx / CLUSTER_BADGE_CIRCLE_RATIO,
-      sizeY: badgeDiameterPx / CLUSTER_BADGE_CIRCLE_RATIO,
       sizeZ: 0,
       yaw: 0,
       color: CLUSTER_COLOR,
       alpha: 1,
       lift: CLUSTER_LIFT_M,
       featureId,
-      shape: 'cluster-badge',
+    }
+
+    // ① 图钉 icon（簇心 = 图钉尖，与单点图钉同一套落点口径）
+    out.push({
+      ...base,
+      sizeX: CLUSTER_ICON_PX,
+      sizeY: CLUSTER_ICON_PX,
+      shape: 'cluster-icon',
       drawLayer: 2,
     })
 
-    for (let i = 0; i < digits.length; i++) {
+    // ② 数字角标圆底（摆到 icon 右上角）
+    out.push({
+      ...base,
+      sizeX: layout.badgeD / CLUSTER_BADGE_CIRCLE_RATIO,
+      sizeY: layout.badgeD / CLUSTER_BADGE_CIRCLE_RATIO,
+      shape: 'cluster-badge',
+      offsetX: layout.badgeCx,
+      offsetY: layout.badgeCy,
+      drawLayer: 3,
+    })
+
+    // ③ 逐位数字（居中排在圆底里）
+    for (let i = 0; i < layout.digits.length; i++) {
       out.push({
-        lat: record.lat,
-        lon: record.lon,
-        sizeX: quadPx,
-        sizeY: quadPx,
-        sizeZ: 0,
-        yaw: 0,
-        color: CLUSTER_COLOR,
-        alpha: 1,
-        lift: CLUSTER_LIFT_M,
-        featureId,
+        ...base,
+        sizeX: layout.quadPx,
+        sizeY: layout.quadPx,
         shape: 'cluster-digit',
-        sprite: digits[i],
-        offsetX: centres[i],
-        offsetY: 0,
-        drawLayer: 3,
+        sprite: layout.digits[i],
+        offsetX: layout.badgeCx + layout.centres[i],
+        offsetY: layout.badgeCy,
+        drawLayer: 4,
       })
     }
   }
@@ -1494,8 +1562,8 @@ const clusterFeatures = (plan) => {
 }
 
 /**
- * 点一个聚合徽标 → **钻进这一簇**（当前视距 × 0.45，下限 250 m）。
- * 徽标位置来自聚合方案本身（不是屏幕坐标反算），所以落点永远在簇心上。
+ * 点一个聚合簇 → **钻进这一簇**（当前视距 × 0.45，下限 250 m）。
+ * 簇心位置来自聚合方案本身（不是屏幕坐标反算），所以落点永远在簇心上。
  *
  * @returns {{id: string, lat: number, lon: number, count: number, distance: number}|null}
  */
@@ -1625,7 +1693,8 @@ const summarizeContract = (features) => {
     // ★第八轮：路灯亮灯光晕（`shape: 'lamp'`）自成一档 —— 既有五种口径一个都没动，
     //   它只在这个读数里多出一格（白天恒为 0，因为白天根本不推这类要素）。
     else if (item?.shape === 'lamp') out.lamp += 1
-    else if (item?.shape === 'cluster-badge' || item?.shape === 'cluster-digit') out.cluster += 1
+    else if (item?.shape === 'cluster-icon' || item?.shape === 'cluster-badge'
+      || item?.shape === 'cluster-digit') out.cluster += 1
     else out.none += 1
 
     if (item?.emphasis === 'pulse') out.pulse += 1
