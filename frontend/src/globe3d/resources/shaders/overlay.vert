@@ -65,11 +65,15 @@ uniform float uLiftDepthScale;
 /**
  * ★2026-09-24：sprite（图钉 / 巡检 / 聚合 icon / 聚合数字底 / 聚合数字）的形状码判定区间。
  *
- * 图集已扩到 **18 格**（0/1/2 病害、3/4/5 巡检、6 数字底、7..16 数字 0..9、17 聚合 icon），
- * 形状码是**分段映射**（片元里按段算格号），所以这里要五个互不相邻的区间：
- *   病害 2/3/4 · 巡检 7/8/9 · 数字底 12 · 数字 13..22 · 聚合 icon 30
+ * 图集 **17 格**（0/1/2 病害、3/4/5 巡检、6 数字底、7..16 数字 0..9），形状码是**分段映射**
+ * （片元里按段算格号），所以这里要**四个互不相邻**的区间：
+ *   病害 2/3/4 · 巡检 7/8/9 · 数字底 12 · 数字 13..22
  * 左边界取 **1.9**（不是 1.5！）：色带的"两端接缝"码是 1.75，用 1.5 会把色带误判成 sprite。
  * ⚠️ 中间的 5（贴地脉冲）、6（路灯亮光）不能被吞进来 —— 区间分开写，别合并。
+ *
+ * ★2026-09-25：**聚合 icon 直接复用病害/巡检图钉**（用户：「就用我已经有的病害 icon 当聚合样式」）
+ *   ⇒ 它的形状码就是 2/3/4 或 7/8/9，落格与单点完全同一套，**不需要任何新区间、新格位**。
+ *   它同样是"底边贴锚点向上长"的图钉，所以也不用吃像素偏移（见下面的 offsetPx）。
  */
 const float SpriteMinCode = 1.9;
 const float DiseaseSpriteMaxCode = 4.1;
@@ -78,15 +82,6 @@ const float ManualSpriteMaxCode = 9.1;
 const float ClusterBadgeCode = 12.0;
 const float ClusterDigitMinCode = 12.9;
 const float ClusterDigitMaxCode = 22.1;
-/**
- * ★2026-09-25：**聚合 icon**（用户要求「聚合换成 icon，数字显示在 icon 右上角」）。
- *
- * 码值 **30** 单独取一个远离所有既有区间的值（2..22 全被占），因为它的锚点口径与别的都不一样：
- *   · 它是**底边贴锚点、向上长**的图钉（和病害/巡检图钉一致）⇒ **不吃**像素偏移；
- *   · 数字底与数字是**中心锚定** + 像素偏移（见 isClusterCode / offsetPx）；
- *   · 所以它**不在** `isClusterCode` 里，`centerAnchor` 对它恒为 0，偏移也恒为 0。
- */
-const float ClusterIconCode = 30.0;
 
 /** 本实例是不是"聚合数字底 / 聚合数字"（这两个要走像素偏移 + 中心锚定，见下面的 offsetPx） */
 bool isClusterCode(float code) {
@@ -172,12 +167,11 @@ void main() {
 	//   色带的"两端都是接缝"码正好是 **1.75**，用 1.5 当左边界会把那一整类色带
 	//   误送进 sprite 分支（按"米的尺寸"当像素画图钉）⇒ 路网会整片消失/糊掉
 	//   （2026-09-23 实测踩过）。
-	// 五个区间：病害图钉 2/3/4 · 巡检图钉 7/8/9 · 数字底 12 · 数字 13..22 · 聚合 icon 30
+	// 四个区间：病害图钉 2/3/4（聚合 icon 也用它）· 巡检图钉 7/8/9 · 数字底 12 · 数字 13..22
 	//   + 路灯亮光 6（程序化光晕，不走图集）—— 中间的 5 是贴地脉冲，绝不能被吞进来。
 	if ((instanceShape > SpriteMinCode && instanceShape < DiseaseSpriteMaxCode)
 			|| (instanceShape > ManualSpriteMinCode && instanceShape < ManualSpriteMaxCode)
 			|| (isClusterCode(instanceShape))
-			|| (instanceShape > ClusterIconCode - 0.1 && instanceShape < ClusterIconCode + 0.1)
 			|| (instanceShape > LampGlowCode - 0.1 && instanceShape < LampGlowCode + 0.1)) {
 		// 几何是 ±QuadHalfExtent 的方片（躺在 XZ 平面上）⇒ 归一化成 [-1,1] 的方形坐标
 		vec2 quad = vec2(position.x, position.z) / QuadHalfExtent;

@@ -1199,9 +1199,14 @@ const LAYER_BUILDERS = {
  * ③ **落点 = 成员平均位置**（不是格中心）：徽标要压在点云上，用格中心会在格偏侧时"飘出去"。
  * ④ 被**选中 / 正在闪**的那一个点**永不吸收**（`pinnedKeys()`）—— 点谁就一定看得见谁，
  *    哪怕它正处在一大团簇里（这也是"点病害点 → 图钉 + 贴地脉冲"这套选中反馈的前提）。
- * ⑤ 徽标 = `shape: 'cluster-badge'`（图集第 6 格，深蓝圆 + 白描边），数字 = `shape: 'cluster-digit'`
- *    （图集 7+d 格），靠 **`offsetX/offsetY` 设备像素偏移**横向排开 —— 两者都是**中心锚定**
- *    的 billboard，所以徽标圆心正好落在簇心、数字落在徽标里。
+ * ⑤ 簇标 = **已有的病害图钉当 icon + 右上角一个小数字角标**（★2026-09-25 用户口径：
+ *    「就用我已经有的病害 icon 当聚合样式，在这个的右上角显示数字」）：
+ *      · icon 直接复用图集里的病害（格 0/1/2）或巡检图钉（格 3/4/5）—— 取簇内**最严重**
+ *        的那一族的图钉（AI 病害等级 1/2/3 与巡检 轻/中/重 统一成 1/2/3 再比大小；
+ *        同级时偏向 AI 病害）⇒ 簇里最要紧的事一眼看得出来，且**不新增任何图集格位**；
+ *      · 角标 = 圆底（`shape: 'cluster-badge'`，码 12 → 图集第 6 格）+ 逐位数字
+ *        （`shape: 'cluster-digit'`，码 13+d → 图集 7+d 格），两者都是**中心锚定**的 billboard，
+ *        靠**设备像素偏移** `offsetX/offsetY` 摆到 icon 的右上角。
  */
 /** 目标"屏幕格"边长（设备像素）：一个格里的点会被合成一簇 */
 const CLUSTER_CELL_PX = 78
@@ -1213,18 +1218,21 @@ const CLUSTER_BAND_STEP = 1 / 6
 const CLUSTER_POLL_MS = 250
 
 /**
- * ★2026-09-25 改版（用户：「聚合的样式太丑，而且显示不全 —— 换成 icon，数字显示在 icon 右上角」）：
- * **一个图钉 icon + 右上角一个小数字角标**，不再画"大圆 + 圆里排数字"。
+ * ★2026-09-25 改版（用户：「聚合的样式太丑，而且显示不全」→「就用我已经有的病害 icon
+ * 当聚合样式，在这个的右上角显示数字」）：
+ * **一个已有的病害/巡检图钉（icon）+ 右上角一个小数字角标**。
  *
- *   · icon = 图集第 **17** 格（深蓝图钉 + 白色 2×2 点阵），形状码 `ClusterIcon = 30`，
- *     **底边贴锚点向上长**（和病害/巡检图钉一致）⇒ 图钉的尖就是簇心，与单点的落点口径一致；
- *     屏显边长与单点图钉**同尺寸**（64 px），于是"一簇"在屏幕上的体量 = 一个点，看着不乱。
+ *   · icon = 复用图集里的既有图钉：簇内**最严重**那一族的图钉 ——
+ *     AI 病害（格 0/1/2 = 轻/中/重）或人工巡检（格 3/4/5 = 青/橙/红）。
+ *     两族的严重度先统一成 1/2/3 再比大小（巡检 light/medium/severe → 1/2/3），
+ *     同级时偏向 AI 病害。**不新增图集格位、不新增形状码**：icon 就是一条普通的
+ *     `'sprite'` / `'sprite-manual'` 要素（底边贴锚点向上长 ⇒ 簇心就是图钉尖）。
  *   · 数字角标 = 圆底（图集第 6 格，形状码 12）+ 逐位数字（形状码 13+d），
  *     都是**中心锚定**的 billboard，靠 `offsetX/offsetY`（设备像素）摆到 icon 的右上角。
- *   · 圆底直径随位数增长（1 位 26 / 2 位 32 / 3 位 38 px），数字字高按"能排进圆底"反解，
- *     所以 3 位数的簇标也不会被裁掉（旧版就是这里出了问题：数字横向排开、总宽超出圆）。
+ *   · 圆底直径随位数增长（1 位 26 / 2 位 32 / 3 位 38 / 4 位 44 px），数字字高按
+ *     "能排进圆底"反解，所以 3 位数的簇标也不会被裁掉（旧版就是这里出了问题：
+ *     数字横向排开、总宽超出圆）。
  */
-const CLUSTER_ICON_PX = 64
 /** 数字角标圆底的直径（设备像素）：按位数递增 + 角标内左右留白 */
 const CLUSTER_BADGE_BASE_PX = 26
 const CLUSTER_BADGE_STEP_PX = 6
@@ -1239,7 +1247,7 @@ const CLUSTER_DIGIT_MAX_PX = 17
  * 取值口径：图钉的可见圆盘在图集里是"中心 (73,56)、半径 42"（144 格）⇒ 在 64 px 的
  * 面片里圆心在锚点上方 **39 px**、半径 **18.7 px** —— 所以角标摆在这里正好咬住圆盘右上角。
  * 横向内缩比例取 **0.15**（而不是 0.28）：3 位数的圆底有 38 px 宽，内缩太多会把
- * icon 中间那组白点盖掉（`preview_cluster_mark.py` 把 2/9/17/42/88/284/902 都渲染出来比过）。
+ * icon 中间的图形盖掉（`preview_cluster_mark.py` 把 2/9/17/42/88/284/902 都渲染出来比过）。
  */
 const CLUSTER_BADGE_TOP_RATIO = 0.97
 const CLUSTER_BADGE_INSET_RATIO = 0.15
@@ -1291,8 +1299,20 @@ const clusterCellOf = (metrics) => {
 }
 
 /**
+ * 病害等级（`risk_level` 1/2/3）→ 统一的严重度序号 1/2/3（越界一律夹住）。
+ * 与 `DISEASE_MARKER_CELL` 是同一个"档"—— 序号 1/2/3 对应图集格 0/1/2（轻/中/重）。
+ */
+const aiRiskRankOf = (riskLevel) => Math.min(3, Math.max(1, Math.round(Number(riskLevel) || 1)))
+
+/** 巡检严重度（`manualSeverityKey` 的键）→ 与病害等级同一个 1/2/3 口径 */
+const manualSeverityRankOf = (row) => ({ light: 1, medium: 2, severe: 3 }[manualSeverityKey(row)] || 2)
+
+/**
  * 参与聚合的点 = **当前打开的图层里**的病害点 + 人工巡检点。
  * 只取打开的层：关掉「病害点」层时，簇的计数里也不该出现病害点（否则徽标数字与画面不符）。
+ *
+ * 每个点额外带 `family`（'ai' / 'manual'）与统一到 1/2/3 的 `rank`：
+ * 簇的 icon 取簇内**最严重那一族**的图钉（两族同级时偏向 AI 病害）。
  */
 const clusterCandidates = () => {
   const out = []
@@ -1304,7 +1324,13 @@ const clusterCandidates = () => {
 
       if (![lat, lon].every(Number.isFinite)) continue
 
-      out.push({ key: `disease:${item.risk_id}`, lat, lon })
+      out.push({
+        key: `disease:${item.risk_id}`,
+        lat,
+        lon,
+        family: 'ai',
+        rank: aiRiskRankOf(item.risk_level),
+      })
     }
   }
 
@@ -1315,7 +1341,13 @@ const clusterCandidates = () => {
 
       if (![lat, lon].every(Number.isFinite)) continue
 
-      out.push({ key: `manual:${row.object_id}`, lat, lon })
+      out.push({
+        key: `manual:${row.object_id}`,
+        lat,
+        lon,
+        family: 'manual',
+        rank: manualSeverityRankOf(row),
+      })
     }
   }
 
@@ -1401,14 +1433,30 @@ const buildClusterPlan = () => {
 
     let north = 0
     let east = 0
+    let aiRank = 0
+    let manualRank = 0
+    let aiCount = 0
 
     for (const item of list) {
       north += mercatorNorth(item.lat)
       east += mercatorEast(item.lon)
+
+      if (item.family === 'ai') {
+        aiRank = Math.max(aiRank, item.rank || 0)
+        aiCount += 1
+      } else {
+        manualRank = Math.max(manualRank, item.rank || 0)
+      }
     }
 
     north /= list.length
     east /= list.length
+
+    // ★2026-09-25：簇的 icon 用**哪一族图钉**、用哪一档色号 ——
+    //   两族各自取簇内最高严重度，谁高用谁；同级时偏向 AI 病害（用户说的"病害 icon"）。
+    //   色号 = 图集格号 0/1/2，引擎侧由 `sprite: 0|1|2` 决定（病害格 0/1/2、巡检格 3/4/5）。
+    const useAi = aiRank >= manualRank
+    const iconRank = Math.min(3, Math.max(1, useAi ? aiRank : manualRank))
 
     const id = String(clusters.length)
     const record = {
@@ -1416,6 +1464,9 @@ const buildClusterPlan = () => {
       count: list.length,
       lat: latOfMercatorNorth(north),
       lon: east * 180 / MERCATOR_WORLD,
+      iconFamily: useAi ? 'ai' : 'manual',
+      iconRank,
+      counts: { ai: aiCount, manual: list.length - aiCount },
     }
 
     clusters.push(record)
@@ -1447,7 +1498,7 @@ const buildClusterPlan = () => {
 const clusterStats = reactive({ cellM: 0, clusterCount: 0, hidden: 0, singles: 0, drawn: 0 })
 
 /**
- * 簇标的排布：给定簇内点数，算出**图钉右上的数字角标**怎么摆。
+ * 簇标的排布：给定簇内点数与 icon 的屏显边长，算出**图钉右上的数字角标**怎么摆。
  *
  * 反解顺序（这是"显示不全"的根治点）：
  *   ① 圆底直径按位数递增：1 位 26 / 2 位 32 / 3 位 38 / 4 位 44 px；
@@ -1456,10 +1507,12 @@ const clusterStats = reactive({ cellM: 0, clusterCount: 0, hidden: 0, singles: 0
  *      再夹到 [10, 17] px（太小读不清、太大压过圆底）；
  *   ④ 逐位中心 x 按**实测字宽**累加得到（"1" 比 "8" 窄，不会排出空档）。
  *
+ * @param {number} count 簇内点数
+ * @param {number} iconPx icon 的屏显边长（设备像素；病害与巡检图钉同尺寸，但按族取值更稳）
  * @returns {{digits: number[], badgeD: number, quadPx: number, centres: number[],
  *            badgeCx: number, badgeCy: number}}
  */
-const layoutClusterBadge = (count) => {
+const layoutClusterBadge = (count, iconPx) => {
   const safe = Math.max(0, Math.round(Number(count) || 0))
   const digits = String(safe).split('').map((ch) => Number(ch)).filter((d) => Number.isInteger(d))
   const list = digits.length ? digits : [0]
@@ -1490,14 +1543,16 @@ const layoutClusterBadge = (count) => {
     quadPx,
     centres,
     // 角标圆心相对"图钉锚点"的偏移（见常量区的取值口径）
-    badgeCx: CLUSTER_ICON_PX * 0.5 - badgeD * CLUSTER_BADGE_INSET_RATIO,
-    badgeCy: CLUSTER_ICON_PX * CLUSTER_BADGE_TOP_RATIO - badgeD * 0.5,
+    badgeCx: iconPx * 0.5 - badgeD * CLUSTER_BADGE_INSET_RATIO,
+    badgeCy: iconPx * CLUSTER_BADGE_TOP_RATIO - badgeD * 0.5,
   }
 }
 
 /**
- * 簇 → 叠加层要素：**一个图钉 icon + 右上角一个数字角标**（★2026-09-25 改版）。
- *   · `cluster-icon`（码 30 → 图集第 17 格）：**底边贴锚点**的图钉，簇心 = 图钉尖；
+ * 簇 → 叠加层要素：**一个已有的图钉 icon + 右上角一个数字角标**（★2026-09-25 改版）。
+ *   · icon：直接复用图集里的病害图钉（`sprite` 格 0/1/2）或巡检图钉（`sprite-manual` 格 3/4/5），
+ *     由 `record.iconFamily` / `record.iconRank` 决定 —— **与单点用的是同一批图片**，
+ *     **底边贴锚点**的 billboard，簇心 = 图钉尖；
  *   · `cluster-badge`（码 12 → 图集第 6 格）：数字角标的圆底，**中心锚定** + 像素偏移；
  *   · `cluster-digit`（码 13+d → 图集 7+d 格）：数字本身，同样中心锚定 + 偏移（居中于圆底）；
  *   · 三者共用 **同一个 `featureId`（`cluster:<id>`）** ⇒ 点 icon、点角标、点数字都命中同一簇
@@ -1508,7 +1563,11 @@ const clusterFeatures = (plan) => {
   const out = []
 
   for (const record of plan.clusters) {
-    const layout = layoutClusterBadge(record.count)
+    const isManual = record.iconFamily === 'manual'
+    const iconPx = isManual ? MANUAL_MARKER_PX : DISEASE_MARKER_PX
+    // 病害与巡检两族都用 0/1/2 当"格内序号"（引擎里 7+序号 才落到巡检那三格）
+    const iconCell = Math.min(2, Math.max(0, (record.iconRank || 1) - 1))
+    const layout = layoutClusterBadge(record.count, iconPx)
     const featureId = `cluster:${record.id}`
     const base = {
       lat: record.lat,
@@ -1521,12 +1580,13 @@ const clusterFeatures = (plan) => {
       featureId,
     }
 
-    // ① 图钉 icon（簇心 = 图钉尖，与单点图钉同一套落点口径）
+    // ① icon：复用既有病害/巡检图钉（簇心 = 图钉尖，与单点图钉同一套落点口径）
     out.push({
       ...base,
-      sizeX: CLUSTER_ICON_PX,
-      sizeY: CLUSTER_ICON_PX,
-      shape: 'cluster-icon',
+      sizeX: iconPx,
+      sizeY: iconPx,
+      shape: isManual ? 'sprite-manual' : 'sprite',
+      sprite: iconCell,
       drawLayer: 2,
     })
 
@@ -1693,8 +1753,7 @@ const summarizeContract = (features) => {
     // ★第八轮：路灯亮灯光晕（`shape: 'lamp'`）自成一档 —— 既有五种口径一个都没动，
     //   它只在这个读数里多出一格（白天恒为 0，因为白天根本不推这类要素）。
     else if (item?.shape === 'lamp') out.lamp += 1
-    else if (item?.shape === 'cluster-icon' || item?.shape === 'cluster-badge'
-      || item?.shape === 'cluster-digit') out.cluster += 1
+    else if (item?.shape === 'cluster-badge' || item?.shape === 'cluster-digit') out.cluster += 1
     else out.none += 1
 
     if (item?.emphasis === 'pulse') out.pulse += 1
