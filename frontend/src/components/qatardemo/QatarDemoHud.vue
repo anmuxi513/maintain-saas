@@ -462,6 +462,11 @@ const installHandles = () => {
     pick: (x, y) => qatarDemoApi.pick(x, y),
     goto: (lat, lon) => qatarDemoApi.goto(lat, lon),
     camera: () => qatarDemoApi.camera(),
+    /** ★第八轮：路灯照明档（'auto' | 'day' | 'night'）与读数 —— 验收脚本要能直接切换与断言
+     *  （完整读数（灯数 / 好灯 / 坏灯 / 本次点亮）见 `__qatarLayers.lighting()`）
+     *  ⚠️ 走 `demo.*`（= `useQatarDemo()` 的返回值），不是下面那个低层 `qatarDemoApi`。 */
+    setLightMode: (mode) => demo.setLightMode(mode),
+    get lighting() { return { mode: lightingState.mode, isNight: lightingState.isNight } },
     st: st,
   }
 }
