@@ -191,6 +191,14 @@ const ROWS = [
   ['qd.tier.yellow', '黄', 'Amber', 'كهرماني'],
   ['qd.tier.red', '红', 'Red', 'أحمر'],
   ['qd.tier.roads', '路数', 'Roads', 'الطرق'],
+  /* ★第八轮：分档区间表的计数单位改成**段**（地图上色是按 1020 个段铺的，
+     用"路数"做图例解释不了地图；改成段后切「综合评分」与「等级分布」卡逐档一致）。 */
+  ['qd.tier.segments', '段数', 'Segments', 'المقاطع'],
+  /* ★第八轮：路灯照明（「地图控件」面板里的日光档 + 当前状态字） */
+  ['qd.light.title', '路灯照明', 'Street lighting', 'إضاءة الشوارع'],
+  ['qd.light.auto', '自动', 'Auto', 'تلقائي'],
+  ['qd.light.day', '白天', 'Day', 'نهار'],
+  ['qd.light.night', '夜间', 'Night', 'ليل'],
   ['qd.road.current', '当前道路', 'Current road', 'الطريق الحالي'],
   ['qd.road.network', '全网', 'Whole network', 'كامل الشبكة'],
 

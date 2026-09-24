@@ -224,8 +224,10 @@ interface OverlayResolvedFeatureLike {
 	 * ★2026-09-23：图元形状。'sprite' = 图片标记（billboard：**相机朝向 + 屏幕恒定像素尺寸**，
 	 * 锚点在图片下边缘 ⇒ 视觉主体（圆环图标）其实浮在点位上方的 `sizeY/2` 像素处）。
 	 * 拾取时必须把参考点往上挪，否则"点在图钉上"会判不中（见 pickGlobeOverlay）。
+	 * ★2026-09-24：'ring' = 贴地圆形脉冲、'lamp' = 路灯亮灯光晕（同样是 billboard，
+	 * 但锚点在中心；两者都**不参与拾取**，见 pickGlobeOverlay 的前缀跳过）。
 	 */
-	shape: 'dot' | 'band' | 'sprite';
+	shape: 'dot' | 'band' | 'sprite' | 'ring' | 'lamp';
 }
 
 interface MatrixLike {
@@ -577,6 +579,13 @@ export const pickGlobeOverlay = async (
 			// ★2026-09-23：选中态的**贴地圆形脉冲**（`pulse:<risk_id>`，直径 18 m）同样不参与拾取 ——
 			//   它是纯装饰，而且比图钉大得多，放它进来会把"点图钉"整片吃掉。
 			if (featureId.startsWith('pulse:')) {
+				continue;
+			}
+
+			// ★2026-09-24：**路灯亮灯光晕**（`lamp:<device_code>`）也不参与拾取 ——
+			//   它是"灯亮着"的视觉表达（程序化 billboard），点它应当落到那台设施本身，
+			//   而不是被一层光晕吃掉（光晕比灯头大，命中优先级还更高）。
+			if (featureId.startsWith('lamp:')) {
 				continue;
 			}
 

@@ -98,6 +98,17 @@ const float BandRimStrength = 0.40;
  */
 const float SpriteBase = 2.0;
 const float SpriteCells = 3.0;
+/**
+ * sprite 形状码的上界 = `SpriteBase + (格子数 - 1) + 0.1` = **4.1**（与 overlay.vert 的
+ * `SpriteMaxCode` 同值）。
+ *
+ * ⚠️⚠️ 2026-09-24 修：这里原来写的是 `SpriteBase + SpriteCells + 0.1` = **5.1** —— 多算了 1，
+ *   而 `GroundRing` 的码正好是 **5**，于是"贴地圆形脉冲"会被 sprite 分支抢先接住：
+ *   按 `floor(5 - 2 + 0.5) = 3` 夹到最后一格去读图集，成为一个 18×(sizeY=0→1) 像素的
+ *   细条 —— **实际等于看不见**（选中病害脚下的地面脉冲一直是失效的）。
+ *   现在区间与顶点着色器严格一致：**2/3/4 = 图集三格**，5 = 地面脉冲，6 = 路灯亮灯光晕。
+ */
+const float SpriteMaxCode = SpriteBase + (SpriteCells - 1.0) + 0.1;
 const vec2 SpriteBadgeCenter = vec2(0.5, 0.403);
 const float SpriteBadgeRadius = 0.359;
 
@@ -155,7 +166,7 @@ void main() {
 	// 形状码 2/3/4 = SpriteBase + 格号；尺寸语义（像素）与位置锚点见 overlay.vert。
 	// ⚠️ 左边界必须是 1.9：色带的"两端接缝"码是 1.75，写成 1.5 会把那一类色带当 sprite 画
 	//   （路网会整片消失/糊掉，2026-09-23 实测踩过）。
-	if (vShape > 1.9 && vShape < SpriteBase + SpriteCells + 0.1) {
+	if (vShape > 1.9 && vShape < SpriteMaxCode) {
 		if (uSpriteReady < 0.5) {
 			discard;
 		}
@@ -189,11 +200,36 @@ void main() {
 		return;
 	}
 
+	// ── ★2026-09-24：**路灯亮灯光晕**（程序化 billboard，不读图集）──────────────────
+	// 形状码 6 = OverlayShapeCode.LampGlow；面片由 overlay.vert **以锚点为中心**铺开
+	// （屏幕恒定像素），锚点高度 = 灯泡离地高度（业务用 lift 给）。
+	// 这里按"到面片中心的归一化距离"画暖色柔光：亮核 + 平滑衰减的光晕。
+	// `vColor.rgb` = 灯光颜色、`vColor.a` = 亮度（白天业务不推这类要素 ⇒ 白天根本不画）。
+	if (vShape > 5.9 && vShape < 6.1) {
+		vec2 p = vSpriteUv * 2.0 - 1.0;
+		float r = length(p);
+
+		if (r > 1.0) {
+			discard;
+		}
+
+		float core = 1.0 - smoothstep(0.0, 0.20, r);            // 灯芯（很小、很亮）
+		float halo = (1.0 - r) * (1.0 - r);                     // 柔光（平方衰减，边缘无硬边）
+		float alpha = clamp(vColor.a * (core * 0.95 + halo * 0.70), 0.0, 1.0) * occFactor;
+		vec3 color = mix(vColor.rgb, vec3(1.0), core * 0.60);   // 灯芯偏白，外围保留灯色
+
+		FragColor = vec4(color * alpha, alpha);
+
+		return;
+	}
+
 	// ── ★2026-09-23：**贴地圆形脉冲**（选中病害脚下的"雷达涟漪"）────────────────
 	// 形状码 5 = OverlayShapeCode.GroundRing。与 dot 共用贴地四边形：`vHalfSize` 是要素半径、
 	// `vLocalMeters` 是未旋转的本地米坐标 ⇒ 直接算归一化半径就能画同心环。
 	// 3 圈错相跑：每圈从 0.12R 扩到 1.0R、越往外越细、首尾亮度为 0（循环处无跳变）。
-	if (vShape > 4.5) {
+	// ⚠️ 上界写死 5.5（不是 4.5 以上的"通吃"）：6 是路灯亮灯光晕、7+ 预留给后续形状，
+	//   区间写开一点就会把别的图元按同心环画出来（这个坑上面 SpriteMaxCode 刚踩过一次）。
+	if (vShape > 4.5 && vShape < 5.5) {
 		float radius = max(min(vHalfSize.x, vHalfSize.y), 0.001);
 		float r = length(vLocalMeters) / radius;
 		float phase = fract(uTime / RingPeriod);

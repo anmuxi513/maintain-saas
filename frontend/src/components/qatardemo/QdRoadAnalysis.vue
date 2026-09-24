@@ -166,7 +166,9 @@ const radarOption = computed(() => {
       />
     </QdCard>
 
-    <!-- ④ 分数分档区间表 -->
+    <!-- ④ 分数分档区间表
+         ★第八轮：计数单位改成**段数**（地图上色是按 1020 个段铺的；用"路数"做图例解释不了
+         地图上的颜色，而且改成段之后切「综合评分」与右栏「等级分布」卡逐档完全一致）。 -->
     <QdCard card-role="qd-panel-tiers" body="table" :title="t('qd.panel.tiers.title')">
       <template #sub>{{ t('qd.tier.basis', { basis: t(`qd.color.${basis}`) }) }}</template>
       <table v-if="tiers.length" class="qd-table">
@@ -174,7 +176,7 @@ const radarOption = computed(() => {
           <tr>
             <th>{{ t('qd.tier.level') }}</th>
             <th>{{ t('qd.tier.range') }}</th>
-            <th class="qd-num">{{ t('qd.tier.roads') }}</th>
+            <th class="qd-num">{{ t('qd.tier.segments') }}</th>
           </tr>
         </thead>
         <tbody>
@@ -231,7 +233,9 @@ const radarOption = computed(() => {
    「卡头一行排 + 给右上角折叠箭头让位」这两条已迁到 QatarDemoHud.vue 的全局块
    （`.qd-card-head.is-row`），本文件不再重复声明。 */
 
-/* 档位色块：与地图路网色带、路网行徽标同一套色（绿 / 琥珀 / 红） */
+/* 档位色块：与地图路网色带、路网行徽标同一套色。
+   ★第八轮：分数类口径的档位是后端 5 档等级（优/良/中/次/差，JTG 5210），
+   所以这里多了 5 个 grade 键；非分数口径（病害数 / 交通疏导）仍是三档颜色名。 */
 .qd-tier-chip {
   display: inline-block;
   width: 9px;
@@ -240,6 +244,11 @@ const radarOption = computed(() => {
   border-radius: 2px;
   background: #94a3b8;
 }
+.qd-tier-chip[data-tier='excellent'] { background: #17993f; }
+.qd-tier-chip[data-tier='good'] { background: #45c75c; }
+.qd-tier-chip[data-tier='fair'] { background: #f5c111; }
+.qd-tier-chip[data-tier='poor'] { background: #f57714; }
+.qd-tier-chip[data-tier='bad'] { background: #e33029; }
 .qd-tier-chip[data-tier='green'] { background: #22c55e; }
 .qd-tier-chip[data-tier='yellow'] { background: #f59f00; }
 .qd-tier-chip[data-tier='red'] { background: #f03e3e; }

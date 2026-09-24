@@ -92,7 +92,20 @@ export const OverlayShapeCode = {
 	 * 与 sprite（站起来的图钉 billboard）是两种不同的选中表达，常一起用。
 	 * ⚠️ 码值必须 > sprite 的上界（2 + 格子数 - 1 = 4），所以取 5。
 	 */
-	GroundRing: 5
+	GroundRing: 5,
+	/**
+	 * ★2026-09-24：**路灯亮灯光晕**（程序化 billboard，不用图集）。
+	 *
+	 * 与 sprite 共用 billboard 几何路径（相机朝向 + 屏幕恒定像素尺寸），但两处不同：
+	 *   · 面片**以锚点为中心**（sprite 是"底边贴锚点、向上长"）⇒ 光晕正好罩在灯泡上；
+	 *   · 片元里**程序化**画暖色柔光（亮核 + 衰减光晕），不读图集 ⇒ 与 `uSpriteReady` 无关。
+	 * 锚点高度由业务用 `lift` 给（= 灯泡离地高度），所以远近/视角变化都贴在灯头上。
+	 *
+	 * ⚠️ 码值 6 落在两个区间之间（sprite 2~4 / ring 5）：三个着色器区间必须一起改
+	 *   （overlay.vert 的 `SpriteMinCode`/`SpriteMaxCode` + `LampGlowCode`、
+	 *   overlay.frag 的 sprite / ring 分支边界）。
+	 */
+	LampGlow: 6
 } as const;
 
 /** 图片标记图集里的格子数（与 overlay.frag 的 `SpriteCells` 必须一致） */
@@ -160,8 +173,11 @@ export interface OverlayFeatureParams {
 	 *            配 `sprite` 指定图集格号。`color` 只当 alpha 用（颜色来自图片）。
 	 *   'ring'   ★2026-09-23：**贴地圆形脉冲**（选中态用）——贴地圆盘，片元里画同心扩张环。
 	 *            尺寸是**米**（`sizeX` = `sizeZ` = 直径），`color` 就是环的颜色。
+	 *   'lamp'   ★2026-09-24：**路灯亮灯光晕**（程序化 billboard：相机朝向 + 屏幕恒定像素、
+	 *            面片以锚点为中心）。尺寸是**像素**（`sizeX` = `sizeY` = 光晕边长），
+	 *            `color` = 灯光颜色、`alpha` = 亮度；`lift` = 灯泡离地高度（米）。
 	 */
-	shape?: 'dot' | 'band' | 'sprite' | 'ring';
+	shape?: 'dot' | 'band' | 'sprite' | 'ring' | 'lamp';
 	/**
 	 * ★2026-09-23：图片标记的图集格号（0 / 1 / 2 …），只有 `shape === 'sprite'` 时有意义。
 	 * 越界会被夹到 `[0, OverlaySpriteCellCount - 1]`。
@@ -217,7 +233,7 @@ interface ResolvedFeature {
 	alpha: number;
 	featureId: string | number;
 	/** ★新增：已解析的图元形状（缺省按 sizeX === sizeZ 推断） */
-	shape: 'dot' | 'band' | 'sprite' | 'ring';
+	shape: 'dot' | 'band' | 'sprite' | 'ring' | 'lamp';
 	/** ★新增：是否播放脉冲动效 */
 	emphasis: boolean;
 	/** ★新增：绘制层级（0 = 路网色带 / 1 = 病害点 / 2 = 其余），同组内从小到大画 */
@@ -355,9 +371,11 @@ export default class OverlayLayer extends RenderableObject3D {
 		// ★2026-09-22：shape 缺省**按几何推断** —— sizeX === sizeZ（方点）⇒ 圆点，
 		// 否则是细长条 ⇒ 圆角带。这就是"老调用方一行不改也能正确渲染"的默认值来源。
 		// ★2026-09-23：'sprite'（图片标记）与 'ring'（贴地圆形脉冲）必须由业务**显式**指定，不参与推断。
-		const shape: 'dot' | 'band' | 'sprite' | 'ring' = (feature.shape === 'sprite' || feature.shape === 'ring')
-			? feature.shape
-			: (feature.shape ?? (feature.sizeX === feature.sizeZ ? 'dot' : 'band'));
+		// ★2026-09-24：'lamp'（路灯亮灯光晕）同理 —— 它是 billboard，不能按 sizeX===sizeZ 被推断成圆点。
+		const shape: 'dot' | 'band' | 'sprite' | 'ring' | 'lamp' =
+			(feature.shape === 'sprite' || feature.shape === 'ring' || feature.shape === 'lamp')
+				? feature.shape
+				: (feature.shape ?? (feature.sizeX === feature.sizeZ ? 'dot' : 'band'));
 
 		return {
 			x: meters.x - this.origin.x,
@@ -375,7 +393,10 @@ export default class OverlayLayer extends RenderableObject3D {
 			emphasis: feature.emphasis === 'pulse',
 			// ★2026-09-22：绘制层级 —— 缺省按形状推断（色带 = 0 路网、圆点 = 1 病害点），
 			// 业务要"其余要素在最上层"时显式传 2（设施点 / 特殊设施 / 巡检点 / 巡游线）。
-			drawLayer: Number.isFinite(feature.drawLayer) ? feature.drawLayer : (shape === 'band' ? 0 : 1),
+			// ★2026-09-24：'lamp'（路灯亮灯光晕）缺省即 2 —— 灯光要压在路网与病害点之上。
+			drawLayer: Number.isFinite(feature.drawLayer)
+				? feature.drawLayer
+				: (shape === 'band' ? 0 : (shape === 'lamp' ? 2 : 1)),
 			// 默认两端都是接缝（方端硬切）= 与改造前完全一致的观感，是**安全侧默认值**
 			roundStart: false,
 			roundEnd: false,
@@ -540,6 +561,11 @@ export default class OverlayLayer extends RenderableObject3D {
 		// ★2026-09-23：贴地圆形脉冲（选中态）
 		if (feature.shape === 'ring') {
 			return OverlayShapeCode.GroundRing;
+		}
+
+		// ★2026-09-24：路灯亮灯光晕（程序化 billboard，锚点在中心）
+		if (feature.shape === 'lamp') {
+			return OverlayShapeCode.LampGlow;
 		}
 
 		// 1 + 0.25 ×（起点是接缝） + 0.5 ×（终点是接缝）
@@ -811,7 +837,8 @@ export default class OverlayLayer extends RenderableObject3D {
 				array[offset + 3] = feature.sizeX;
 				// ★2026-09-23：sprite 的 sizeY 是**屏显像素高度**（顶点着色器做屏幕恒定尺寸），
 				// 其余贴地图元的 y 分量恒为 1（它们的高度由 lift 承担，不参与渲染）。
-				array[offset + 4] = feature.shape === 'sprite' ? feature.sizeY : 1;
+				// ★2026-09-24：lamp（路灯亮灯光晕）同样是屏幕恒定像素的 billboard，一起走这条分支。
+				array[offset + 4] = (feature.shape === 'sprite' || feature.shape === 'lamp') ? feature.sizeY : 1;
 				array[offset + 5] = feature.sizeZ;
 			}
 

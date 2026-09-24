@@ -207,13 +207,16 @@ export const FEATURE_PREFIX = {
 
 /** 按 featureId 前缀统计要素个数（自检与既有回归脚本共用同一套口径） */
 export const countByFeaturePrefix = (features) => {
-  const out = {disease: 0, heat: 0, tourLine: 0, tourCursor: 0, facility: 0, other: 0}
+  // ★2026-09-24：新增 `lamp`（路灯亮灯光晕，`lamp:<device_code>`）—— 大屏在"晚上"会推这批要素，
+  //   不单列就会被算进 `other`，读数上看着像"有一批不明要素"。
+  const out = {disease: 0, heat: 0, tourLine: 0, tourCursor: 0, facility: 0, lamp: 0, other: 0}
 
   for (const item of features || []) {
     const id = String(item?.featureId ?? '')
 
     if (id.startsWith(FEATURE_PREFIX.disease)) out.disease += 1
     else if (id.startsWith('facility:')) out.facility += 1
+    else if (id.startsWith('lamp:')) out.lamp += 1
     else if (id.startsWith(FEATURE_PREFIX.heat)) out.heat += 1
     else if (id.startsWith(FEATURE_PREFIX.tourLine)) out.tourLine += 1
     else if (id.startsWith(FEATURE_PREFIX.tourCursor)) out.tourCursor += 1
@@ -234,13 +237,16 @@ export const countByFeaturePrefix = (features) => {
  *   · `pulse`= 带脉冲强调的实例（**只应该是当前选中的那条路段/那个病害**；空选中时必须回到 0）
  */
 const summarizeContract = (features) => {
-  const out = {dot: 0, band: 0, sprite: 0, ring: 0, none: 0, pulse: 0}
+  const out = {dot: 0, band: 0, sprite: 0, ring: 0, lamp: 0, none: 0, pulse: 0}
 
   for (const item of features || []) {
     if (item?.shape === 'dot') out.dot += 1
     else if (item?.shape === 'band') out.band += 1
     else if (item?.shape === 'sprite') out.sprite += 1
     else if (item?.shape === 'ring') out.ring += 1
+    // ★2026-09-24：路灯亮灯光晕（`shape: 'lamp'`）自成一档 —— 与
+    //   `qatardemo/useQatarLayers.js` 的同名函数保持**逐键一致**（那个文件也有这一行）。
+    else if (item?.shape === 'lamp') out.lamp += 1
     else out.none += 1
 
     if (item?.emphasis === 'pulse') out.pulse += 1

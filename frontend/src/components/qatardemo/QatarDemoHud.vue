@@ -56,8 +56,11 @@ import {
 // 第二轮：图层开关 + 设施 3D 模型（引擎侧接口见 components/globe/useFacilities.js 与 globeBridge）
 import {
   LAYER_KEYS,
+  // ★第八轮：路灯照明（白天/夜间档 + 当前是否晚上）—— 模板里的三枚 chip 与状态字读它
+  LIGHT_MODES,
   facilityModelState,
   layersState,
+  lightingState,
   tierOf,
   toggleFacilityModels,
 } from './useQatarLayers'
@@ -925,6 +928,32 @@ onBeforeUnmount(() => {
                     :title="t('qd.ctrl.basemapTitle')"
                     disabled
                   >Stadia Outdoors</button>
+                </div>
+
+                <!-- ★第八轮：**路灯照明**（用户要求「白天不亮灯、晚上亮灯、坏的路灯不亮」）。
+                     `auto` = 跟着引擎的地图时间/太阳高度角走；白天/夜间是给演示现场用的手动档
+                     （评审时不必等到天黑也能看到亮灯效果）。状态读数见 `__qatarLayers.lighting()`。 -->
+                <div class="qd-map-panel-block is-row">
+                  <span class="qd-map-panel-label">{{ t('qd.light.title') }}</span>
+                  <span class="qd-layers" role="group" :aria-label="t('qd.light.title')">
+                    <button
+                      v-for="mode in LIGHT_MODES"
+                      :key="mode"
+                      type="button"
+                      class="qd-chip qd-layer-btn"
+                      :class="{ 'is-active': lightingState.mode === mode }"
+                      data-role="qd-light-toggle"
+                      :data-light="mode"
+                      :aria-pressed="lightingState.mode === mode ? 'true' : 'false'"
+                      @click="demo.setLightMode(mode)"
+                    >{{ t(`qd.light.${mode}`) }}</button>
+                  </span>
+                  <!-- 现在到底按白天还是晚上处理：`auto` 档下跟着引擎走，这里给个明示 -->
+                  <span
+                    class="qd-light-state mono"
+                    data-role="qd-light-state"
+                    :data-night="lightingState.isNight ? '1' : '0'"
+                  >{{ lightingState.isNight ? t('qd.light.night') : t('qd.light.day') }}</span>
                 </div>
               </div>
             </span>
@@ -2278,6 +2307,16 @@ onBeforeUnmount(() => {
    关闭：点外部 / Esc（见 QatarDemoHud 的 onDocPointerDownCapture / onDocKeydown）。
    ========================================================================== */
 .qd-map-ctrl { position: relative; display: inline-flex; flex-shrink: 0; }
+
+/* ★第八轮：照明档的"当前状态"小字（白天 / 夜间）—— 与面板里的 chip 同字号、低饱和 */
+.qd-light-state {
+  padding: 0 6px;
+  color: var(--qd-sub);
+  font-size: 10px;
+  letter-spacing: 0.02em;
+  white-space: nowrap;
+}
+.qd-light-state[data-night='1'] { color: var(--qd-accent); }
 .qd-map-panel {
   position: absolute;
   top: calc(100% + 6px);
@@ -3111,6 +3150,13 @@ onBeforeUnmount(() => {
   font-variant-numeric: tabular-nums;
   white-space: nowrap;
 }
+/* ★第八轮：分数类口径的分档改成后端 5 档等级（优/良/中/次/差，JTG 5210）
+   ⇒ 徽标多了 5 个 grade 键；非分数口径（病害数 / 交通疏导）仍是三档颜色名。 */
+.qd-score-badge[data-tier='excellent'] { background: rgba(23, 153, 63, 0.14); color: #0f7a30; border-color: rgba(23, 153, 63, 0.42); }
+.qd-score-badge[data-tier='good'] { background: rgba(69, 199, 92, 0.16); color: #2f8f43; border-color: rgba(69, 199, 92, 0.42); }
+.qd-score-badge[data-tier='fair'] { background: rgba(245, 193, 17, 0.18); color: #8d6b00; border-color: rgba(245, 193, 17, 0.42); }
+.qd-score-badge[data-tier='poor'] { background: rgba(245, 119, 20, 0.16); color: #a35107; border-color: rgba(245, 119, 20, 0.42); }
+.qd-score-badge[data-tier='bad'] { background: rgba(227, 48, 41, 0.15); color: #a81f1a; border-color: rgba(227, 48, 41, 0.42); }
 .qd-score-badge[data-tier='green'] { background: rgba(34, 197, 94, 0.14); color: #15803d; border-color: rgba(34, 197, 94, 0.4); }
 .qd-score-badge[data-tier='yellow'] { background: rgba(245, 159, 0, 0.16); color: #9a6700; border-color: rgba(245, 159, 0, 0.4); }
 .qd-score-badge[data-tier='red'] { background: rgba(240, 62, 62, 0.14); color: #b02020; border-color: rgba(240, 62, 62, 0.4); }

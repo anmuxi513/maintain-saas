@@ -50,8 +50,14 @@ import {
   setColorBasis,
   setManualPoints,
   // 第三轮：把路级指标（score_lcms / aadt…）灌给图层模块，
-  // 供「LCMS评分」「交通疏导」这两个**路级**口径给路网色带上色（段要素上没有这两个字段）
+  // 供「交通疏导」这个**路级**口径给路网色带上色（AADT 只有路级字段）
   setRoadMetrics,
+  // ★第八轮：把**逐段口径行**（`/qa/road-list?granularity=segment`）灌给图层模块 ——
+  // 「上色口径」的逐段真值（score_lcms / score_final）只有它上面有
+  setSegmentMetrics,
+  tierKeysOf,
+  // ★第八轮：路灯照明档（白天/夜间/自动）—— 顶栏「地图控件」面板里的三枚 chip 写它
+  setLightMode,
   tierOf,
   toggleLayer,
   // 第四轮：置 ready 之前等"设施 3D 通道真的建好实例组"（见该函数注释：引擎是下一帧建组）
@@ -1322,17 +1328,37 @@ const tierRangeLabels = (basis) => {
   return out
 }
 
-/** ③ 分数分档区间表：分档基准 + 区间 + 落在该档的**路数**（阈值口径与地图上色同一套） */
+/**
+ * 档位名（三语）：分数类口径的档位就是**后端自己的 5 档等级**（`excellent`/`good`/
+ * `fair`/`poor`/`bad` ⇒ 优/良/中/次/差，直接复用 `qd.grade.*`，与「等级分布」卡同一套词），
+ * 非分数口径（病害数 / 交通疏导）是三档颜色名（`green`/`yellow`/`red`）。
+ */
+const GRADE_TIERS = ['excellent', 'good', 'fair', 'poor', 'bad']
+const tierLabel = (tier) => t(GRADE_TIERS.includes(tier) ? `qd.grade.${tier}` : `qd.tier.${tier}`)
+
+/**
+ * ③ 分数分档区间表：分档基准 + 区间 + 落在该档的**段数**
+ * （阈值口径与地图上色**同一套** `TIER_RULES` / `tierOf`）。
+ *
+ * ★ 第八轮：计数单位从**路**改成**段** —— 地图上色是按 1020 个**段**铺的，用 8 条路做图例
+ *   根本解释不了地图上的颜色；而且改成段之后，切「综合评分」时这张表与右栏
+ *   「等级分布」卡（`/qa/dashboard.grades`，1020 段）**逐档完全一致**（优457/良238/中110/
+ *   次70/差145），逐项核对时一眼就能对上。
+ */
 const tierRows = computed(() => {
   const basis = colorBasis.key
   const labels = tierRangeLabels(basis)
-  const counts = { green: 0, yellow: 0, red: 0, unknown: 0 }
+  const counts = {}
 
-  for (const row of roads.value) counts[tierOf(row, basis)] = (counts[tierOf(row, basis)] || 0) + 1
+  for (const row of segments.value) {
+    const tier = tierOf(row, basis)
 
-  return ['green', 'yellow', 'red'].map((tier) => ({
+    counts[tier] = (counts[tier] || 0) + 1
+  }
+
+  return tierKeysOf(basis).map((tier) => ({
     tier,
-    label: t(`qd.tier.${tier}`),
+    label: tierLabel(tier),
     range: labels[tier] || '',
     count: counts[tier] || 0,
   }))
@@ -2899,8 +2925,12 @@ export const loadAll = async () => {
 
   await Promise.all(jobs)
 
-  // 第三轮：把路级指标灌给图层模块（「LCMS评分 / 交通疏导」这两个**路级**口径要它）
+  // 第三轮：把路级指标灌给图层模块（「交通疏导」这个**路级**口径要它）
   setRoadMetrics(roads.value)
+  // ★ 第八轮：把**逐段口径行**（`/qa/road-list?granularity=segment`，1020 行）也灌进去 ——
+  //   它是「上色口径」的文档口径数据源（`score_lcms` / `score_final` 只有逐段行上有，
+  //   段几何接口上没有）。缺了它，切「LCMS评分」会回落到路级值 ⇒ 整条路一个颜色。
+  setSegmentMetrics(segments.value)
 
   // 第三轮：LCMS 雷达按"当前道路"取一次（currentRoadRow 依赖 roadList）
   await fetchLcmsRadar()
@@ -3440,6 +3470,8 @@ export const useQatarDemo = () => ({
   setSearch: setSearch,
   toggleSort: toggleSort,
   setBasis: setBasis,
+  /** ★第八轮：路灯照明档（'auto' | 'day' | 'night'）——「地图控件」面板里的三枚 chip 调它 */
+  setLightMode: setLightMode,
   selectDevice: selectDevice,
   ensureManualData: ensureManualData,
   openManualModal: openManualModal,

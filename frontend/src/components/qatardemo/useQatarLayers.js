@@ -71,6 +71,9 @@
  *    点一下开关即可看到它出现。
  */
 import { onScopeDispose, reactive, watch } from 'vue'
+// ★第八轮：路灯"白天不亮 / 晚上亮灯"要判太阳高度角 —— 用引擎同一份算法（`MapTimeSystem`
+//   也是 `suncalc`）与同一个库，避免"引擎说天黑了、本侧说还是白天"的分叉。
+import SunCalc from 'suncalc'
 
 import {
   clearGlobeFacilities,
@@ -84,7 +87,6 @@ import {
   FEATURE_PREFIX,
   cockpitState,
   countByFeaturePrefix,
-  pciTierOf,
 } from '../globe/useCockpit'
 // ★ 共享几何（与主屏同一条管线：墨卡托精确中点 + 逆变换、自由端内缩、近邻接点合并判接缝）
 //   注：精确键那一版 `buildEndpointUsage` / `isSharedEndpoint` 本轮**不再被本文件使用**
@@ -113,6 +115,7 @@ import {
   FACILITY_SYMBOLS,
   buildFacilityModelFeatures,
   buildRoadHeadingIndex,
+  resolveSymbol,
 } from './facilitySymbols'
 // ★ 路口红绿灯（mock 点位 + **真实路网几何**）：只拼进 3D 通道，不参与台账符号注册表。
 //   算法与校验都在它自己的模块里（`trafficLightMock.js` 文件头有实测口径），本文件只负责
@@ -182,6 +185,110 @@ export const colorBasis = reactive({ key: 'score_final' })
 export const setColorBasis = (key) => {
   colorBasis.key = BASIS_KEYS.includes(key) ? key : 'score_final'
   scheduleApply()
+}
+
+// ---------------------------------------------------------------------------
+// ★第八轮：路灯"白天不亮 / 晚上亮灯"（用户要求）
+// ---------------------------------------------------------------------------
+/**
+ * 照明口径（三档）：`auto` = 跟着**引擎自己的时间/光照**走；`day` / `night` = 手动锁死。
+ *
+ * 为什么以"引擎的光照"为准而不是另设一个钟：引擎 `MapTimeSystem` 本来就用
+ * **地图时间 + SunCalc** 算太阳高度角，`sunDirection.y ≥ 0`（太阳在地平线下）时把场景切成
+ * **月光照明**（`lightIntensity = 0`、`ambientIntensity = 0.1`）。也就是说"这个 3D 场景现在是白天还是晚上"
+ * 引擎自己就有答案 —— 路灯跟着它走，画面才自洽（不会出现"场景是白天、满街灯却亮着"）。
+ *
+ * `day` / `night` 是给演示用的手动档：投影/评审现场不必等到天黑也能看到亮灯效果。
+ */
+export const LIGHT_MODES = ['auto', 'day', 'night']
+export const lightingState = reactive({ mode: 'auto', isNight: false, evaluatedAt: 0 })
+
+/**
+ * 演示区域中心（度）—— SunCalc 需要经纬度。卡塔尔那 8 条路整个范围约 6.6 × 11.8 km，
+ * 在这个尺度上太阳高度角的差异 < 0.02°，取范围中心即可（不引入任何业务数值）。
+ */
+const QA_SUN_LAT = 25.29
+const QA_SUN_LON = 51.44
+
+/**
+ * 现在是不是"晚上"—— 口径与引擎 `MapTimeSystem.update()` 逐条对齐：
+ *   · `mapTimeMode === 0`（Dynamic，默认）：太阳高度角 > 0 ⇒ 白天；≤ 0 ⇒ 晚上（引擎此时用月光照明）；
+ *   · `mapTimeMode > 0`（StaticPresets）：预设 3（`mode === 4`）的太阳方向 y = +1 ⇒ 引擎判为"夜里"，
+ *     其余三个预设都是白天 —— 与 `getTargetSunAndMoonDirection()` 的 4 个预设一一对应。
+ * 引擎还没起来 / 读不到时按 **白天** 处理（不出灯光，最保守）。
+ */
+const computeIsNight = () => {
+  if (lightingState.mode === 'day') return false
+  if (lightingState.mode === 'night') return true
+
+  const ui = getGlobeUI()
+
+  if (!ui) return false
+
+  let mode = 0
+  let time = Date.now()
+
+  try {
+    mode = Number(ui.getStateFieldValue('mapTimeMode')) || 0
+    time = Number(ui.getStateFieldValue('mapTime')) || Date.now()
+  } catch {
+    return false
+  }
+
+  if (mode > 0) return mode === 4
+
+  const altitude = SunCalc.getPosition(new Date(time), QA_SUN_LAT, QA_SUN_LON).altitude
+
+  return !(altitude > 0)
+}
+
+/**
+ * 刷新"现在是不是晚上"，变了就重推一次叠加层（灯光要素随之出现/消失）。
+ *
+ * 为什么需要定时刷新：地图时间是**按真实时间走的**（`UISystem.update` 里
+ * `mapTime += delta * 1000 * multiplier`），页面一直开着就会从天亮走到天黑，
+ * 灯光必须自己跟着换，而不是等用户点一下。
+ */
+export const refreshLighting = () => {
+  const next = computeIsNight()
+
+  lightingState.evaluatedAt = Date.now()
+
+  if (next !== lightingState.isNight) {
+    lightingState.isNight = next
+    scheduleApply()
+
+    return true
+  }
+
+  if (lightingState.mode !== 'auto') lightingState.isNight = next
+
+  return false
+}
+
+/** 手动切照明档（'auto' | 'day' | 'night'）→ 立即刷新并重推 */
+export const setLightMode = (mode) => {
+  lightingState.mode = LIGHT_MODES.includes(mode) ? mode : 'auto'
+  lightingState.isNight = computeIsNight()
+  scheduleApply()
+
+  return lightingState.mode
+}
+
+/** 照明自检周期（毫秒）：见 `bindLayerSync` 里的定时器注释 */
+const LIGHT_POLL_MS = 60000
+let lightPollTimer = null
+/** 大屏还在不在（`stop()`/作用域销毁后不再空转） */
+let startedForLighting = true
+
+/** 停掉照明自检定时器（作用域销毁时调） */
+const stopLightPoll = () => {
+  startedForLighting = false
+
+  if (lightPollTimer) {
+    window.clearInterval(lightPollTimer)
+    lightPollTimer = null
+  }
 }
 
 /**
@@ -336,8 +443,9 @@ const HEAT_RAMP = [
  *      不再一律 6 m；`shape: 'band'`；`emphasis: 'pulse'`（第八轮）只给**当前该闪的那一段**
  *      （唯一归属 `cockpitState.pulseKind/pulseId`），不再等同于"选中上下文"。
  *
- * 颜色口径不变（本文件的既有职责）：按顶栏下拉的 `colorBasis` 分档
- * （`score_final` / `defect_count` 走 `tierOf`，`pci` 走 `pciTierOf`）。
+ * 颜色口径（本文件的既有职责）：按顶栏下拉的 `colorBasis` 分档，**五个口径统一走 `tierOf`**
+ * （阈值 = `TIER_RULES`：分数类 优/良/中/次/差 五档 JTG 5210，非分数类三档；取值优先读
+ * `/qa/road-list?granularity=segment` 的**逐段**真值，只有路级 AADT 才回落到路级行）。
  */
 const qatarRoadBands = () => {
   const items = cockpitState.qaNetwork?.items || []
@@ -366,7 +474,9 @@ const qatarRoadBands = () => {
     // 任一端点非有限值就整段不铺（与主屏一致，避免半条链铺出孤立方端）
     if (!vertices.every((v) => Number.isFinite(v.lat) && Number.isFinite(v.lon))) continue
 
-    const tier = basis === 'pci' ? pciTierOf(seg.pci) : tierOf(seg, basis)
+    // ★第八轮：`pci` 不再走主屏的 `pciTierOf`（≥95/≥85 那套是本侧自造断点，与"等级分布"卡
+    //   的 优≥90 对不上）—— 五个口径统一由 `tierOf` 按 `TIER_RULES` 裁决。
+    const tier = tierOf(seg, basis)
 
     tierCount[tier] = (tierCount[tier] || 0) + 1
     // 演示大屏用**更饱和的按档配色**（`QA_BAND_TIER_COLOR`，与主屏 G55 那份刻意分开）
@@ -699,31 +809,56 @@ const manualPointsFeatures = () => {
 }
 
 /**
- * 分档基准（第三轮 5 个口径；`pci` 走 `pciTierOf`，与后端同一套阈值）。
+ * 分档阈值（★第八轮：按**后端自己的口径**逐项核对后重写）。
  *
- * `lcms`：后端 `/qa/road-list.score_lcms` 实测 58.97~85.43，本轮需求给的口径是
- *   「低于阈值（< 70）用警示色」⇒ 以 **70** 为红/黄分界；上界沿 `score_final` 的 85。
- * `traffic`：`/qa/road-list.aadt`（2026-09-22 该字段已上线，实测 8 条路 =
- *   3066 / 3083 / 3088 / 3308 / 3484 / 8222 / 8401 / 8476）—— AADT 越高越需要交通疏导，
- *   所以阈值取**数据里的自然断点**（3484 → 8222 之间是空档）：
- *   低（绿）≤ 4000 / 中（黄）≤ 8000 / 高（红）> 8000 ⇒ 本次实测 绿 5 条 / 黄 0 条 / 红 3 条。
- *   ⚠️ 需求**没有**给交通量的官方分档，这仍属**本侧取值**；主 agent 给官方阈值后只改这三行。
+ * 分数类（综合评分 / PCI / LCMS评分）用**同一套 JTG 5210 五档**：
+ *   优 ≥90 / 良 ≥80 / 中 ≥70 / 次 ≥60 / 差 <60
+ * 依据 `docs/卡塔尔大屏-数据字典与口径说明.md` §3.2「等级：优≥90 / 良≥80 / 中≥70 /
+ * 次≥60 / 差<60（JTG 5210 档）」，而且**后端逐段给的就是这套等级**：实测
+ * `composite_grade` 的逐段计数与「`score_final` 按这组断点分档」的计数**逐档完全相等**
+ * （优 457 / 良 238 / 中 110 / 次 70 / 差 145，1020 段）。
+ * 于是切「综合评分」时，地图色带 = 右栏「等级分布」卡 = 分档区间表，三处同一套口径，
+ * 逐项核对时能一一对上。
+ *
+ * ⚠️ 改之前是什么（必须记住，免得又漂回去）：`score_final` 用 85/75、`pci` 用 95/85 ——
+ *   都是本侧自造断点。同一块屏上「等级分布」说 优≥90，地图却按 85 分绿/黄、按 95 分 PCI，
+ *   用户逐项核对时就是"显示的不对"。
+ *
+ * 非分数口径**没有官方分档**，改按**真实数据分布**取断点（下面是 1020 段的实测）：
+ *   · 病害数（逐段 `defect_count`）：0 条 915 段 / 1~3 条 60 段 / ≥4 条 45 段
+ *     ⇒ 绿 0 条 / 黄 1~3 条 / 红 ≥4 条。旧口径 `≤5 / ≤50` 在真实数据上**永远出不了红档**
+ *     （逐段最大只有 29 条）⇒ 病害最多的 AL_Kassarat（整路 479 条）反而几乎全绿。
+ *   · 交通疏导（AADT 只有**路级**字段）：3066/3083/3088/3308/3484 与 8222/8401/8476
+ *     之间是空档，断点取 4000 / 8000（沿用本侧既有取值；需求没给官方分档）。
  */
 const TIER_RULES = {
+  /* —— 分数类：后端 5 档等级（JTG 5210） —— */
   score_final: [
-    { tier: 'green', min: 85 },
-    { tier: 'yellow', min: 75 },
-    { tier: 'red', min: -Infinity },
+    { tier: 'excellent', min: 90 },
+    { tier: 'good', min: 80 },
+    { tier: 'fair', min: 70 },
+    { tier: 'poor', min: 60 },
+    { tier: 'bad', min: -Infinity },
   ],
-  defect_count: [
-    { tier: 'green', max: 5 },
-    { tier: 'yellow', max: 50 },
-    { tier: 'red', max: Infinity },
+  pci: [
+    { tier: 'excellent', min: 90 },
+    { tier: 'good', min: 80 },
+    { tier: 'fair', min: 70 },
+    { tier: 'poor', min: 60 },
+    { tier: 'bad', min: -Infinity },
   ],
   lcms: [
-    { tier: 'green', min: 85 },
-    { tier: 'yellow', min: 70 },
-    { tier: 'red', min: -Infinity },
+    { tier: 'excellent', min: 90 },
+    { tier: 'good', min: 80 },
+    { tier: 'fair', min: 70 },
+    { tier: 'poor', min: 60 },
+    { tier: 'bad', min: -Infinity },
+  ],
+  /* —— 非分数类：三档（断点见上方注释里的实测） —— */
+  defect_count: [
+    { tier: 'green', max: 0 },
+    { tier: 'yellow', max: 3 },
+    { tier: 'red', max: Infinity },
   ],
   traffic: [
     { tier: 'green', max: 4000 },
@@ -733,13 +868,17 @@ const TIER_RULES = {
 }
 
 /**
- * 口径 → 取值字段（**先取段上的字段，段上没有再看路级行**）。
+ * 口径 → 取值字段（**先取"该段自己的口径行"，再取几何接口上的同义字段，最后才是路级真值**）。
  *
- * 为什么不能直接 `row[basis]`：段要素（`/qa/road-segments`）根本没有 `score_final` /
- * `score_lcms` / `aadt` 这三个字段，而它们的**同名项**在段上是
- * `composite_score`（综合评分）。老口径下 `tierOf(seg,'score_final')` 恒为 `unknown`
- * ⇒ 切「综合评分」时路网整片灰。第三轮把"口径 → 真实字段名"显式写出来（不是新算数据，
- * 只是**认字段**），并在段上取不到时回落到该 `road_name` 的路级真值。
+ * ★ 第八轮的关键修正：上色依据是 **`/qa/road-list?granularity=segment`**（1020 行，
+ *   `docs/大屏地图内容清单.md` §2.1 的「上色依据」写的就是这个接口、这几个字段），
+ *   而旧实现只读 `/qa/road-segments`（几何源）——
+ *     · `score_lcms` / `score_final` **只有 road-list 逐段行上有**，段要素上没有；
+ *     · 旧实现因此让 `lcms` 回落到**路级** `score_lcms` ⇒ 整条路一个颜色，
+ *       实测切「LCMS评分」时 121 段 AL_Kassarat 全是同一档、144 段 Al_Wakalat 也全是同一档
+ *       （地图上一块一块的纯色块），而真实的逐段 `score_lcms` 其实横跨五档
+ *       （优 397 / 良 205 / 中 105 / 次 69 / 差 244）。
+ *   `traffic`（AADT）是**路级指标**，逐段行里确实没有 ⇒ 只有它名正言顺地回落到路级。
  */
 const BASIS_FIELD = {
   defect_count: 'defect_count',
@@ -749,28 +888,61 @@ const BASIS_FIELD = {
   traffic: 'aadt',
 }
 
-/** 段上"同义字段"（只有综合评分这一项在段侧另有名字） */
-const SEGMENT_ALIAS = { score_final: ['score_final', 'composite_score'] }
+/** 段上"同义字段"：`score_final` 在 `/qa/road-segments` 上叫 `composite_score`（实测两者逐段等价） */
+const SEGMENT_ALIAS = { score_final: ['composite_score'] }
+
+/**
+ * 逐段口径行（`/qa/road-list?granularity=segment`）：`segment_code → 行`。
+ * 由 `useQatarDemo.loadAll()` 灌入（单向依赖：本模块不认识 useQatarDemo）。
+ */
+let segmentMetrics = []
+let segmentMetricIndex = new Map()
+
+export const setSegmentMetrics = (list) => {
+  const rows = Array.isArray(list) ? list : []
+
+  segmentMetrics = rows
+  segmentMetricIndex = new Map(rows.map((row) => [String(row?.segment_code || ''), row]))
+  scheduleApply()
+}
+
+/** 段口径行（按 `segment_code` 精确匹配；拿不到返回 null） */
+const segmentMetricOf = (code) => segmentMetricIndex.get(String(code || '')) || null
+
+/** 宽松取数：`null` / `undefined` / 空串 / 非数 → NaN（**绝不让 `Number(null)=0` 冒充真值**） */
+const numOf = (value) => {
+  if (value === null || value === undefined || value === '') return NaN
+
+  const n = Number(value)
+
+  return Number.isFinite(n) ? n : NaN
+}
 
 const basisValueOf = (row, basis) => {
   if (!row) return NaN
 
-  for (const field of SEGMENT_ALIAS[basis] || [BASIS_FIELD[basis]]) {
-    const direct = Number(row[field])
+  const field = BASIS_FIELD[basis]
 
-    if (Number.isFinite(direct)) return direct
+  if (!field) return NaN
+
+  // ① 这个段自己的口径行（文档口径的"上色依据"，逐段真值优先）
+  const fromSeg = numOf(segmentMetricOf(row.segment_code)?.[field])
+
+  if (Number.isFinite(fromSeg)) return fromSeg
+
+  // ② 几何接口上的同名字段 / 同义字段
+  for (const value of [numOf(row[field]), ...(SEGMENT_ALIAS[basis] || []).map((name) => numOf(row[name]))]) {
+    if (Number.isFinite(value)) return value
   }
 
-  // 段上取不到 → 用同一条路的路级真值（数据源仍是 /qa/road-list）
+  // ③ 路级真值（只有 AADT 这种路级指标会走到这里）
   const road = roadMetricOf(row.road_name)
 
-  return road ? Number(road[BASIS_FIELD[basis]]) : NaN
+  return road ? numOf(road[field]) : NaN
 }
 
 /** 路网要素 → 档位（导出给右栏「分数分档区间表」用同一套阈值，避免两处口径漂移） */
 export const tierOf = (row, basis = colorBasis.key) => {
-  if (basis === 'pci') return pciTierOf(row?.pci)
-
   const value = basisValueOf(row, basis)
 
   if (!Number.isFinite(value)) return 'unknown'
@@ -782,6 +954,9 @@ export const tierOf = (row, basis = colorBasis.key) => {
 
   return 'unknown'
 }
+
+/** 某个口径的档位顺序（分档区间表 / 图例按它渲染，**顺序 = 从好到差**） */
+export const tierKeysOf = (basis) => (TIER_RULES[basis] || []).map((rule) => rule.tier)
 
 export { TIER_RULES, BASIS_FIELD }
 
@@ -913,7 +1088,7 @@ const OVERLAY_ORDER = ['road', 'special', 'disease', 'manual', 'heat']
 /** 按开关拼出**只含已打开图层**的要素数组（顺序与 useCockpit 一致，便于拾取优先级不变） */
 export const buildVisibleFeatures = () => {
   const out = []
-  const counts = { heat: 0, disease: 0, manual: 0, facility: 0, special: 0, road: 0 }
+  const counts = { heat: 0, disease: 0, manual: 0, facility: 0, special: 0, road: 0, lamp: 0 }
 
   for (const key of OVERLAY_ORDER) {
     if (!layersState[key]) continue
@@ -928,6 +1103,14 @@ export const buildVisibleFeatures = () => {
   // ★ 第五轮：`counts.facility` 恒为 0（设施点位层已从叠加层移除，只保留 3D 模型）。
   //   这里显式留一行，是为了让"读数为什么是 0"在代码里看得见，而不是靠推断。
   counts.facility = 0
+
+  // ★第八轮：**路灯亮灯光晕**（白天为空数组 ⇒ 白天不亮；坏灯不在此列）——
+  //   它挂在"设施 3D 通道"的开关口径上（不是独立的图层开关），所以放在循环之外。
+  const lamps = lampGlowFeatures()
+
+  if (lamps.length) out.push(...lamps)
+
+  counts.lamp = lamps.length
 
   return { features: out, counts }
 }
@@ -973,13 +1156,16 @@ const selectionIdsIn = (features) => {
  * `useCockpit` 里那个同名函数是私有的（不能 import），所以这里是同口径的小实现。
  */
 const summarizeContract = (features) => {
-  const out = {dot: 0, band: 0, sprite: 0, ring: 0, none: 0, pulse: 0}
+  const out = {dot: 0, band: 0, sprite: 0, ring: 0, lamp: 0, none: 0, pulse: 0}
 
   for (const item of features || []) {
     if (item?.shape === 'dot') out.dot += 1
     else if (item?.shape === 'band') out.band += 1
     else if (item?.shape === 'sprite') out.sprite += 1
     else if (item?.shape === 'ring') out.ring += 1
+    // ★第八轮：路灯亮灯光晕（`shape: 'lamp'`）自成一档 —— 既有五种口径一个都没动，
+    //   它只在这个读数里多出一格（白天恒为 0，因为白天根本不推这类要素）。
+    else if (item?.shape === 'lamp') out.lamp += 1
     else out.none += 1
 
     if (item?.emphasis === 'pulse') out.pulse += 1
@@ -1131,7 +1317,23 @@ export const bindLayerSync = () => {
     applyLayers()
   })
 
+  /**
+   * ★第八轮：**路灯照明**每分钟自检一次。
+   *
+   * 为什么是定时器而不是 watch：地图时间是**按真实时间走**的（`UISystem.update` 里
+   * `mapTime += delta * 1000 * multiplier`），页面一直开着就会从天亮走到天黑 ——
+   * 没有哪个响应式字段会在"太阳落山"那一刻变化，所以只能自己按时间探。
+   * 每 60 s 一次：探测成本 = 一次 SunCalc 调用（微秒级），只有**状态真的变了**才重推叠加层。
+   */
+  refreshLighting()
+  lightPollTimer = window.setInterval(() => {
+    if (!startedForLighting) return
+
+    refreshLighting()
+  }, LIGHT_POLL_MS)
+
   onScopeDispose(releaseFacilityModels, true)
+  onScopeDispose(stopLightPoll, true)
 
   // 本侧在挂载时先自己跑一次：路由来回切时（叠加层未必会重推）模型也能立刻恢复
   scheduleApply()
@@ -1205,6 +1407,96 @@ const headingIndexOf = (network) => {
 }
 
 /**
+ * ★第八轮（用户：「设施的大小统一加大一倍」）：**进 3D 通道的设施模型统一 ×2**。
+ *
+ * 为什么放在这一处（`facilityModelFeatures()` 的出口）：台账 438 台 + 路口红绿灯**全部**
+ * 从这一个数组出去，改一行就"统一"生效，不会出现"台账那批放大了、灯那批没放大"的半截状态；
+ * `facilitySymbols.FACILITY_SYMBOLS[].scale` 仍保持原义（它是"原型按真实米构造 ⇒ 恒为 1"
+ * 的**标定值**，不是显示尺寸），所以以后要再调大小，**只动这一个常量**。
+ *
+ * 原型脚底烘焙在 y=0（`lift=0`）：放大后模型是"原地长高长宽"，底座仍贴地，
+ * 引擎那侧 `height - feetOffset * scale + lift` 也是同一口径（见 `FacilityInstances.ts`）。
+ */
+export const FACILITY_MODEL_SCALE = 2
+
+// ---------------------------------------------------------------------------
+// ★第八轮：路灯"白天不亮 / 晚上亮灯"——光晕要素（叠加层通道）
+// ---------------------------------------------------------------------------
+/** 路灯原型（`facilitySymbols` 的 `archetype`）：单臂 / 双臂 —— 只有这两类是"路灯" */
+const LAMP_ARCHETYPES = new Set(['streetLight', 'lampDualPole'])
+/**
+ * **坏灯（不亮）**的状态取值。台账 `status` 实测四值：`normal` / `warning` / `fault` / `offline`
+ * （见 `/qa/facility/status.summary.status_dist`）。这里把 `fault`（故障）与 `offline`（离线/失联）
+ * 视为"坏了 ⇒ 不亮"；`warning` 是**降级但仍在工作**（亮度/时长异常），照常亮 —— 口径写清，
+ * 免得以后有人问"warning 的灯到底亮不亮"。
+ */
+const LAMP_DEAD_STATUS = new Set(['fault', 'offline'])
+/** 光晕的屏显边长（px；`shape: 'lamp'` 是屏幕恒定尺寸的 billboard，缩放到哪一级都一样大） */
+const LAMP_GLOW_PX = 46
+/** 灯光颜色（暖黄）与亮度：亮度再乘状态无关的常数，只由"是不是晚上"决定画不画 */
+const LAMP_GLOW_COLOR = [1.0, 0.85, 0.52]
+const LAMP_GLOW_ALPHA = 0.92
+
+/** 灯头离地高度（米）= 原型名义高度 × 设施统一缩放 × 0.93（灯头略低于杆顶） */
+const lampHeadHeightM = (symbol) => Math.max(
+  1,
+  (Number(symbol?.nominalHeightM) || 8) * FACILITY_MODEL_SCALE * 0.93
+)
+
+/**
+ * 路灯亮灯光晕要素（`featureId: lamp:<device_code>`）。
+ *
+ * 口径（用户要求「白天不亮灯、晚上亮灯、坏的路灯不亮」）：
+ *   · **白天直接不推**（`lightingState.isNight === false`）⇒ 地图上一个光晕都不会画；
+ *   · 晚上给每根**在 3D 通道范围内的**路灯推一个光晕，位置 = 灯杆坐标、高度 = 灯头高度
+ *     （`lift`，米），所以光晕正好罩在灯头上；
+ *   · **坏灯不推**（`fault` / `offline`）⇒ 夜里它就是黑的；
+ *   · 与 3D 设施模型**同一个开关口径**（`facilityModelBlockReason()`：图层关/切 2D/关总闸都不推）
+ *     —— 不然会出现"模型没了、光晕还挂在天上"。
+ *
+ * 为什么用 `shape: 'lamp'`（程序化 billboard）而不是贴地圆点：贴地要素的尺寸是**米**，
+ * 在 2000 m 视距下 46 m 才能有 46 px、而 4 m 的灯头圆点只有 1~2 px（看不见）；
+ * billboard 是屏幕恒定像素，任何缩放级别都看得见，且面片以锚点为中心 ⇒ 就贴在灯头上。
+ */
+const lampGlowFeatures = () => {
+  if (!lightingState.isNight) return []
+  if (facilityModelBlockReason()) return []
+
+  const items = cockpitState.qaFacilities?.items || []
+  const out = []
+
+  for (const row of items) {
+    const symbol = resolveSymbol(row?.device_type)
+
+    if (!symbol || !LAMP_ARCHETYPES.has(symbol.archetype)) continue
+    if (LAMP_DEAD_STATUS.has(String(row?.status ?? ''))) continue
+
+    const lat = Number(row?.latitude)
+    const lon = Number(row?.longitude)
+
+    if (!Number.isFinite(lat) || !Number.isFinite(lon)) continue
+
+    out.push({
+      lat,
+      lon,
+      sizeX: LAMP_GLOW_PX,
+      sizeY: LAMP_GLOW_PX,
+      sizeZ: LAMP_GLOW_PX,
+      yaw: 0,
+      color: LAMP_GLOW_COLOR,
+      alpha: LAMP_GLOW_ALPHA,
+      lift: lampHeadHeightM(symbol),
+      shape: 'lamp',
+      // 灯光压在路网（0）与病害点（1）之上 —— "其余要素最上层"口径
+      drawLayer: 2,
+      featureId: `lamp:${row?.device_code}`,
+    })
+  }
+
+  return out
+}
+
+/**
  * 台账 → 契约要素 + 统计（**带缓存**），并拼上**路口红绿灯**。
  *
  * `mode` = 当前**图层并集**该表达的那一批台账：
@@ -1243,8 +1535,12 @@ export const facilityModelFeatures = (mode = 'all') => {
   if (lights.features.length) byArchetype[TRAFFIC_LIGHT_MODEL] = lights.features.length
 
   const result = {
-    // 台账要素在前、灯在后（顺序无关渲染，只影响调试时看数组的观感）
-    features: [...ledger.features, ...lights.features],
+    // 台账要素在前、灯在后（顺序无关渲染，只影响调试时看数组的观感）；
+    // ★ 统一 ×`FACILITY_MODEL_SCALE`（用户要求"设施的大小统一加大一倍"）——见该常量注释
+    features: [...ledger.features, ...lights.features].map((feature) => ({
+      ...feature,
+      scale: (Number.isFinite(feature.scale) ? feature.scale : 1) * FACILITY_MODEL_SCALE,
+    })),
     stats: {
       ...ledger.stats,
       /** 台账那部分的要素数（= 原 `pushed` 的含义，单列出来便于对账） */
@@ -1765,5 +2061,82 @@ if (import.meta.env.DEV && typeof window !== 'undefined') {
       headingFromRoad: symbol.headingFromRoad,
       nominalHeightM: symbol.nominalHeightM,
     })),
+    /**
+     * ★第八轮：**设施模型统一缩放**（用户要求"设施的大小统一加大一倍"）。
+     * 这个倍数是**唯一口径**：`symbolTable().scale` 仍是原型标定值 1，实际进通道的是
+     * `1 × facilityScale`（见 `facilityModelFeatures()` 出口的 map）。
+     */
+    facilityScale: () => FACILITY_MODEL_SCALE,
+    /**
+     * ★第八轮：**实际进 3D 通道的逐原型缩放**读数（`原型 → 缩放 → 台数`）。
+     * 用来断言"统一加大一倍"真的落到要素上了 —— `symbolTable().scale` 是原型标定值（恒 1），
+     * 这里读的是 `facilityModelFeatures()` 出口那份（= 标定值 × `FACILITY_MODEL_SCALE`）。
+     */
+    facilityScales: () => {
+      const out = {}
+
+      for (const feature of facilityModelFeatures('all').features) {
+        const key = String(feature?.model || '(未知)')
+        const scale = String(Number(feature?.scale))
+
+        out[key] = out[key] || {}
+        out[key][scale] = (out[key][scale] || 0) + 1
+      }
+
+      return out
+    },
+    /**
+     * ★第八轮：**路灯照明**读数（"白天不亮 / 晚上亮灯 / 坏灯不亮"的验收入口）。
+     *
+     *   · `mode`      'auto'（跟引擎地图时间）/ 'day' / 'night'
+     *   · `isNight`   当前是否按"晚上"处理（决定推不推光晕）
+     *   · `lamps`     台账里**路灯原型**的台数（单臂 + 双臂）
+     *   · `working`   其中**没坏**的台数（`status` 不是 fault/offline）
+     *   · `broken`    坏灯台数（`fault` / `offline`）—— 这些**永远不亮**
+     *   · `lit`       本次真的推出光晕的台数（白天恒为 0；坏灯恒不计数）
+     *   · `lumens`    `lit / working`（"该亮的都亮了"的比率）
+     *   · `headHeightM` 灯头离地高度（米）—— 光晕的 `lift`
+     *   · `pushed`    叠加层里 `lamp:` 前缀的要素数（= 本次推送的灯光数）
+     *   · `evaluatedAt` 最近一次判定时间（毫秒）
+     */
+    lighting: () => {
+      const items = cockpitState.qaFacilities?.items || []
+      let lamps = 0
+      let broken = 0
+      let headHeightM = null
+
+      for (const row of items) {
+        const symbol = resolveSymbol(row?.device_type)
+
+        if (!symbol || !LAMP_ARCHETYPES.has(symbol.archetype)) continue
+
+        lamps += 1
+
+        if (headHeightM === null) headHeightM = lampHeadHeightM(symbol)
+
+        if (LAMP_DEAD_STATUS.has(String(row?.status ?? ''))) broken += 1
+      }
+
+      const working = lamps - broken
+      const pushed = (lastPushedFeatures || [])
+        .filter((f) => String(f?.featureId || '').startsWith('lamp:')).length
+
+      return {
+        mode: lightingState.mode,
+        isNight: lightingState.isNight,
+        lamps,
+        working,
+        broken,
+        lit: lightingState.isNight ? working : 0,
+        /** 亮灯率（该亮的都亮了 = 1；白天恒为 0 因为一盏都不亮） */
+        lumens: working ? (lightingState.isNight ? 1 : 0) : 0,
+        headHeightM,
+        /** 本次真的推进引擎的灯光要素数（`lamp:` 前缀） */
+        pushed,
+        glowPx: LAMP_GLOW_PX,
+        deadStatus: [...LAMP_DEAD_STATUS],
+        evaluatedAt: lightingState.evaluatedAt,
+      }
+    },
   }
 }

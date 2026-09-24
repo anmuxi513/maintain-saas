@@ -47,6 +47,23 @@ const { t } = demo
 const bars = computed(() => props.data || demo.lcmsBars.value)
 const basis = computed(() => props.fixedBasis || demo.colorBasis.key)
 
+/**
+ * 是否**吃满父级剩余高度**（只有 `height="100%"` 那种"父级有确定高度"的用法才是）。
+ *
+ * ★ 第八轮修（用户报「路段 LCMS 评分这里面的数据没有出来」）：
+ *   改之前 `.qd-lcms-bar` / `.qd-lcms-chart` **无条件**写着 `flex: 1; min-height: 0`。
+ *   那条规则是给**底部面板**（父级有确定高度）写的，可右栏这张卡是把图表塞进
+ *   `QdCard body="chart"` 里、并显式传了 `height="168px"` —— 卡片体不是 flex 容器、
+ *   高度由内容决定 ⇒ 在 `.qd-lcms-bar`（`display:flex; flex-direction:column`）这一层里，
+ *   子项的 `flex: 1 1 0%` 会**盖掉**内联的 `height:168px`（flex-basis 0% 且没有可分配空间
+ *   ⇒ 主轴尺寸算成 **0**）。实测：`.echart-host` 的 `style.height` 确实是 `168px`，
+ *   而 `getBoundingClientRect().height === 0`、`data-chart-ready="0"`、卡里连 `<canvas>` 都没有
+ *   —— 卡片标题与副标题正常、下面一片空白，正是用户看到的样子。
+ *   ⇒ 现在只有 `is-fill`（height='100%'）才吃剩余高度；显式像素高度那条路 `flex: 0 0 auto`，
+ *     谁也别想把它压成 0。
+ */
+const fill = computed(() => props.height === '100%')
+
 /** 分数类口径：轴固定 0~100，且「< 70 用警示色」这条阈值只对它们有意义 */
 const SCORE_BASES = ['pci', 'lcms', 'score_final']
 const WARN_BELOW = 70
@@ -149,6 +166,7 @@ const option = computed(() => {
 <template>
   <div
     class="qd-lcms-bar"
+    :class="{ 'is-fill': fill }"
     :data-role="role"
     :data-basis="basis"
     :data-count="bars.length"
@@ -168,17 +186,28 @@ const option = computed(() => {
 </template>
 
 <style scoped>
-/* 容器吃掉面板剩余高度；EChart 的 height="100%" 才有确定高度 */
+/* 容器：宽度撑满父级、自身**不参与父级 flex 伸缩**（高度交给下面的两条规则）。
+   ★ 这里原来是无条件 `flex: 1; min-height: 0`，会把右栏那张卡里显式传的 168px 压成 0
+   （原因见 script 里 `fill` 的注释）。 */
 .qd-lcms-bar {
   position: relative;
-  flex: 1;
-  min-height: 0;
   display: flex;
   flex-direction: column;
+  min-width: 0;
+  min-height: 0;
 }
 
+/* 只有 height='100%'（底部面板那种"父级有确定高度"的用法）才吃掉剩余高度 */
+.qd-lcms-bar.is-fill { flex: 1; }
+
+/* 显式像素高度：`flex: 0 0 auto` ⇒ 内联 height 说了算，永不被压成 0 */
 .qd-lcms-chart {
-  flex: 1;
+  flex: 0 0 auto;
   min-height: 0;
+}
+
+/* 吃满高度的用法：图表跟着容器伸缩（EChart 的 height="100%" 才有确定高度） */
+.qd-lcms-bar.is-fill .qd-lcms-chart {
+  flex: 1 1 0%;
 }
 </style>

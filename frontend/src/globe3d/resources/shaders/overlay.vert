@@ -73,6 +73,15 @@ const float SpriteMaxCell = 2.0;
 const float SpriteMinCode = 1.9;
 const float SpriteMaxCode = 2.0 + SpriteMaxCell + 0.1;
 
+/**
+ * ★2026-09-24：**路灯亮灯光晕**的形状码（= OverlayLayer.OverlayShapeCode.LampGlow）。
+ * 与 sprite 共用同一条 billboard 几何路径，只有一处差别：**面片以锚点为中心**
+ * （sprite 是"底边贴锚点、向上长"）。片元里程序化画柔光，不读图集。
+ * ⚠️ 6 夹在 sprite（2~4）与 ring（5）之间，所以这里必须用**两个独立区间**判定，
+ * 不能用 `> SpriteMinCode && < 6.1` 这种合并写法（那会把 ring 当成 billboard 画）。
+ */
+const float LampGlowCode = 6.0;
+
 /** 几何四边形相对要素尺寸的最大放大倍数（与 OverlayLayer.ts 的 OverlayGeometryExtent 一致，改一处必须改另一处） */
 const float GeometryExtent = 4.6;
 /** 普通实例的抗锯齿余量（相对要素半尺寸） */
@@ -104,9 +113,13 @@ void main() {
 	//   色带的"两端都是接缝"码正好是 **1.75**，用 1.5 当左边界会把那一整类色带
 	//   误送进 sprite 分支（按"米的尺寸"当像素画图钉）⇒ 路网会整片消失/糊掉
 	//   （2026-09-23 实测踩过）。sprite 码是 **2/3/4 三个整数**，所以左边界取 1.9。
-	if (instanceShape > SpriteMinCode && instanceShape < SpriteMaxCode) {
+	// 两个**互不相邻**的区间：sprite（2/3/4，图集图钉）与 lamp（6，程序化亮灯光晕）
+	if ((instanceShape > SpriteMinCode && instanceShape < SpriteMaxCode)
+			|| (instanceShape > LampGlowCode - 0.1 && instanceShape < LampGlowCode + 0.1)) {
 		// 几何是 ±QuadHalfExtent 的方片（躺在 XZ 平面上）⇒ 归一化成 [-1,1] 的方形坐标
 		vec2 quad = vec2(position.x, position.z) / QuadHalfExtent;
+		/** 本实例是不是"路灯亮灯光晕"（以锚点为中心），否则是图钉（底边贴锚点、向上长） */
+		float isLampGlow = abs(instanceShape - LampGlowCode) < 0.5 ? 1.0 : 0.0;
 
 		vec4 anchor = modelViewMatrix * vec4(instancePosition, 1.0);
 		float depth = max(-anchor.z, 1.0);
@@ -115,17 +128,20 @@ void main() {
 
 		vec3 viewPosition = anchor.xyz + vec3(
 			quad.x * sizeWorld.x * 0.5,
-			(quad.y * 0.5 + 0.5) * sizeWorld.y,   // 底边贴锚点，向上铺满高度
+			// 图钉：底边贴锚点、向上铺满高度；光晕：**以锚点为中心**（罩在灯泡上）
+			mix((quad.y * 0.5 + 0.5), quad.y * 0.5, isLampGlow) * sizeWorld.y,
 			0.0
 		);
 
 		gl_Position = projectionMatrix * vec4(viewPosition, 1.0);
-		// UV：v 轴翻过来，让图片的"上边缘"落在面片顶部（引擎上传图片时 flipY = false）
+		// UV：v 轴翻过来，让图片的"上边缘"落在面片顶部（引擎上传图片时 flipY = false）。
+		// ★ 路灯亮灯光晕用同一个 0~1 的方形 UV 在片元里算"到中心的归一化距离"（不读图集）。
 		vSpriteUv = vec2(quad.x * 0.5 + 0.5, 0.5 - quad.y * 0.5);
 		vHalfSize = vec2(0.5);
 		vLocalMeters = vec2(0.0);
-		// 深度遮挡用**锚点**（= 贴地点）的视线深度：片元里的判据会再把抬升折算回地面，
+		// 深度遮挡用**锚点**的视线深度：片元里的判据会再把抬升折算回地面，
 		// 而图钉本身是站在地面上的 ⇒ 这里先减掉抬升，等于让判据对图钉做"纯地面比较"。
+		// 光晕的锚点本来就在灯泡高度（由业务用 lift 给），同样照这个公式走即可。
 		vViewDepth = depth - uOverlayLiftM * uLiftDepthScale;
 
 		return;
