@@ -21,7 +21,11 @@ frontend/dist/
 frontend/.npm-cache/
 
 # ---------- 模型运行时（Ollama/Qdrant 二进制 + 向量数据，不入库） ----------
-models/
+# ★ 必须写成 /models/（前导斜杠 = 只匹配仓库根目录）。
+#   写成 models/ 会匹配**任意层级**的同名目录，把源码目录
+#   frontend/src/globe3d/app/objects/models/ 也一起排除，导致 ModelManager.ts 从未入库，
+#   实测后果：全新 clone 后 npm run build 报 UNRESOLVED_IMPORT ../objects/models/ModelManager
+/models/
 # Qdrant 以 models/qdrant/ 为工作目录启动时产生的运行时标记
 .qdrant-initialized
 snapshots/
