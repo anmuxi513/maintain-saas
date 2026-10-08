@@ -10,6 +10,13 @@ import { createRouter, createWebHashHistory } from 'vue-router'
 // ---------------------------------------------------------------------------
 const toScreen = () => ({ path: '/screen' })
 
+// 首页落地路由：默认大屏；可用环境变量 VITE_HOME_ROUTE 覆盖它。
+// 只有 `/` 走这里；`/globe`、`/qatar` 是历史地址，永远回大屏。
+// 用途：frontend-only 分支（产品同事用）在 frontend/.env 里设 VITE_HOME_ROUTE=/chat，
+// 让打开根地址时直接进普通页面而不是三维大屏；主分支不设该变量 ⇒ 行为与原来完全一致。
+const HOME_PATH = import.meta.env.VITE_HOME_ROUTE || '/screen'
+const toHome = () => ({ path: HOME_PATH })
+
 // 使用 hash 模式：构建产物可被任意静态服务器直接托管
 const router = createRouter({
   history: createWebHashHistory(),
@@ -40,7 +47,7 @@ const router = createRouter({
     },
     // 一律重定向到干净地址（口径见文件顶部 `toScreen` 的注释）
     // 根路径 → 大屏（后台各页仍可直接访问，见下面路由表）
-    { path: '/', redirect: toScreen },
+    { path: '/', redirect: toHome },
     // ---- 旧地址兼容（历史上曾是两个大屏：`/globe` 主屏 + `/qatar` 卡塔尔屏）----
     // 只做重定向、**不再挂任何组件**：两个旧地址最终都落到 `/screen`，
     // 老书签 / 老验收脚本 / 别人发出去的链接都不会 404。
